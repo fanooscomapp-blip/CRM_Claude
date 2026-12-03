@@ -12,6 +12,7 @@ leads, users, roles, pipeline and integrations; isolation is enforced by Postgre
 - Stage management (rename, reorder, won/lost type, delete), activity timeline (notes, calls, meetings + automatic history)
 - Contacts and companies as their own records (one person, many deals; a phone number identifies a contact), CSV import with duplicate detection
 - Team hierarchy: each user reports to a manager; roles see their own records, their team (any depth) or the whole company; assignment limited to what you can see
+- Products and quotes: catalogue, quotes on a deal with line discounts, total discount and tax (computed on the server), per-company numbering, printable sheet, acceptance updates the deal value
 - Lead distribution: manual or automatic (round robin / fewest open deals), per-source pools, staff availability switch and leave dates
 - Team invitations by email (the user chooses their own password); SMTP configured by the super admin in the UI
 - Custom fields on deals and contacts; multiple pipelines
@@ -24,7 +25,7 @@ leads, users, roles, pipeline and integrations; isolation is enforced by Postgre
 
 ## Roadmap
 
-2. Products and quotes, automation
+2. Automation, sending attachments, Meta Lead Ads
 3. WhatsApp: Embedded Signup incl. Business-app coexistence, shared inbox, templates, 24h window
 3. Meta Lead Ads, Messenger, Instagram DM
 4. Tasks/reminders, reports and dashboards

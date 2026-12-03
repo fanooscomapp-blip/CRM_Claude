@@ -760,3 +760,56 @@ test('distribution: manual by default; automatic round-robin skips unavailable p
   assert.equal((await api('PATCH', `/api/users/${a.id}/availability`, { token: other, body: { is_available: false } })).status, 404);
   assert.equal((await api('POST', `/api/users/${a.id}/leaves`, { token: other, body: { starts_on: today, ends_on: today } })).status, 404);
 });
+
+test('products and quotes: totals are computed on the server; acceptance updates the deal; visibility follows the deal', async () => {
+  const { computeTotals } = await import('../src/routes/quotes.js');
+  // 3 x 19.99 less 10% = 53.97 ; 1 x 100 = 100 ; subtotal 153.97 ; 5% discount 7.70 ; 14% tax on 146.27 = 20.48 ; total 166.75
+  assert.deepEqual(computeTotals([{ unit_price: 19.99, quantity: 3, discount_pct: 10 }, { unit_price: 100, quantity: 1, discount_pct: 0 }], 5, 14),
+    { lines: [53.97, 100], subtotal: 153.97, discount_total: 7.7, tax_total: 20.48, total: 166.75 });
+
+  const admin = await signup('u1');
+  assert.equal((await api('PUT', '/api/settings/company', { token: admin, body: { name: 'Acme LLC', currency: 'USD', tax_rate: 14, quote_terms: 'Valid 15 days' } })).status, 200);
+  const p1 = await api('POST', '/api/products', { token: admin, body: { name: 'Widget', sku: 'W-1', unit_price: 19.99 } });
+  assert.equal(p1.status, 201);
+  const lead = await api('POST', '/api/leads', { token: admin, body: { name: 'Buyer', phone: '+201400000001', value: 10 } });
+  const items = [{ product_id: p1.body.id, description: 'Widget', quantity: 3, unit_price: 19.99, discount_pct: 10 }, { description: 'Setup', quantity: 1, unit_price: 100 }];
+  const q1 = await api('POST', '/api/quotes', { token: admin, body: { lead_id: lead.body.id, items, discount_pct: 5 } });
+  assert.deepEqual([q1.status, q1.body.seq], [201, 1]);
+  const q2 = await api('POST', '/api/quotes', { token: admin, body: { lead_id: lead.body.id, items: [items[1]] } });
+  assert.equal(q2.body.seq, 2);
+  let full = (await api('GET', `/api/quotes/${q1.body.id}`, { token: admin })).body;
+  assert.deepEqual([full.currency, full.tax_rate, full.notes, full.subtotal, full.discount_total, full.tax_total, full.total, full.items.length, full.contact_name],
+    ['USD', 14, 'Valid 15 days', 153.97, 7.7, 20.48, 166.75, 2, 'Buyer']);
+  // totals sent by a client are ignored: only items and rates count
+  await api('PATCH', `/api/quotes/${q1.body.id}`, { token: admin, body: { status: 'sent', items: [items[1]], discount_pct: 0, total: 1, subtotal: 1 } });
+  full = (await api('GET', `/api/quotes/${q1.body.id}`, { token: admin })).body;
+  assert.deepEqual([full.status, full.subtotal, full.tax_total, full.total], ['sent', 100, 14, 114]);
+  // accepting sets the deal value and logs it
+  await api('PATCH', `/api/quotes/${q1.body.id}`, { token: admin, body: { status: 'accepted', items: [items[1]], discount_pct: 0 } });
+  assert.equal(Number((await api('GET', '/api/leads', { token: admin })).body[0].value), 114);
+  const types = (await api('GET', `/api/leads/${lead.body.id}/activities`, { token: admin })).body.map((a) => a.type);
+  assert.ok(types.includes('quote_created') && types.includes('quote_accepted'));
+  // deleting a product keeps the quote line
+  assert.equal((await api('DELETE', `/api/products/${p1.body.id}`, { token: admin })).status, 204);
+  assert.equal((await api('GET', `/api/quotes/${q2.body.id}`, { token: admin })).body.items.length, 1);
+
+  // an agent sees quotes only for their own deals and cannot manage products
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const email = `quote-agent-${uniq}@example.com`;
+  await api('POST', '/api/users', { token: admin, body: { name: 'Agent', email, password, role_id: role } });
+  const agent = (await login(email)).body.token;
+  assert.equal((await api('GET', '/api/quotes', { token: agent })).body.length, 0);
+  assert.equal((await api('GET', `/api/quotes/${q1.body.id}`, { token: agent })).status, 404);
+  assert.equal((await api('POST', '/api/quotes', { token: agent, body: { lead_id: lead.body.id, items: [items[1]] } })).status, 404);
+  assert.equal((await api('POST', '/api/products', { token: agent, body: { name: 'x' } })).status, 403);
+  // other companies: nothing visible, numbering starts at 1, foreign product ids are refused
+  const other = await signup('u2');
+  assert.equal((await api('GET', '/api/quotes', { token: other })).body.length, 0);
+  assert.equal((await api('GET', `/api/quotes/${q1.body.id}`, { token: other })).status, 404);
+  assert.equal((await api('DELETE', `/api/quotes/${q1.body.id}`, { token: other })).status, 404);
+  const theirs = await api('POST', '/api/leads', { token: other, body: { name: 'Theirs' } });
+  const p2 = await api('POST', '/api/products', { token: admin, body: { name: 'Mine', unit_price: 5 } });
+  assert.equal((await api('POST', '/api/quotes', { token: other, body: { lead_id: theirs.body.id, items: [{ product_id: p2.body.id, description: 'x', quantity: 1, unit_price: 1 }] } })).status, 400);
+  assert.equal((await api('POST', '/api/quotes', { token: other, body: { lead_id: theirs.body.id, items: [items[1]] } })).body.seq, 1);
+  assert.equal((await api('GET', '/api/settings/company', { token: other })).body.currency, 'EGP');
+});

@@ -146,6 +146,43 @@ function DistributionCard({ can }) {
   );
 }
 
+function CompanyCard() {
+  const [f, setF] = useState(null);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { api('/settings/company').then(setF).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  if (!f) return null;
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const save = async (e) => {
+    e.preventDefault();
+    try { setF(await api('/settings/company', { method: 'PUT', body: f })); setMsg({ ok: true, text: t('smtp.saved') }); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <section className="card">
+      <h2>{t('co.card')}</h2>
+      <p className="muted">{t('co.cardHelp')}</p>
+      <form onSubmit={save}>
+        <div className="row">
+          <label>{t('co.name')}<input value={f.name} onChange={set('name')} /></label>
+          <label>{t('q.taxNumber')}<input dir="ltr" value={f.tax_number} onChange={set('tax_number')} /></label>
+        </div>
+        <label>{t('co.address')}<input value={f.address} onChange={set('address')} /></label>
+        <div className="row">
+          <label>{t('lead.phone')}<input dir="ltr" value={f.phone} onChange={set('phone')} /></label>
+          <label>{t('lead.email')}<input dir="ltr" value={f.email} onChange={set('email')} /></label>
+        </div>
+        <div className="row">
+          <label>{t('q.currency')}<input dir="ltr" value={f.currency} onChange={set('currency')} maxLength={8} required /></label>
+          <label>{t('co.defaultTax')}<input dir="ltr" type="number" min="0" max="100" step="0.01" value={f.tax_rate} onChange={set('tax_rate')} /></label>
+        </div>
+        <label>{t('co.terms')}<textarea rows="3" value={f.quote_terms} onChange={set('quote_terms')} /></label>
+        <div className="actions"><button className="primary">{t('common.save')}</button></div>
+      </form>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
 export default function SettingsPage({ can }) {
   const [fields, setFields] = useState([]);
   const [form, setForm] = useState({ entity: 'lead', label: '', type: 'text', options: '' });
@@ -169,6 +206,7 @@ export default function SettingsPage({ can }) {
       {error && <div className="error">{error}</div>}
       <WhatsAppCard can={can} />
       {can('settings.manage') && <DistributionCard can={can} />}
+      {can('settings.manage') && <CompanyCard />}
       {can('settings.manage') && (
       <section className="card">
         <h2>{t('set.fields')}</h2>

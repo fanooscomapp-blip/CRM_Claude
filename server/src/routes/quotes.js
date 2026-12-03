@@ -1,0 +1,198 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { HttpError, notFound } from '../lib/errors.js';
+import { requirePermission } from '../middleware/auth.js';
+
+const router = Router();
+const uuid = z.string().uuid();
+const text = (max) => z.string().trim().max(max).nullish();
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const scope = (req) => req.scopeIds;
+
+// ---- Company details shown on quotes ----
+const COMPANY_DEFAULT = { name: '', address: '', phone: '', email: '', tax_number: '', currency: 'EGP', tax_rate: 0, quote_terms: '' };
+const getCompany = async (q) => ({ ...COMPANY_DEFAULT, ...((await q("SELECT value FROM tenant_settings WHERE key = 'company'")).rows[0]?.value || {}) });
+
+router.get('/settings/company', async (req, res) => {
+  const c = await req.db(getCompany);
+  res.json({ ...c, name: c.name || req.user.tenant_name });
+});
+
+router.put('/settings/company', requirePermission('settings.manage'), async (req, res) => {
+  const b = z.object({
+    name: z.string().trim().max(160).default(''), address: z.string().trim().max(300).default(''), phone: z.string().trim().max(60).default(''),
+    email: z.string().trim().max(160).default(''), tax_number: z.string().trim().max(60).default(''),
+    currency: z.string().trim().min(1).max(8).default('EGP'), tax_rate: z.coerce.number().min(0).max(100).default(0),
+    quote_terms: z.string().trim().max(2000).default(''),
+  }).parse(req.body);
+  await req.db((q) => q(
+    `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'company', $2)
+     ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(b)]));
+  res.json(b);
+});
+
+// ---- Products ----
+const productSchema = z.object({
+  name: z.string().trim().min(1).max(200), sku: text(60), description: text(1000),
+  unit_price: z.coerce.number().min(0).max(1e11).default(0), is_active: z.boolean().default(true),
+});
+
+router.get('/products', async (req, res) => {
+  const f = z.object({ q: z.string().trim().max(80).optional(), active: z.enum(['1']).optional() }).parse(req.query);
+  const { rows } = await req.db((q) => q(
+    `SELECT id, name, sku, description, unit_price::float AS unit_price, is_active FROM products
+      WHERE ($1::text IS NULL OR name ILIKE '%' || $1 || '%' OR sku ILIKE '%' || $1 || '%') AND ($2::boolean IS NOT TRUE OR is_active)
+      ORDER BY name LIMIT 1000`, [f.q || null, f.active === '1']));
+  res.json(rows);
+});
+
+const saveProduct = async (req, id) => {
+  const b = productSchema.parse(req.body);
+  const vals = [b.name, b.sku || null, b.description || null, b.unit_price, b.is_active];
+  const { rows } = await req.db((q) => (id
+    ? q('UPDATE products SET name = $1, sku = $2, description = $3, unit_price = $4, is_active = $5 WHERE id = $6 RETURNING id', [...vals, id])
+    : q('INSERT INTO products (name, sku, description, unit_price, is_active, tenant_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [...vals, req.user.tenant_id])));
+  if (!rows[0]) throw notFound();
+  return rows[0];
+};
+router.post('/products', requirePermission('products.manage'), async (req, res) => res.status(201).json(await saveProduct(req, null)));
+router.patch('/products/:id', requirePermission('products.manage'), async (req, res) => res.json(await saveProduct(req, uuid.parse(req.params.id))));
+router.delete('/products/:id', requirePermission('products.manage'), async (req, res) => {
+  const r = await req.db((q) => q('DELETE FROM products WHERE id = $1', [uuid.parse(req.params.id)]));
+  if (!r.rowCount) throw notFound();
+  res.status(204).end();
+});
+
+// ---- Quotes ----
+const quoteSchema = z.object({
+  status: z.enum(['draft', 'sent', 'accepted', 'rejected']).default('draft'),
+  issue_date: day.optional(), valid_until: day.nullish(),
+  currency: z.string().trim().min(1).max(8).optional(),
+  discount_pct: z.coerce.number().min(0).max(100).default(0),
+  tax_rate: z.coerce.number().min(0).max(100).optional(),
+  notes: text(2000),
+  items: z.array(z.object({
+    product_id: uuid.nullish(), description: z.string().trim().min(1).max(500),
+    quantity: z.coerce.number().positive().max(1e9), unit_price: z.coerce.number().min(0).max(1e11),
+    discount_pct: z.coerce.number().min(0).max(100).default(0),
+  })).min(1).max(200),
+});
+
+// All money maths happens here, in whole cents, so the stored totals never depend on the browser.
+const cents = (n) => Math.round(n * 100);
+export function computeTotals(items, discountPct, taxRate) {
+  const lines = items.map((it) => Math.round(cents(it.unit_price) * it.quantity * (1 - it.discount_pct / 100)));
+  const subtotal = lines.reduce((a, b) => a + b, 0);
+  const discount = Math.round(subtotal * discountPct / 100);
+  const tax = Math.round((subtotal - discount) * taxRate / 100);
+  return { lines: lines.map((c) => c / 100), subtotal: subtotal / 100, discount_total: discount / 100, tax_total: tax / 100, total: (subtotal - discount + tax) / 100 };
+}
+
+const QUOTE_COLS = `qt.id, qt.lead_id, qt.seq, qt.status, to_char(qt.issue_date, 'YYYY-MM-DD') AS issue_date, to_char(qt.valid_until, 'YYYY-MM-DD') AS valid_until,
+  qt.currency, qt.discount_pct::float AS discount_pct, qt.tax_rate::float AS tax_rate, qt.notes,
+  qt.subtotal::float AS subtotal, qt.discount_total::float AS discount_total, qt.tax_total::float AS tax_total, qt.total::float AS total, qt.created_at,
+  c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, co.name AS company_name, l.name AS lead_title, u.name AS created_by_name`;
+const QUOTE_FROM = `quotes qt JOIN leads l ON l.id = qt.lead_id JOIN contacts c ON c.id = l.contact_id
+  LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = qt.created_by`;
+// A quote is visible exactly when its deal is.
+const VISIBLE = `($1::uuid[] IS NULL OR l.owner_id = ANY($1))`;
+
+router.get('/quotes', async (req, res) => {
+  const f = z.object({ lead_id: uuid.optional(), status: z.enum(['draft', 'sent', 'accepted', 'rejected']).optional(), q: z.string().trim().max(80).optional() }).parse(req.query);
+  const { rows } = await req.db((q) => q(
+    `SELECT ${QUOTE_COLS} FROM ${QUOTE_FROM}
+      WHERE ${VISIBLE} AND ($2::uuid IS NULL OR qt.lead_id = $2) AND ($3::text IS NULL OR qt.status = $3)
+        AND ($4::text IS NULL OR c.name ILIKE '%' || $4 || '%' OR co.name ILIKE '%' || $4 || '%')
+      ORDER BY qt.seq DESC LIMIT 500`, [scope(req), f.lead_id || null, f.status || null, f.q || null]));
+  res.json(rows);
+});
+
+const loadQuote = async (q, req, id) => {
+  const quote = (await q(`SELECT ${QUOTE_COLS} FROM ${QUOTE_FROM} WHERE qt.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
+  if (!quote) throw notFound();
+  quote.items = (await q(
+    `SELECT id, product_id, description, quantity::float AS quantity, unit_price::float AS unit_price, discount_pct::float AS discount_pct, line_total::float AS line_total
+       FROM quote_items WHERE quote_id = $1 ORDER BY position`, [id])).rows;
+  return quote;
+};
+
+router.get('/quotes/:id', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.json(await req.db((q) => loadQuote(q, req, id)));
+});
+
+const writeItems = async (q, req, quoteId, items, lines) => {
+  await q('DELETE FROM quote_items WHERE quote_id = $1', [quoteId]);
+  for (const [i, it] of items.entries()) {
+    await q(
+      `INSERT INTO quote_items (tenant_id, quote_id, product_id, description, quantity, unit_price, discount_pct, line_total, position)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [req.user.tenant_id, quoteId, it.product_id || null, it.description, it.quantity, it.unit_price, it.discount_pct, lines[i], i]);
+  }
+};
+
+// When a quote is accepted, the deal's value follows the quote's total.
+const onAccepted = async (q, req, leadId, seq, total) => {
+  await q('UPDATE leads SET value = $2, updated_at = now() WHERE id = $1', [leadId, total]);
+  await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'quote_accepted',$4)", [req.user.tenant_id, leadId, req.user.id, `#${seq}`]);
+};
+
+router.post('/quotes', requirePermission('leads.edit'), async (req, res) => {
+  const b = quoteSchema.extend({ lead_id: uuid }).parse(req.body);
+  try {
+    const out = await req.db(async (q) => {
+      const lead = (await q(`SELECT l.id FROM leads l WHERE l.id = $2 AND ${VISIBLE}`, [scope(req), b.lead_id])).rows[0];
+      if (!lead) throw notFound();
+      const company = await getCompany(q);
+      const taxRate = b.tax_rate ?? Number(company.tax_rate) ?? 0;
+      const t = computeTotals(b.items, b.discount_pct, taxRate);
+      // One number at a time per company, so two people saving together cannot get the same quote number.
+      await q('SELECT pg_advisory_xact_lock(hashtext($1))', [`quote-seq-${req.user.tenant_id}`]);
+      const quote = (await q(
+        `INSERT INTO quotes (tenant_id, lead_id, seq, status, issue_date, valid_until, currency, discount_pct, tax_rate, notes, subtotal, discount_total, tax_total, total, created_by)
+         VALUES ($1,$2,(SELECT COALESCE(max(seq), 0) + 1 FROM quotes),$3,COALESCE($4::date, CURRENT_DATE),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, seq`,
+        [req.user.tenant_id, b.lead_id, b.status, b.issue_date || null, b.valid_until || null, b.currency || company.currency, b.discount_pct, taxRate,
+          b.notes ?? (company.quote_terms || null), t.subtotal, t.discount_total, t.tax_total, t.total, req.user.id])).rows[0];
+      await writeItems(q, req, quote.id, b.items, t.lines);
+      await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'quote_created',$4)", [req.user.tenant_id, b.lead_id, req.user.id, `#${quote.seq}`]);
+      if (b.status === 'accepted') await onAccepted(q, req, b.lead_id, quote.seq, t.total);
+      return quote;
+    });
+    res.status(201).json(out);
+  } catch (err) {
+    if (err.code === '23503') throw new HttpError(400, 'Unknown product');
+    throw err;
+  }
+});
+
+router.patch('/quotes/:id', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = quoteSchema.parse(req.body);
+  try {
+    await req.db(async (q) => {
+      const cur = await loadQuote(q, req, id);
+      const taxRate = b.tax_rate ?? cur.tax_rate;
+      const t = computeTotals(b.items, b.discount_pct, taxRate);
+      await q(
+        `UPDATE quotes SET status = $2, issue_date = COALESCE($3::date, issue_date), valid_until = $4, currency = COALESCE($5, currency),
+                discount_pct = $6, tax_rate = $7, notes = $8, subtotal = $9, discount_total = $10, tax_total = $11, total = $12, updated_at = now()
+          WHERE id = $1`,
+        [id, b.status, b.issue_date || null, b.valid_until || null, b.currency || null, b.discount_pct, taxRate, b.notes || null,
+          t.subtotal, t.discount_total, t.tax_total, t.total]);
+      await writeItems(q, req, id, b.items, t.lines);
+      if (b.status === 'accepted' && cur.status !== 'accepted') await onAccepted(q, req, cur.lead_id, cur.seq, t.total);
+    });
+    res.json({ id });
+  } catch (err) {
+    if (err.code === '23503') throw new HttpError(400, 'Unknown product');
+    throw err;
+  }
+});
+
+router.delete('/quotes/:id', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  await req.db(async (q) => { await loadQuote(q, req, id); await q('DELETE FROM quotes WHERE id = $1', [id]); });
+  res.status(204).end();
+});
+
+export default router;

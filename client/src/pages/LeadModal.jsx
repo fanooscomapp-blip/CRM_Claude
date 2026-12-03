@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t, dateTime, SOURCES, sourceLabel } from '../lib/i18n.js';
+import { t, dateTime, SOURCES, sourceLabel, money2 } from '../lib/i18n.js';
 import TaskModal from './TaskModal.jsx';
 import CustomFields from './CustomFields.jsx';
+import QuoteModal from './QuoteModal.jsx';
 
 const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email', 'whatsapp'];
-const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change'];
+const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted'];
 
 export default function LeadModal({ lead, pipelines, pipelineId, users, user, can, openChat, onClose, onSaved }) {
   const isNew = !lead.id;
@@ -26,6 +27,8 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
   const [tasks, setTasks] = useState([]);
   const [entry, setEntry] = useState({ type: 'note', body: '' });
   const [taskEditing, setTaskEditing] = useState(null);
+  const [quotes, setQuotes] = useState([]);
+  const [quoteEditing, setQuoteEditing] = useState(null);
   const [error, setError] = useState('');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const editable = isNew ? can('leads.create') : can('leads.edit');
@@ -35,6 +38,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
   const loadSide = () => Promise.all([
     api(`/leads/${lead.id}/activities`).then(setActivities),
     api(`/tasks?lead_id=${lead.id}`).then(setTasks),
+    api(`/quotes?lead_id=${lead.id}`).then(setQuotes),
     lead.contact_deals > 1
       ? api(`/leads?contact_id=${lead.contact_id}`).then((all) => setSiblings(all.filter((l) => l.id !== lead.id)))
       : Promise.resolve(),
@@ -153,6 +157,17 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                 </div>
               ))}
 
+              <div className="side-head spaced-top">
+                <h3>{t('q.quotes')}</h3>
+                {can('leads.edit') && <button type="button" onClick={() => setQuoteEditing({ lead_id: lead.id })}>{t('q.new')}</button>}
+              </div>
+              {quotes.map((qt) => (
+                <button key={qt.id} type="button" className="deal-line" onClick={() => setQuoteEditing(qt)}>
+                  <span><strong>#{qt.seq}</strong><small className="muted" dir="ltr">{qt.issue_date}</small></span>
+                  <span className="deal-line-end"><b>{money2(qt.total)} {qt.currency}</b><span className={`badge q-${qt.status}`}>{t(`q.status.${qt.status}`)}</span></span>
+                </button>
+              ))}
+
               <h3 className="spaced">{t('lead.activity')}</h3>
               <form className="row" onSubmit={addActivity}>
                 <select className="narrow" value={entry.type} onChange={(e) => setEntry({ ...entry, type: e.target.value })}>
@@ -173,6 +188,11 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
           )}
         </div>
       </div>
+      {quoteEditing && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <QuoteModal quote={quoteEditing} can={can} onClose={() => setQuoteEditing(null)} onSaved={() => { setQuoteEditing(null); loadSide(); }} />
+        </div>
+      )}
       {taskEditing && (
         <div onClick={(e) => e.stopPropagation()}>
           <TaskModal task={taskEditing.id ? taskEditing : null} lead={lead} users={users} user={user} can={can}

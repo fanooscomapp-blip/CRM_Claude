@@ -245,3 +245,37 @@ table.hover tbody tr { cursor:pointer; } table.hover tbody tr:hover { background
 .check-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:2px 12px; margin-bottom:8px; }
 .source-rule { border:1px solid var(--line); border-radius:var(--radius); padding:10px 12px; margin-bottom:10px; }
 input[type=radio] { width:16px; height:16px; accent-color:var(--brand); box-shadow:none; }
+
+/* Quotes */
+.badge.q-draft { background:var(--line-soft); color:#33494E; } .badge.q-sent { background:#DDEAF6; color:#1F4E82; }
+.badge.q-accepted { background:var(--good-soft); color:var(--good); } .badge.q-rejected { background:var(--danger-soft); color:var(--danger); }
+.quote-modal { max-width:980px; }
+table.items th, table.items td { padding:6px; border-bottom:0; background:none; } table.items td { vertical-align:top; }
+table.items input, table.items select { min-width:84px; } .item-desc { min-width:260px; } .item-desc select { margin-bottom:4px; }
+.line-total { padding-top:14px !important; white-space:nowrap; font-weight:600; }
+.quote-bottom { display:flex; gap:24px; margin-top:14px; align-items:flex-start; flex-wrap:wrap; } .quote-notes { flex:1 1 300px; }
+.quote-sum, .sheet-totals { flex:0 0 320px; max-width:100%; }
+.quote-sum > div, .sheet-totals > div { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:6px 0; border-bottom:1px solid var(--line-soft); font-variant-numeric:tabular-nums; }
+.quote-sum label { display:flex; align-items:center; gap:8px; margin:0; } .quote-sum label input { width:84px; margin:0; }
+.grand { font-size:16px; border-bottom:0 !important; border-top:2px solid var(--petrol); margin-top:4px; padding-top:10px !important; }
+
+/* Amounts and numbers keep their left-to-right order inside Arabic text (-657.50, #12, 14,241.45 EGP). */
+.quote-sum b, .sheet-totals b, .sheet-meta b, .deal-line-end b, .deal-line strong { direction:ltr; unicode-bidi:isolate; }
+
+/* Printable quote: invisible on screen, the only thing on paper. */
+.print-area { display:none; }
+@media print {
+  @page { margin:16mm; }
+  html, body { height:auto; background:#fff; }
+  #root { display:none; }
+  .print-area { display:block; color:#111; font-size:12.5pt; }
+  .sheet-head { display:flex; justify-content:space-between; gap:24px; border-bottom:2px solid #0E3A45; padding-bottom:12px; margin-bottom:16px; }
+  .sheet-head h1 { font-size:20pt; margin:0 0 4px; } .sheet-head h2 { font-size:16pt; margin:0 0 6px; color:#0E3A45; } .sheet-head p { margin:0 0 2px; }
+  .sheet-to { margin-bottom:14px; }
+  .sheet-table { width:100%; border-collapse:collapse; margin-bottom:16px; }
+  .sheet-table th { background:#EEF2F1 !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; text-align:start; padding:7px 8px; border-bottom:1px solid #999; font-size:11pt; color:#111; }
+  .sheet-table td { padding:7px 8px; border-bottom:1px solid #ddd; }
+  .sheet-totals { margin-inline-start:auto; width:300px; } .sheet-totals > div { border-bottom:1px solid #ddd; }
+  .sheet-notes { margin-top:22px; } .sheet-notes p { white-space:pre-wrap; margin:4px 0 0; }
+  .sheet-foot { margin-top:28px; color:#555; font-size:10.5pt; }
+}

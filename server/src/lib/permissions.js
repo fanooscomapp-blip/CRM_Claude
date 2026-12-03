@@ -7,13 +7,14 @@ export const PERMISSIONS = [
   'users.manage',
   'roles.manage',
   'integrations.manage',
+  'products.manage',   // product catalogue used in quotes
   'settings.manage',   // custom fields and other company-wide settings
 ];
 
 // scope: how far a role sees - own records, own team (everyone below in the reporting tree), or the whole company.
 export const DEFAULT_ROLES = [
   { name: 'Admin', scope: 'all', permissions: PERMISSIONS },
-  { name: 'Sales Manager', scope: 'all', permissions: ['leads.create', 'leads.edit', 'leads.assign', 'pipeline.manage'] },
+  { name: 'Sales Manager', scope: 'all', permissions: ['leads.create', 'leads.edit', 'leads.assign', 'pipeline.manage', 'products.manage'] },
   { name: 'Team Leader', scope: 'team', permissions: ['leads.create', 'leads.edit', 'leads.assign'] },
   { name: 'Sales Agent', scope: 'own', permissions: ['leads.create', 'leads.edit'] },
 ];

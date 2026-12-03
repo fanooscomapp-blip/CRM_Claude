@@ -10,13 +10,14 @@ import ContactsPage from './pages/ContactsPage.jsx';
 import TasksPage from './pages/TasksPage.jsx';
 import TeamPage from './pages/TeamPage.jsx';
 import InboxPage from './pages/InboxPage.jsx';
+import QuotesPage from './pages/QuotesPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
 import PlatformPage from './pages/PlatformPage.jsx';
 import ChangePasswordModal from './pages/ChangePasswordModal.jsx';
 import NotificationsBell from './pages/NotificationsBell.jsx';
 import LegalPage from './pages/LegalPage.jsx';
 
-const TABS = ['dashboard', 'pipeline', 'inbox', 'leads', 'contacts', 'tasks', 'team', 'settings'];
+const TABS = ['dashboard', 'pipeline', 'inbox', 'leads', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
 const linkFromUrl = () => { const p = new URLSearchParams(window.location.search); return p.get('invite') ? { token: p.get('invite'), invite: true } : p.get('reset') ? { token: p.get('reset') } : null; };
 const resetTokenFromUrl = () => linkFromUrl()?.token || null;
@@ -57,6 +58,7 @@ export default function App() {
     inbox: <InboxPage user={user} can={can} goTo={setTab} openId={chatId} onOpened={() => setChatId(null)} />,
     leads: <LeadsPage user={user} can={can} openChat={openChat} />,
     contacts: <ContactsPage user={user} can={can} openChat={openChat} />,
+    quotes: <QuotesPage user={user} can={can} />,
     tasks: <TasksPage user={user} can={can} />,
     team: <TeamPage user={user} can={can} />,
     settings: <SettingsPage user={user} can={can} />,

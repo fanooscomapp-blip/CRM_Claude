@@ -16,6 +16,7 @@ import platformRoutes from './routes/platform.js';
 import contactRoutes from './routes/contacts.js';
 import settingsRoutes from './routes/settings.js';
 import whatsappRoutes from './routes/whatsapp.js';
+import quoteRoutes from './routes/quotes.js';
 
 export function createApp() {
   const app = express();
@@ -34,7 +35,7 @@ export function createApp() {
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: Number(process.env.AUTH_RATE_LIMIT || 100), skip: (req) => req.path === '/me' }), authRoutes);
   app.use('/api/platform', requirePlatform, platformRoutes);
-  app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes, settingsRoutes, whatsappRoutes);
+  app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes, settingsRoutes, whatsappRoutes, quoteRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
