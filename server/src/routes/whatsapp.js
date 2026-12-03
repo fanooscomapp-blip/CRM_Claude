@@ -81,7 +81,7 @@ router.get('/whatsapp/signup-config', requirePermission('integrations.manage'), 
 router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'), async (req, res) => {
   const b = z.object({
     code: z.string().min(10).max(2000),
-    waba_id: z.string().regex(/^\d{5,25}$/),
+    waba_id: z.string().regex(/^\d{5,25}$/).optional(), // normally reported by Meta's window; looked up from the token when it is not
     phone_number_id: z.string().regex(/^\d{5,25}$/).optional(),
     business_id: z.string().regex(/^\d{5,25}$/).optional(),
     coexistence: z.boolean().default(false),
@@ -98,6 +98,17 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
   const token = exchanged.access_token;
   if (!token) throw new HttpError(400, 'WhatsApp: no access token was returned');
 
+  // If the browser never received the account id from Meta's window, read it from the token itself:
+  // the token lists the WhatsApp accounts it was granted.
+  if (!b.waba_id) {
+    const dbg = await graph(`debug_token?input_token=${encodeURIComponent(token)}`, { token: `${meta.appId}|${meta.appSecret}` });
+    const scopes = dbg.data?.granular_scopes || [];
+    const ids = (scopes.find((x) => x.scope === 'whatsapp_business_management') || scopes.find((x) => x.scope === 'whatsapp_business_messaging'))?.target_ids || [];
+    if (!ids.length) throw new HttpError(400, 'WhatsApp: the sign-in finished without sharing a WhatsApp account');
+    b.waba_id = String(ids[0]);
+    console.log(`whatsapp signup: account id taken from the token (${ids.length} shared)`);
+  }
+
   // 2. Which number? The coexistence flow reports only the account, which holds exactly one number.
   let phoneId = b.phone_number_id;
   if (!phoneId) {
@@ -107,6 +118,7 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
   }
   const info = await graph(`${phoneId}?fields=display_phone_number,verified_name,is_on_biz_app,platform_type`, { token });
   const coexistence = b.coexistence || info.is_on_biz_app === true;
+  console.log(`whatsapp signup: tenant ${req.user.tenant_id} number ${phoneId} coexistence=${coexistence}`);
 
   // 3. Route this account's events to our webhook.
   await graph(`${b.waba_id}/subscribed_apps`, { token, method: 'POST' });

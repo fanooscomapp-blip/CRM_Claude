@@ -38,13 +38,14 @@ function WhatsAppCard({ can }) {
   const connectWithMeta = async () => {
     setMsg(null); setBusy(true);
     try {
-      const result = await runEmbeddedSignup(signup);
+      setMsg({ ok: true, text: t('es.waiting') });
+      const result = await runEmbeddedSignup(signup, (status) => { if (status === 'finishing') setMsg({ ok: true, text: t('es.connecting') }); });
       setMsg({ ok: true, text: t('es.connecting') });
       const r = await api('/whatsapp/embedded-signup', { method: 'POST', body: result });
       setMsg(r.sync_error ? { ok: false, text: `${t('es.syncWarn')} ${r.sync_error}` } : null);
       await load();
     } catch (err) {
-      const known = { cancelled: 'es.cancelled', sdk_blocked: 'es.blocked', no_session: 'es.noSession' }[err.message];
+      const known = { cancelled: 'es.cancelled', sdk_blocked: 'es.blocked', no_session: 'es.noSession', no_code: 'es.noCode' }[err.message];
       setMsg({ ok: false, text: known ? t(known) : err.message });
     } finally { setBusy(false); }
   };

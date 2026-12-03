@@ -22,6 +22,7 @@ const graphStub = http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
     if (graphFail || req.headers.authorization === 'Bearer bad-token-0000000000000000') { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: graphFail || 'Invalid OAuth access token' } })); }
     if (req.url.startsWith('/oauth/access_token')) { if (!req.url.includes('client_secret=meta-secret') || req.url.includes('code=bad')) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'This authorization code has expired' } })); } return res.end(JSON.stringify({ access_token: 'business-token-abcdefghijklmnop' })); }
+    if (req.url.startsWith('/debug_token')) return res.end(JSON.stringify({ data: { granular_scopes: [{ scope: 'whatsapp_business_management', target_ids: ['7700000001'] }] } }));
     if (req.url.includes('/phone_numbers')) return res.end(JSON.stringify({ data: [{ id: '4400110011', display_phone_number: '+20 100 000 0000' }] }));
     if (req.url.startsWith('/4400110011?')) return res.end(JSON.stringify({ display_phone_number: '+20 100 000 0000', verified_name: 'My Shop', is_on_biz_app: true, platform_type: 'CLOUD_API' }));
     if (req.url.endsWith('/smb_app_data') || req.url.endsWith('/register')) return res.end(JSON.stringify({ messaging_product: 'whatsapp', request_id: 'r1', success: true }));
@@ -842,6 +843,13 @@ test('embedded signup: coexistence connects the app number, syncs contacts and h
   assert.equal(graphCalls.at(-1).auth, 'Bearer business-token-abcdefghijklmnop');
   let conn = (await api('GET', '/api/whatsapp/connection', { token })).body;
   assert.deepEqual([conn.connected, conn.mode, conn.sync_status], [true, 'coexistence', 'requested']);
+
+  // when Meta's window never reported the account, it is read from the token (using the app's own credentials)
+  const before = graphCalls.length;
+  const again = await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'good-code-123456' } });
+  assert.deepEqual([again.status, again.body.mode], [200, 'coexistence']);
+  const dbg = graphCalls.slice(before).find((c) => c.url.startsWith('/debug_token'));
+  assert.equal(dbg.auth, 'Bearer 1652411409955755|meta-secret');
 
   // contacts from the phone app
   await hook('smb_app_state_sync', { state_sync: [{ type: 'contact', action: 'add', contact: { full_name: 'Hany Saad', phone_number: '201500000001' } }, { type: 'contact', action: 'add', contact: { phone_number: '201500000002' } }] });
