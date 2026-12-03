@@ -69,8 +69,9 @@ router.delete('/stages/:id', requirePermission('pipeline.manage'), async (req, r
 
 // ---- Leads (deals) ----
 // A lead is a deal in the pipeline; the person lives in contacts (see routes/contacts.js).
-// Users without leads.view_all only ever see and touch leads assigned to them.
-const scope = (req) => (req.can('leads.view_all') ? null : req.user.id);
+// Whose records the user may see and touch: null = the whole company, otherwise a list of user ids
+// (just themselves, or themselves plus their team). Set in middleware/auth.js from the role's scope.
+const scope = (req) => req.scopeIds;
 
 const text = (max) => z.string().trim().max(max).nullish();
 const contactFields = { name: z.string().trim().min(1).max(160), phone: text(40), email: text(160), company: text(160) };
@@ -108,10 +109,10 @@ const leadFilters = z.object({
 const listLeads = (req, limit) => {
   const f = leadFilters.parse(req.query);
   // A restricted user is always pinned to their own leads, whatever owner filter they send.
-  const owner = scope(req) || (f.owner_id && f.owner_id !== 'none' ? f.owner_id : null);
+  const owner = f.owner_id && f.owner_id !== 'none' ? f.owner_id : null; // a filter inside what the user may see
   return req.db((q) => q(
     `SELECT ${LEAD_COLS} FROM ${LEAD_FROM}
-      WHERE ($1::uuid IS NULL OR l.owner_id = $1)
+      WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1))
         AND ($2::boolean IS NOT TRUE OR l.owner_id IS NULL)
         AND ($3::text IS NULL OR c.name ILIKE '%' || $3 || '%' OR c.phone ILIKE '%' || $3 || '%' OR co.name ILIKE '%' || $3 || '%'
              OR c.email ILIKE '%' || $3 || '%' OR l.name ILIKE '%' || $3 || '%')
@@ -119,8 +120,9 @@ const listLeads = (req, limit) => {
         AND ($5::text IS NULL OR l.source = $5)
         AND ($6::uuid IS NULL OR l.contact_id = $6)
         AND ($7::uuid IS NULL OR s.pipeline_id = $7)
+        AND ($8::uuid IS NULL OR l.owner_id = $8)
       ORDER BY l.updated_at DESC LIMIT ${Number(limit)}`,
-    [owner, !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null, f.contact_id || null, f.pipeline_id || null]));
+    [scope(req), !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null, f.contact_id || null, f.pipeline_id || null, owner]));
 };
 
 router.get('/leads', async (req, res) => res.json((await listLeads(req, 1000)).rows));
@@ -172,6 +174,7 @@ router.post('/leads', requirePermission('leads.create'), async (req, res) => {
   if (!body.contact_id && !body.name) throw new HttpError(400, 'Invalid input');
   // Only people who may assign can hand a new lead to someone else.
   const owner = req.can('leads.assign') && body.owner_id !== undefined ? body.owner_id : req.user.id;
+  req.assertAssignable(owner);
   try {
     const row = await req.db(async (q) => {
       await assertLeadSlot(q);
@@ -207,6 +210,7 @@ router.post('/leads/import', requirePermission('leads.create'), async (req, res)
     owner_id: uuid.nullish(),
   }).parse(req.body);
   const owner = req.can('leads.assign') && body.owner_id !== undefined ? body.owner_id : req.user.id;
+  req.assertAssignable(owner);
   try {
     const result = await req.db(async (q) => {
       const plan = await tenantPlan(q);
@@ -243,6 +247,7 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
   const id = uuid.parse(req.params.id);
   const body = z.object({ ...contactFields, ...dealFields }).partial().parse(req.body);
   if (body.owner_id !== undefined && !req.can('leads.assign')) throw new HttpError(403, 'Forbidden');
+  req.assertAssignable(body.owner_id);
   const sets = []; const params = [id];
   const add = (col, v) => { params.push(v); sets.push(`${col} = $${params.length}`); };
   for (const k of ['source', 'value', 'expected_close', 'lost_reason', 'stage_id', 'owner_id']) if (body[k] !== undefined) add(k, body[k]);
@@ -255,7 +260,7 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
       const cur = (await q(
         `SELECT l.stage_id, l.owner_id, l.contact_id, c.name AS contact_name, s.name AS stage_name, u.name AS owner_name
            FROM leads l JOIN stages s ON s.id = l.stage_id JOIN contacts c ON c.id = l.contact_id LEFT JOIN users u ON u.id = l.owner_id
-          WHERE l.id = $1 AND ($2::uuid IS NULL OR l.owner_id = $2) FOR UPDATE OF l`, [id, scope(req)])).rows[0];
+          WHERE l.id = $1 AND ($2::uuid[] IS NULL OR l.owner_id = ANY($2)) FOR UPDATE OF l`, [id, scope(req)])).rows[0];
       if (!cur) throw notFound();
       const stageChanged = body.stage_id !== undefined && body.stage_id !== cur.stage_id;
       const ownerChanged = body.owner_id !== undefined && (body.owner_id ?? null) !== cur.owner_id;
@@ -287,14 +292,14 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
 
 router.delete('/leads/:id', requirePermission('leads.delete'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const r = await req.db((q) => q('DELETE FROM leads WHERE id = $1 AND ($2::uuid IS NULL OR owner_id = $2)', [id, scope(req)]));
+  const r = await req.db((q) => q('DELETE FROM leads WHERE id = $1 AND ($2::uuid[] IS NULL OR owner_id = ANY($2))', [id, scope(req)]));
   if (!r.rowCount) throw notFound();
   res.status(204).end();
 });
 
 // ---- Activity timeline ----
 const visibleLead = async (q, req, id) => {
-  const r = await q('SELECT 1 FROM leads WHERE id = $1 AND ($2::uuid IS NULL OR owner_id = $2)', [id, scope(req)]);
+  const r = await q('SELECT 1 FROM leads WHERE id = $1 AND ($2::uuid[] IS NULL OR owner_id = ANY($2))', [id, scope(req)]);
   if (!r.rowCount) throw notFound();
 };
 
@@ -343,20 +348,22 @@ router.get('/tasks', async (req, res) => {
     lead_id: uuid.optional(),
     assigned_to: uuid.optional(),
   }).parse(req.query);
-  const assignee = scope(req) || f.assigned_to || null;
+
   const { rows } = await req.db((q) => q(
     `SELECT ${TASK_COLS} FROM tasks t LEFT JOIN leads l ON l.id = t.lead_id LEFT JOIN contacts c ON c.id = l.contact_id JOIN users u ON u.id = t.assigned_to
-      WHERE ($1::uuid IS NULL OR t.assigned_to = $1)
+      WHERE ($1::uuid[] IS NULL OR t.assigned_to = ANY($1))
         AND ($2::timestamptz IS NULL OR t.due_at >= $2) AND ($3::timestamptz IS NULL OR t.due_at < $3)
         AND ($4::text = 'all' OR ($4 = 'open' AND t.done_at IS NULL) OR ($4 = 'done' AND t.done_at IS NOT NULL))
         AND ($5::uuid IS NULL OR t.lead_id = $5)
-      ORDER BY t.due_at LIMIT 2000`, [assignee, f.from || null, f.to || null, f.status, f.lead_id || null]));
+        AND ($6::uuid IS NULL OR t.assigned_to = $6)
+      ORDER BY t.due_at LIMIT 2000`, [scope(req), f.from || null, f.to || null, f.status, f.lead_id || null, f.assigned_to || null]));
   res.json(rows);
 });
 
 router.post('/tasks', async (req, res) => {
   const body = taskFields.parse(req.body);
   const assignee = req.can('leads.assign') && body.assigned_to ? body.assigned_to : req.user.id;
+  req.assertAssignable(assignee);
   try {
     const row = await req.db(async (q) => {
       if (body.lead_id) await visibleLead(q, req, body.lead_id);
@@ -381,6 +388,7 @@ router.patch('/tasks/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
   const body = taskFields.partial().extend({ done: z.boolean().optional() }).parse(req.body);
   if (body.assigned_to !== undefined && !req.can('leads.assign')) throw new HttpError(403, 'Forbidden');
+  req.assertAssignable(body.assigned_to);
   const sets = []; const params = [id, scope(req)];
   const add = (sql, v) => { params.push(v); sets.push(sql.replace('?', `$${params.length}`)); };
   for (const k of ['title', 'type', 'due_at', 'duration_min', 'notes', 'lead_id', 'assigned_to']) {
@@ -393,7 +401,7 @@ router.patch('/tasks/:id', async (req, res) => {
     const row = await req.db(async (q) => {
       if (body.lead_id) await visibleLead(q, req, body.lead_id);
       const before = body.assigned_to ? (await q('SELECT assigned_to FROM tasks WHERE id = $1', [id])).rows[0] : null;
-      const updated = (await q(`UPDATE tasks SET ${sets.join(', ')} WHERE id = $1 AND ($2::uuid IS NULL OR assigned_to = $2) RETURNING id, title, due_at, lead_id`, params)).rows[0];
+      const updated = (await q(`UPDATE tasks SET ${sets.join(', ')} WHERE id = $1 AND ($2::uuid[] IS NULL OR assigned_to = ANY($2)) RETURNING id, title, due_at, lead_id`, params)).rows[0];
       if (updated && before && body.assigned_to !== before.assigned_to && body.assigned_to !== req.user.id) {
         await notify(q, req.user.tenant_id, body.assigned_to, 'task_assigned', updated.title, { taskId: id, leadId: updated.lead_id, dueAt: updated.due_at });
       }
@@ -409,7 +417,7 @@ router.patch('/tasks/:id', async (req, res) => {
 
 router.delete('/tasks/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const r = await req.db((q) => q('DELETE FROM tasks WHERE id = $1 AND ($2::uuid IS NULL OR assigned_to = $2)', [id, scope(req)]));
+  const r = await req.db((q) => q('DELETE FROM tasks WHERE id = $1 AND ($2::uuid[] IS NULL OR assigned_to = ANY($2))', [id, scope(req)]));
   if (!r.rowCount) throw notFound();
   res.status(204).end();
 });
@@ -438,23 +446,23 @@ router.get('/dashboard', async (req, res) => {
     const byStage = (await q(
       `SELECT s.id, s.name, s.kind, count(l.id)::int AS count, COALESCE(sum(l.value), 0)::float AS value
          FROM stages s JOIN pipelines p ON p.id = s.pipeline_id AND (($2::uuid IS NULL AND p.is_default) OR p.id = $2)
-         LEFT JOIN leads l ON l.stage_id = s.id AND ($1::uuid IS NULL OR l.owner_id = $1)
+         LEFT JOIN leads l ON l.stage_id = s.id AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))
         GROUP BY s.id ORDER BY s.position`, [me, pipelineId])).rows;
     const byOwner = (await q(
       `SELECT COALESCE(u.name, '') AS name, count(*)::int AS count,
               count(*) FILTER (WHERE s.kind = 'won')::int AS won,
               COALESCE(sum(l.value) FILTER (WHERE s.kind = 'won'), 0)::float AS won_value
          FROM leads l JOIN stages s ON s.id = l.stage_id LEFT JOIN users u ON u.id = l.owner_id
-        WHERE ($1::uuid IS NULL OR l.owner_id = $1) GROUP BY u.name ORDER BY count DESC LIMIT 20`, [me])).rows;
+        WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY u.name ORDER BY count DESC LIMIT 20`, [me])).rows;
     const bySource = (await q(
       `SELECT l.source AS name, count(*)::int AS count FROM leads l
-        WHERE ($1::uuid IS NULL OR l.owner_id = $1) GROUP BY l.source ORDER BY count DESC LIMIT 10`, [me])).rows;
+        WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY l.source ORDER BY count DESC LIMIT 10`, [me])).rows;
     const month = (await q(
       `SELECT count(*) FILTER (WHERE l.created_at >= date_trunc('month', now()))::int AS new_leads,
               count(*) FILTER (WHERE s.kind = 'won' AND l.stage_changed_at >= date_trunc('month', now()))::int AS won,
               COALESCE(sum(l.value) FILTER (WHERE s.kind = 'won' AND l.stage_changed_at >= date_trunc('month', now())), 0)::float AS won_value,
               count(*) FILTER (WHERE s.kind = 'lost' AND l.stage_changed_at >= date_trunc('month', now()))::int AS lost
-         FROM leads l JOIN stages s ON s.id = l.stage_id WHERE ($1::uuid IS NULL OR l.owner_id = $1)`, [me])).rows[0];
+         FROM leads l JOIN stages s ON s.id = l.stage_id WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1))`, [me])).rows[0];
     // "My" tasks for everyone: the dashboard is personal on this point.
     const tasks = (await q(
       `SELECT count(*) FILTER (WHERE due_at < now())::int AS overdue,

@@ -90,7 +90,7 @@ test('signup creates a company with roles and a pipeline', async () => {
   const pipeline = await api('GET', '/api/pipeline', { token });
   assert.equal(pipeline.body.stages.length, 6);
   const roles = await api('GET', '/api/roles', { token });
-  assert.equal(roles.body.roles.length, 3);
+  assert.deepEqual(roles.body.roles.map((r) => [r.name, r.scope]), [['Admin', 'all'], ['Sales Agent', 'own'], ['Sales Manager', 'all'], ['Team Leader', 'team']]);
 });
 
 test('login works and rejects a wrong password', async () => {
@@ -623,4 +623,65 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   const plan = await api('POST', '/api/platform/plans', { token: platformToken, body: { name: `NoWA ${uniq}`, max_users: null, max_leads: null, features: { whatsapp: false, meta: false } } });
   const limited = await signup('h3', plan.body.id);
   assert.equal((await api('PUT', '/api/whatsapp/connection', { token: limited, body: { phone_number_id: `88${Date.now()}`, waba_id: '111111', access_token: 'good-token-000000000000000000' } })).status, 402);
+});
+
+test('hierarchy: a team leader sees and assigns only within their own reporting tree', async () => {
+  const admin = await signup('y1');
+  const roles = (await api('GET', '/api/roles', { token: admin })).body.roles;
+  const role = (n) => roles.find((r) => r.name === n).id;
+  const mk = async (name, roleName, manager) => {
+    const email = `${name.toLowerCase()}-${uniq}@example.com`;
+    const u = await api('POST', '/api/users', { token: admin, body: { name, email, password, role_id: role(roleName), manager_id: manager } });
+    assert.equal(u.status, 201);
+    return { id: u.body.id, token: (await login(email)).body.token };
+  };
+  // Lead A -> Sup (also a team leader) -> Rep1 ; Lead A -> Rep2 ; Lead B -> Rep3
+  const leadA = await mk('LeadA', 'Team Leader', null);
+  const sup = await mk('Sup', 'Team Leader', leadA.id);
+  const rep1 = await mk('Rep1', 'Sales Agent', sup.id);
+  const rep2 = await mk('Rep2', 'Sales Agent', leadA.id);
+  const leadB = await mk('LeadB', 'Team Leader', null);
+  const rep3 = await mk('Rep3', 'Sales Agent', leadB.id);
+  const add = (owner, name, phone) => api('POST', '/api/leads', { token: admin, body: { name, phone, owner_id: owner } });
+  const l1 = await add(rep1.id, 'Deal Rep1', '+201100000001'); await add(rep2.id, 'Deal Rep2', '+201100000002');
+  const l3 = await add(rep3.id, 'Deal Rep3', '+201100000003'); await add(null, 'Unassigned', '+201100000004');
+  const names = async (tok, path = '/api/leads') => (await api('GET', path, { token: tok })).body.map((l) => l.name).sort();
+
+  assert.deepEqual(await names(admin), ['Deal Rep1', 'Deal Rep2', 'Deal Rep3', 'Unassigned']);
+  assert.deepEqual(await names(leadA.token), ['Deal Rep1', 'Deal Rep2']);   // two levels down
+  assert.deepEqual(await names(sup.token), ['Deal Rep1']);
+  assert.deepEqual(await names(leadB.token), ['Deal Rep3']);
+  assert.deepEqual(await names(rep1.token), ['Deal Rep1']);
+  assert.deepEqual(await names(leadA.token, '/api/contacts'), ['Deal Rep1', 'Deal Rep2']);
+  assert.deepEqual(await names(leadA.token, `/api/leads?owner_id=${rep2.id}`), ['Deal Rep2']);     // filter inside the team
+  assert.deepEqual(await names(leadA.token, `/api/leads?owner_id=${rep3.id}`), []);                // filter cannot reach outside
+  assert.equal((await api('GET', '/api/dashboard', { token: leadA.token })).body.byStage.reduce((n, s) => n + s.count, 0), 2);
+
+  // assigning: inside the team yes, outside no; other teams' deals are invisible
+  assert.equal((await api('PATCH', `/api/leads/${l1.body.id}`, { token: leadA.token, body: { owner_id: rep2.id } })).status, 200);
+  assert.equal((await api('PATCH', `/api/leads/${l1.body.id}`, { token: leadA.token, body: { owner_id: rep3.id } })).status, 403);
+  assert.equal((await api('PATCH', `/api/leads/${l3.body.id}`, { token: leadA.token, body: { owner_id: rep1.id } })).status, 404);
+  assert.equal((await api('POST', '/api/leads', { token: leadA.token, body: { name: 'x', owner_id: rep3.id } })).status, 403);
+  const due = new Date(Date.now() + 3600e3).toISOString();
+  assert.equal((await api('POST', '/api/tasks', { token: leadA.token, body: { title: 't', due_at: due, assigned_to: rep1.id } })).status, 201);
+  assert.equal((await api('POST', '/api/tasks', { token: leadA.token, body: { title: 't', due_at: due, assigned_to: rep3.id } })).status, 403);
+  assert.deepEqual((await api('GET', '/api/tasks', { token: leadB.token })).body, []);
+  const flags = (await api('GET', '/api/users', { token: leadA.token })).body;
+  assert.deepEqual(flags.filter((u) => u.assignable).map((u) => u.name).sort(), ['LeadA', 'Rep1', 'Rep2', 'Sup']);
+
+  // moving a rep to another manager moves the visibility with them
+  assert.equal((await api('PATCH', `/api/users/${rep2.id}`, { token: admin, body: { manager_id: leadB.id } })).status, 200);
+  assert.deepEqual(await names(leadA.token), []);
+  assert.deepEqual(await names(leadB.token), ['Deal Rep1', 'Deal Rep2', 'Deal Rep3']); // Rep2 now owns two deals (one reassigned above)
+  // loops are refused
+  assert.equal((await api('PATCH', `/api/users/${leadA.id}`, { token: admin, body: { manager_id: rep1.id } })).status, 400);
+  assert.equal((await api('PATCH', `/api/users/${sup.id}`, { token: admin, body: { manager_id: sup.id } })).status, 400);
+  // a manager from another company cannot be used
+  const other = await signup('y2');
+  const foreign = (await api('GET', '/api/users', { token: other })).body[0].id;
+  assert.equal((await api('PATCH', `/api/users/${rep1.id}`, { token: admin, body: { manager_id: foreign } })).status, 400);
+  // changing a role's scope takes effect at once
+  const tl = roles.find((r) => r.name === 'Team Leader');
+  await api('PATCH', `/api/roles/${tl.id}`, { token: admin, body: { name: tl.name, permissions: tl.permissions, scope: 'all' } });
+  assert.equal((await names(leadA.token)).length, 4);
 });

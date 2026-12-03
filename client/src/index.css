@@ -240,3 +240,5 @@ table.hover tbody tr { cursor:pointer; } table.hover tbody tr:hover { background
 .media-file { display:inline-block; background:rgba(18,38,43,.06); border-radius:8px; padding:8px 12px; color:var(--petrol); font-weight:500; text-decoration:none; margin-bottom:4px; overflow-wrap:anywhere; }
 .media-note { font-size:12.5px; color:var(--muted); margin-bottom:4px; }
 .wa-button { color:#1E7A46; border-color:#B9DEC8; } .wa-button:hover { background:var(--good-soft); }
+.tree-row { display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--line-soft); }
+.role label { margin-bottom:12px; }

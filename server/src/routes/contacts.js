@@ -9,9 +9,9 @@ const router = Router();
 const uuid = z.string().uuid();
 const text = (max) => z.string().trim().max(max).nullish();
 
-// Without leads.view_all a user sees the contacts they created or that have a deal assigned to them.
-const scope = (req) => (req.can('leads.view_all') ? null : req.user.id);
-const VISIBLE = `($1::uuid IS NULL OR c.created_by = $1 OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = c.id AND l.owner_id = $1))`;
+// A user limited to themselves or their team sees the contacts those people created or have a deal with.
+const scope = (req) => req.scopeIds;
+const VISIBLE = `($1::uuid[] IS NULL OR c.created_by = ANY($1) OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = c.id AND l.owner_id = ANY($1)))`;
 
 const contactSchema = z.object({
   name: z.string().trim().min(1).max(160), phone: text(40), email: text(160), company: text(160),
@@ -22,9 +22,9 @@ router.get('/contacts', async (req, res) => {
   const f = z.object({ q: z.string().trim().max(80).optional(), company_id: uuid.optional() }).parse(req.query);
   const { rows } = await req.db((q) => q(
     `SELECT c.id, c.name, c.phone, c.email, c.position, c.company_id, co.name AS company, c.created_at,
-            (SELECT count(*)::int FROM leads l WHERE l.contact_id = c.id AND ($1::uuid IS NULL OR l.owner_id = $1)) AS deals,
+            (SELECT count(*)::int FROM leads l WHERE l.contact_id = c.id AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))) AS deals,
             (SELECT COALESCE(sum(l.value), 0)::float FROM leads l JOIN stages s ON s.id = l.stage_id
-              WHERE l.contact_id = c.id AND s.kind = 'open' AND ($1::uuid IS NULL OR l.owner_id = $1)) AS open_value
+              WHERE l.contact_id = c.id AND s.kind = 'open' AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))) AS open_value
        FROM contacts c LEFT JOIN companies co ON co.id = c.company_id
       WHERE ${VISIBLE}
         AND ($2::text IS NULL OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%' OR c.email ILIKE '%' || $2 || '%' OR co.name ILIKE '%' || $2 || '%')
@@ -92,7 +92,7 @@ router.get('/companies', async (req, res) => {
     `SELECT co.id, co.name, co.phone, co.website, co.address, co.notes, co.created_at,
             (SELECT count(*)::int FROM contacts c WHERE c.company_id = co.id AND ${VISIBLE}) AS contacts,
             (SELECT count(*)::int FROM leads l JOIN contacts c ON c.id = l.contact_id
-              WHERE c.company_id = co.id AND ($1::uuid IS NULL OR l.owner_id = $1)) AS deals
+              WHERE c.company_id = co.id AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))) AS deals
        FROM companies co WHERE ($2::text IS NULL OR co.name ILIKE '%' || $2 || '%')
       ORDER BY co.name LIMIT 1000`, [scope(req), f.q || null]));
   res.json(rows);

@@ -1,5 +1,4 @@
 export const PERMISSIONS = [
-  'leads.view_all',   // without it a user sees only leads assigned to them
   'leads.create',
   'leads.edit',
   'leads.delete',
@@ -11,10 +10,12 @@ export const PERMISSIONS = [
   'settings.manage',   // custom fields and other company-wide settings
 ];
 
+// scope: how far a role sees - own records, own team (everyone below in the reporting tree), or the whole company.
 export const DEFAULT_ROLES = [
-  { name: 'Admin', permissions: PERMISSIONS },
-  { name: 'Sales Manager', permissions: ['leads.view_all', 'leads.create', 'leads.edit', 'leads.assign', 'pipeline.manage'] },
-  { name: 'Sales Agent', permissions: ['leads.create', 'leads.edit'] },
+  { name: 'Admin', scope: 'all', permissions: PERMISSIONS },
+  { name: 'Sales Manager', scope: 'all', permissions: ['leads.create', 'leads.edit', 'leads.assign', 'pipeline.manage'] },
+  { name: 'Team Leader', scope: 'team', permissions: ['leads.create', 'leads.edit', 'leads.assign'] },
+  { name: 'Sales Agent', scope: 'own', permissions: ['leads.create', 'leads.edit'] },
 ];
 
 const STAGE_KINDS = ['open', 'open', 'open', 'open', 'won', 'lost'];

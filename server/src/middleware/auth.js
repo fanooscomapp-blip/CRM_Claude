@@ -24,18 +24,35 @@ export async function requireAuth(req, _res, next) {
   if (claims.pa || !claims.tid) throw new HttpError(401, 'Unauthorized');
   const user = await withTenant(claims.tid, async (q) => {
     const { rows } = await q(
-      `SELECT u.id, u.tenant_id, u.name, u.email, u.is_active, r.id AS role_id, r.name AS role_name, r.permissions, r.is_system,
+      `SELECT u.id, u.tenant_id, u.name, u.email, u.is_active, r.id AS role_id, r.name AS role_name, r.permissions, r.is_system, r.scope AS role_scope,
               t.name AS tenant_name, t.status AS tenant_status
          FROM users u JOIN roles r ON r.id = u.role_id JOIN tenants t ON t.id = u.tenant_id
         WHERE u.id = $1`, [claims.sub]);
     if (rows[0]) rows[0].plan = await tenantPlan(q);
     // The built-in Admin role always holds every permission, including ones added in later versions.
     if (rows[0]?.is_system) rows[0].permissions = PERMISSIONS;
+    if (rows[0]) {
+      const u = rows[0];
+      u.scope = u.is_system ? 'all' : u.role_scope;
+      // Whose records this user may see: null = everyone; otherwise an explicit list of user ids.
+      if (u.scope === 'all') u.scope_ids = null;
+      else if (u.scope === 'own') u.scope_ids = [u.id];
+      else {
+        // Self plus everyone below in the reporting tree. UNION (not UNION ALL) also makes a bad loop harmless.
+        u.scope_ids = (await q(
+          `WITH RECURSIVE team AS (SELECT id FROM users WHERE id = $1
+             UNION SELECT s.id FROM users s JOIN team ON s.manager_id = team.id)
+           SELECT id FROM team`, [u.id])).rows.map((r) => r.id);
+      }
+    }
     return rows[0];
   });
   if (!user || !user.is_active || user.tenant_status !== 'active') throw new HttpError(401, 'Unauthorized');
   req.user = user;
   req.can = (p) => user.permissions.includes(p);
+  req.scopeIds = user.scope_ids;
+  // Assigning work is limited to the people this user can see.
+  req.assertAssignable = (userId) => { if (userId && req.scopeIds && !req.scopeIds.includes(userId)) throw new HttpError(403, 'You can only assign within your team'); };
   req.db = (fn) => withTenant(user.tenant_id, fn);
   next();
 }

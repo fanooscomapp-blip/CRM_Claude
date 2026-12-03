@@ -11,6 +11,7 @@ leads, users, roles, pipeline and integrations; isolation is enforced by Postgre
 - Leads: kanban pipeline, table view with filters and Excel (CSV) export, sources, expected close, lost reason
 - Stage management (rename, reorder, won/lost type, delete), activity timeline (notes, calls, meetings + automatic history)
 - Contacts and companies as their own records (one person, many deals; a phone number identifies a contact), CSV import with duplicate detection
+- Team hierarchy: each user reports to a manager; roles see their own records, their team (any depth) or the whole company; assignment limited to what you can see
 - Team invitations by email (the user chooses their own password); SMTP configured by the super admin in the UI
 - Custom fields on deals and contacts; multiple pipelines
 - WhatsApp inbox (Cloud API): manual connection per company, receive/send, delivery status, 24-hour window with template fallback, template list/create, new chats become leads, mobile-app echoes shown

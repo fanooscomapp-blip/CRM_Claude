@@ -46,7 +46,7 @@ export default function TaskModal({ task, lead, leads, users, user, can, initial
         {can('leads.assign') && (
           <label>{t('task.assignee')}
             <select value={form.assigned_to} onChange={set('assigned_to')}>
-              {users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+              {users.filter((u) => u.is_active && u.assignable).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           </label>
         )}

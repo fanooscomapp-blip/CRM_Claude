@@ -1,12 +1,28 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t, roleLabel, getLang } from '../lib/i18n.js';
+import { t, roleLabel, getLang, initials } from '../lib/i18n.js';
+
+// Indented view of who reports to whom (roots are people without a manager).
+function TeamTree({ users }) {
+  const active = users.filter((u) => u.is_active);
+  const ids = new Set(active.map((u) => u.id));
+  const childrenOf = (id) => active.filter((u) => (u.manager_id && ids.has(u.manager_id) ? u.manager_id : null) === id);
+  const render = (parent, depth, seen) => childrenOf(parent).filter((u) => !seen.has(u.id)).map((u) => (
+    <div key={u.id}>
+      <div className="tree-row" style={{ paddingInlineStart: depth * 26 }}>
+        <span className="avatar small">{initials(u.name)}</span><strong>{u.name}</strong><span className="muted">{roleLabel(u.role)}</span>
+      </div>
+      {render(u.id, depth + 1, new Set([...seen, u.id]))}
+    </div>
+  ));
+  return <div className="tree">{render(null, 0, new Set())}</div>;
+}
 
 export default function TeamPage({ user, can }) {
   const [users, setUsers] = useState([]);
   const [roles, setRoles] = useState([]);
   const [allPermissions, setAllPermissions] = useState([]);
-  const [form, setForm] = useState({ name: '', email: '', role_id: '' });
+  const [form, setForm] = useState({ name: '', email: '', role_id: '', manager_id: '' });
   const [inviteLink, setInviteLink] = useState(null);
   const [notice, setNotice] = useState('');
   const defaultRole = () => (roles.find((r) => r.name === 'Sales Agent') || roles[roles.length - 1])?.id || '';
@@ -31,15 +47,15 @@ export default function TeamPage({ user, can }) {
     e.preventDefault();
     setNotice('');
     run(async () => {
-      afterInvite(await api('/users', { method: 'POST', body: { ...form, role_id: form.role_id || defaultRole(), lang: getLang() } }));
-      setForm({ name: '', email: '', role_id: '' });
+      afterInvite(await api('/users', { method: 'POST', body: { ...form, role_id: form.role_id || defaultRole(), manager_id: form.manager_id || null, lang: getLang() } }));
+      setForm({ name: '', email: '', role_id: '', manager_id: '' });
     });
   };
   const resend = (u) => { setNotice(''); run(async () => afterInvite(await api(`/users/${u.id}/invite`, { method: 'POST', body: { lang: getLang() } }))); };
 
   const togglePermission = (role, perm) => {
     const permissions = role.permissions.includes(perm) ? role.permissions.filter((p) => p !== perm) : [...role.permissions, perm];
-    run(() => api(`/roles/${role.id}`, { method: 'PATCH', body: { name: role.name, permissions } }));
+    run(() => api(`/roles/${role.id}`, { method: 'PATCH', body: { name: role.name, permissions, scope: role.scope } }));
   };
 
   return (
@@ -53,7 +69,7 @@ export default function TeamPage({ user, can }) {
           </p>
         )}
         <table>
-          <thead><tr><th>{t('team.name')}</th><th>{t('team.email')}</th><th>{t('team.role')}</th><th>{t('team.status')}</th></tr></thead>
+          <thead><tr><th>{t('team.name')}</th><th>{t('team.email')}</th><th>{t('team.role')}</th><th>{t('team.manager')}</th><th>{t('team.status')}</th></tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
@@ -65,6 +81,15 @@ export default function TeamPage({ user, can }) {
                       {roles.map((r) => <option key={r.id} value={r.id}>{roleLabel(r.name)}</option>)}
                     </select>
                   ) : roleLabel(u.role)}
+                </td>
+                <td>
+                  {can('users.manage') ? (
+                    <select value={u.manager_id || ''} aria-label={t('team.manager')}
+                      onChange={(e) => run(() => api(`/users/${u.id}`, { method: 'PATCH', body: { manager_id: e.target.value || null } }))}>
+                      <option value="">{t('team.noManager')}</option>
+                      {users.filter((m) => m.id !== u.id && m.is_active).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                    </select>
+                  ) : (u.manager_name || t('team.noManager'))}
                 </td>
                 <td>
                   {can('users.manage') && u.id !== user.id ? (
@@ -87,8 +112,12 @@ export default function TeamPage({ user, can }) {
             <form className="row add" onSubmit={addUser}>
               <input placeholder={t('team.name')} value={form.name} onChange={set('name')} required />
               <input placeholder={t('team.email')} type="email" dir="ltr" value={form.email} onChange={set('email')} required />
-              <select value={form.role_id || defaultRole()} onChange={set('role_id')}>
+              <select value={form.role_id || defaultRole()} onChange={set('role_id')} aria-label={t('team.role')}>
                 {roles.map((r) => <option key={r.id} value={r.id}>{roleLabel(r.name)}</option>)}
+              </select>
+              <select value={form.manager_id} onChange={set('manager_id')} aria-label={t('team.manager')}>
+                <option value="">{t('team.manager')}: {t('team.noManager')}</option>
+                {users.filter((m) => m.is_active).map((m) => <option key={m.id} value={m.id}>{t('team.manager')}: {m.name}</option>)}
               </select>
               <button className="primary">{t('team.invite')}</button>
             </form>
@@ -99,11 +128,23 @@ export default function TeamPage({ user, can }) {
       </section>
 
       <section className="card">
+        <h2>{t('team.tree')}</h2>
+        <p className="muted">{t('team.treeHelp')}</p>
+        <TeamTree users={users} />
+      </section>
+
+      <section className="card">
         <h2>{t('team.roles')}</h2>
         <div className="roles">
           {roles.map((role) => (
             <div key={role.id} className="role">
               <h3>{roleLabel(role.name)}</h3>
+              <label>{t('team.scope')}
+                <select value={role.scope} disabled={role.is_system || !can('roles.manage')}
+                  onChange={(e) => run(() => api(`/roles/${role.id}`, { method: 'PATCH', body: { name: role.name, permissions: role.permissions, scope: e.target.value } }))}>
+                  {['own', 'team', 'all'].map((k) => <option key={k} value={k}>{t(`scope.${k}`)}</option>)}
+                </select>
+              </label>
               {allPermissions.map((perm) => (
                 <label key={perm} className="check">
                   <input type="checkbox" checked={role.permissions.includes(perm)}
@@ -115,7 +156,7 @@ export default function TeamPage({ user, can }) {
           ))}
         </div>
         {can('roles.manage') && (
-          <form className="row add" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/roles', { method: 'POST', body: { name: newRole, permissions: [] } }); setNewRole(''); }); }}>
+          <form className="row add" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/roles', { method: 'POST', body: { name: newRole, permissions: [], scope: 'own' } }); setNewRole(''); }); }}>
             <input placeholder={t('team.newRole')} value={newRole} onChange={(e) => setNewRole(e.target.value)} required minLength={2} />
             <button>{t('team.addRole')}</button>
           </form>

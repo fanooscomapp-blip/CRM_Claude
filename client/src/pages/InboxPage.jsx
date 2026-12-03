@@ -62,7 +62,7 @@ function Thread({ conv, users, can, onChanged }) {
           <select className="filter" value={conv.assigned_to || ''} aria-label={t('wa.assignee')}
             onChange={(e) => api(`/conversations/${conv.id}`, { method: 'PATCH', body: { assigned_to: e.target.value || null } }).then(onChanged).catch((err) => setError(err.message))}>
             <option value="">{t('pipe.unassigned')}</option>
-            {users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            {users.filter((u) => u.is_active && u.assignable).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
         )}
       </header>

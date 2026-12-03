@@ -15,6 +15,7 @@ const publicUser = (u) => ({
   id: u.id, name: u.name, email: u.email, role: u.role_name, permissions: u.permissions,
   tenant: { id: u.tenant_id, name: u.tenant_name },
   plan: u.plan?.name ? u.plan : null,
+  scope: u.scope,
 });
 
 const registerSchema = z.object({
@@ -41,8 +42,8 @@ router.post('/register', async (req, res) => {
     let adminRoleId;
     for (const role of DEFAULT_ROLES) {
       const r = await client.query(
-        'INSERT INTO roles (tenant_id, name, permissions, is_system) VALUES ($1,$2,$3,$4) RETURNING id',
-        [tenant.id, role.name, JSON.stringify(role.permissions), role.name === 'Admin']);
+        'INSERT INTO roles (tenant_id, name, permissions, is_system, scope) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+        [tenant.id, role.name, JSON.stringify(role.permissions), role.name === 'Admin', role.scope]);
       if (role.name === 'Admin') adminRoleId = r.rows[0].id;
     }
     const pipeline = (await client.query(

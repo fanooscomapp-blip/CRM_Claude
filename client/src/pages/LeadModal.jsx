@@ -107,7 +107,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                   <label>{t('lead.owner')}
                     <select value={form.owner_id} onChange={set('owner_id')}>
                       <option value="">{t('pipe.unassigned')}</option>
-                      {users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                      {users.filter((u) => u.is_active && u.assignable).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                     </select>
                   </label>
                 )}

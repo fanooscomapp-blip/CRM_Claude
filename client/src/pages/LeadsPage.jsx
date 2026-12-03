@@ -31,11 +31,11 @@ export default function LeadsPage({ user, can, openChat }) {
           <option value="">{t('leads.allStages')}</option>
           {pipelines.flatMap((p) => p.stages.map((s) => <option key={s.id} value={s.id}>{pipelines.length > 1 ? `${p.name} · ` : ''}{s.name}</option>))}
         </select>
-        {can('leads.view_all') && (
+        {user.scope !== 'own' && (
           <select className="filter" value={filters.owner_id} onChange={set('owner_id')}>
             <option value="">{t('leads.allOwners')}</option>
-            <option value="none">{t('pipe.unassigned')}</option>
-            {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            {user.scope === 'all' && <option value="none">{t('pipe.unassigned')}</option>}
+            {users.filter((u) => u.assignable).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
         )}
         <select className="filter" value={filters.source} onChange={set('source')}>

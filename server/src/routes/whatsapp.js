@@ -11,9 +11,9 @@ import { downloadMedia, MEDIA_DIR } from '../lib/media.js';
 
 const router = Router();
 const uuid = z.string().uuid();
-const scope = (req) => (req.can('leads.view_all') ? null : req.user.id);
-// Without leads.view_all: conversations assigned to you, or with a contact whose deal is yours.
-const VISIBLE = `($1::uuid IS NULL OR cv.assigned_to = $1 OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = $1))`;
+const scope = (req) => req.scopeIds;
+// Limited users see conversations assigned to them or their team, or with a contact whose deal is theirs.
+const VISIBLE = `($1::uuid[] IS NULL OR cv.assigned_to = ANY($1) OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = ANY($1)))`;
 
 const connection = async (q) => (await q('SELECT * FROM whatsapp_connections ORDER BY created_at LIMIT 1')).rows[0];
 const requireConnection = async (q) => {
@@ -140,7 +140,7 @@ router.get('/conversations/:id/messages', async (req, res) => {
     await q('UPDATE conversations SET unread = 0 WHERE id = $1 AND unread > 0', [id]);
     const deals = (await q(
       `SELECT l.id, l.name AS title, s.name AS stage_name, s.kind AS stage_kind FROM leads l JOIN stages s ON s.id = l.stage_id
-        WHERE l.contact_id = $1 AND ($2::uuid IS NULL OR l.owner_id = $2) ORDER BY l.updated_at DESC LIMIT 5`, [cv.contact_id, scope(req)])).rows;
+        WHERE l.contact_id = $1 AND ($2::uuid[] IS NULL OR l.owner_id = ANY($2)) ORDER BY l.updated_at DESC LIMIT 5`, [cv.contact_id, scope(req)])).rows;
     // Free-form replies are only allowed within 24 hours of the customer's last message.
     const windowOpen = Boolean(cv.last_inbound_at) && Date.now() - new Date(cv.last_inbound_at).getTime() < 24 * 3600e3;
     return { messages, window_open: windowOpen, window_ends_at: cv.last_inbound_at ? new Date(new Date(cv.last_inbound_at).getTime() + 24 * 3600e3) : null, deals };
@@ -151,9 +151,9 @@ router.get('/conversations/:id/messages', async (req, res) => {
 router.patch('/conversations/:id', requirePermission('leads.assign'), async (req, res) => {
   const id = uuid.parse(req.params.id);
   const { assigned_to } = z.object({ assigned_to: uuid.nullable() }).parse(req.body);
+  req.assertAssignable(assigned_to);
   try {
-    const r = await req.db((q) => q('UPDATE conversations SET assigned_to = $2 WHERE id = $1', [id, assigned_to]));
-    if (!r.rowCount) throw notFound();
+    await req.db(async (q) => { await visibleConversation(q, req, id); await q('UPDATE conversations SET assigned_to = $2 WHERE id = $1', [id, assigned_to]); });
     res.json({ id });
   } catch (err) {
     if (err.code === '23503') throw new HttpError(400, 'Unknown user or lead');

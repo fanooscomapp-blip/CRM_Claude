@@ -64,11 +64,11 @@ export default function TasksPage({ user, can }) {
           <button className={view === 'list' ? 'active' : ''} onClick={() => setView('list')}>{t('task.list')}</button>
           <button className={view === 'calendar' ? 'active' : ''} onClick={() => setView('calendar')}>{t('task.calendar')}</button>
         </div>
-        {can('leads.view_all') && (
+        {user.scope !== 'own' && (
           <select className="filter" value={who} onChange={(e) => setWho(e.target.value)}>
             <option value={user.id}>{t('task.mine')}</option>
             <option value="">{t('task.everyone')}</option>
-            {users.filter((u) => u.id !== user.id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            {users.filter((u) => u.id !== user.id && u.assignable).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
         )}
         {view === 'calendar' && (

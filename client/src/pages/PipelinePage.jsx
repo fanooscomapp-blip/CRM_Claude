@@ -64,10 +64,10 @@ export default function PipelinePage({ user, can, openChat }) {
           </select>
         )}
         <input className="search" placeholder={t('pipe.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
-        {can('leads.view_all') && (
+        {user.scope !== 'own' && (
           <select className="filter" value={owner} onChange={(e) => setOwner(e.target.value)}>
             <option value="">{t('pipe.allOwners')}</option>
-            {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            {users.filter((u) => u.assignable).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </select>
         )}
         <div className="pipe-stats">
