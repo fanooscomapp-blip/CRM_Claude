@@ -10,6 +10,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { downloadMedia, MEDIA_DIR } from '../lib/media.js';
 
+import { getAi, assess } from '../lib/ai.js';
 const router = Router();
 const uuid = z.string().uuid();
 const scope = (req) => req.scopeIds;
@@ -231,7 +232,7 @@ router.post('/whatsapp/templates', requirePermission('integrations.manage'), asy
 router.get('/conversations', async (req, res) => {
   const search = z.string().trim().max(80).optional().parse(req.query.q);
   const { rows } = await req.db((q) => q(
-    `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.last_message_at, cv.last_inbound_at, cv.last_preview, cv.unread,
+    `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.last_message_at, cv.last_inbound_at, cv.last_preview, cv.unread, cv.ai_rating,
             c.name AS contact_name, c.phone, u.name AS assignee_name
        FROM conversations cv JOIN contacts c ON c.id = cv.contact_id LEFT JOIN users u ON u.id = cv.assigned_to
       WHERE ${VISIBLE} AND ($2::text IS NULL OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%')
@@ -254,7 +255,7 @@ router.post('/conversations', async (req, res) => {
 
 const visibleConversation = async (q, req, id) => {
   const row = (await q(
-    `SELECT cv.id, cv.last_inbound_at, cv.contact_id, c.phone, c.name AS contact_name FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
+    `SELECT cv.id, cv.last_inbound_at, cv.contact_id, cv.ai_rating, cv.ai_summary, cv.ai_next_step, cv.ai_evaluated_at, c.phone, c.name AS contact_name FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
       WHERE cv.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
   if (!row) throw notFound();
   return row;
@@ -272,11 +273,28 @@ router.get('/conversations/:id/messages', async (req, res) => {
     const deals = (await q(
       `SELECT l.id, l.name AS title, s.name AS stage_name, s.kind AS stage_kind FROM leads l JOIN stages s ON s.id = l.stage_id
         WHERE l.contact_id = $1 AND ($2::uuid[] IS NULL OR l.owner_id = ANY($2)) ORDER BY l.updated_at DESC LIMIT 5`, [cv.contact_id, scope(req)])).rows;
+    const aiCfg = await getAi(q);
     // Free-form replies are only allowed within 24 hours of the customer's last message.
     const windowOpen = Boolean(cv.last_inbound_at) && Date.now() - new Date(cv.last_inbound_at).getTime() < 24 * 3600e3;
-    return { messages, window_open: windowOpen, window_ends_at: cv.last_inbound_at ? new Date(new Date(cv.last_inbound_at).getTime() + 24 * 3600e3) : null, deals };
+    return { messages, window_open: windowOpen, window_ends_at: cv.last_inbound_at ? new Date(new Date(cv.last_inbound_at).getTime() + 24 * 3600e3) : null, deals,
+      ai: { on: aiCfg.allowed && aiCfg.enabled && Boolean(aiCfg.key_enc), rating: cv.ai_rating, summary: cv.ai_summary, next_step: cv.ai_next_step, evaluated_at: cv.ai_evaluated_at } };
   });
   res.json(data);
+});
+
+// AI assistant: drafts the next reply and assesses the customer. The draft goes back to the agent; nothing is sent.
+router.post('/conversations/:id/ai', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const { lang } = z.object({ lang: z.enum(['ar', 'en']).default('ar') }).parse(req.body || {});
+  const ctx = await req.db(async (q) => {
+    const cv = await visibleConversation(q, req, id);
+    const messages = (await q('SELECT direction, type, body FROM messages WHERE conversation_id = $1 ORDER BY created_at DESC LIMIT 40', [id])).rows.reverse();
+    return { cv, messages, ai: await getAi(q) };
+  });
+  // The model call runs outside the database transaction.
+  const out = await assess({ ai: ctx.ai, company: req.user.tenant_name || '', contactName: ctx.cv.contact_name, messages: ctx.messages, lang });
+  await req.db((q) => q('UPDATE conversations SET ai_rating = $2, ai_summary = $3, ai_next_step = $4, ai_evaluated_at = now() WHERE id = $1', [id, out.rating, out.summary || null, out.next_step || null]));
+  res.json(out);
 });
 
 router.patch('/conversations/:id', requirePermission('leads.assign'), async (req, res) => {

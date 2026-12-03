@@ -130,6 +130,44 @@ function UserChecks({ users, value, onChange, disabled }) {
   );
 }
 
+// The company's own Claude key and what the assistant should know. The key is write-only: it is never shown again.
+const AI_MODELS = ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5'];
+function AiCard() {
+  const [f, setF] = useState(null);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { api('/settings/ai').then((a) => setF({ ...a, api_key: '' })).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  if (!f) return null;
+  const save = async (e) => {
+    e.preventDefault();
+    try {
+      const a = await api('/settings/ai', { method: 'PUT', body: { enabled: f.enabled, model: f.model, instructions: f.instructions, ...(f.api_key ? { api_key: f.api_key } : {}) } });
+      setF({ ...a, api_key: '' }); setMsg({ ok: true, text: t('ai.saved') });
+    } catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <section className="card">
+      <h2>{t('ai.title')}</h2>
+      <p className="muted">{t('ai.help')}</p>
+      {!f.allowed ? <p className="error">{t('ai.notInPlan')}</p> : (
+        <form onSubmit={save}>
+          <label className="check"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />{t('ai.enabled')}</label>
+          <div className="row">
+            <label>{t('ai.model')}
+              <select value={f.model} onChange={(e) => setF({ ...f, model: e.target.value })}>
+                {[...new Set([...AI_MODELS, f.model])].map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </label>
+            <label>{t('ai.key')}<input type="password" dir="ltr" autoComplete="off" value={f.api_key} onChange={(e) => setF({ ...f, api_key: e.target.value })} placeholder={f.has_key ? t('ai.keyKept') : 'sk-ant-…'} /></label>
+          </div>
+          <label>{t('ai.instructions')}<textarea rows="7" value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} placeholder={t('ai.instructionsHint')} maxLength={8000} /></label>
+          {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+          <button className="primary">{t('common.save')}</button>
+        </form>
+      )}
+    </section>
+  );
+}
+
 function DistributionCard({ can }) {
   const [cfg, setCfg] = useState(null);
   const [users, setUsers] = useState([]);
@@ -248,6 +286,7 @@ export default function SettingsPage({ can }) {
     <div className="page">
       {error && <div className="error">{error}</div>}
       <WhatsAppCard can={can} />
+      {can('integrations.manage') && <AiCard />}
       {can('settings.manage') && <DistributionCard can={can} />}
       {can('settings.manage') && <CompanyCard />}
       {can('settings.manage') && (

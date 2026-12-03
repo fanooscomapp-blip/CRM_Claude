@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, dateOnly } from '../lib/i18n.js';
 
-const EMPTY_PLAN = { name: '', max_users: '', max_leads: '', whatsapp: false, meta: false, is_default: false };
+const EMPTY_PLAN = { name: '', max_users: '', max_leads: '', whatsapp: false, meta: false, ai: false, is_default: false };
 const toForm = (p) => ({ id: p.id, name: p.name, max_users: p.max_users ?? '', max_leads: p.max_leads ?? '',
-  whatsapp: Boolean(p.features?.whatsapp), meta: Boolean(p.features?.meta), is_default: p.is_default });
+  whatsapp: Boolean(p.features?.whatsapp), meta: Boolean(p.features?.meta), ai: Boolean(p.features?.ai), is_default: p.is_default });
 const toBody = (f) => ({ name: f.name, max_users: f.max_users === '' ? null : Number(f.max_users),
-  max_leads: f.max_leads === '' ? null : Number(f.max_leads), features: { whatsapp: f.whatsapp, meta: f.meta }, is_default: f.is_default });
+  max_leads: f.max_leads === '' ? null : Number(f.max_leads), features: { whatsapp: f.whatsapp, meta: f.meta, ai: f.ai }, is_default: f.is_default });
 
 function PlanRow({ plan, onSave, isNew }) {
   const [f, setF] = useState(plan);
@@ -19,6 +19,7 @@ function PlanRow({ plan, onSave, isNew }) {
       <label>{t('plat.maxLeads')}<input type="number" min="1" dir="ltr" value={f.max_leads} onChange={set('max_leads')} placeholder={t('plat.emptyUnlimited')} /></label>
       <label className="check"><input type="checkbox" checked={f.whatsapp} onChange={set('whatsapp')} />{t('plat.whatsapp')}</label>
       <label className="check"><input type="checkbox" checked={f.meta} onChange={set('meta')} />{t('plat.meta')}</label>
+      <label className="check"><input type="checkbox" checked={f.ai} onChange={set('ai')} />{t('plat.ai')}</label>
       <label className="check"><input type="checkbox" checked={f.is_default} onChange={set('is_default')} />{t('plat.default')}</label>
       <div className="plan-foot">
         {!isNew && <span className="muted">{plan.tenants} {t('plat.companiesOnPlan')}</span>}

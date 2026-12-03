@@ -4,6 +4,8 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
 import { defaultStages } from '../lib/permissions.js';
 import { getDistribution } from '../lib/distribution.js';
+import { getAi } from '../lib/ai.js';
+import { encrypt } from '../lib/crypto.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -117,6 +119,29 @@ router.put('/settings/distribution', requirePermission('settings.manage'), async
     return value;
   });
   res.json(saved);
+});
+
+// ---- AI assistant (the company's own Claude key; never returned to the browser) ----
+const aiView = (a) => ({ enabled: a.enabled, model: a.model, instructions: a.instructions, has_key: Boolean(a.key_enc), allowed: a.allowed });
+router.get('/settings/ai', async (req, res) => res.json(aiView(await req.db(getAi))));
+
+router.put('/settings/ai', requirePermission('integrations.manage'), async (req, res) => {
+  const b = z.object({
+    enabled: z.boolean(),
+    model: z.string().trim().regex(/^claude-[a-z0-9.-]{3,60}$/, 'Unknown model name'),
+    instructions: z.string().trim().max(8000).default(''),
+    api_key: z.string().trim().min(20).max(300).optional(), // omitted = keep the stored key
+  }).parse(req.body);
+  const saved = await req.db(async (q) => {
+    const cur = await getAi(q);
+    if (!cur.allowed) throw new HttpError(402, 'The AI assistant is not included in your plan');
+    const value = { enabled: b.enabled, model: b.model, instructions: b.instructions, key_enc: b.api_key ? encrypt(b.api_key) : cur.key_enc };
+    if (value.enabled && !value.key_enc) throw new HttpError(400, 'Enter the API key first');
+    await q(`INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'ai', $2)
+             ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(value)]);
+    return { ...value, allowed: true };
+  });
+  res.json(aiView(saved));
 });
 
 export default router;

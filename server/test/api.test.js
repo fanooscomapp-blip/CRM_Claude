@@ -18,8 +18,12 @@ let graphFail = null;
 const graphStub = http.createServer((req, res) => {
   let raw = ''; req.on('data', (c) => { raw += c; });
   req.on('end', () => {
-    graphCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: raw ? JSON.parse(raw) : null });
+    graphCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, key: req.headers['x-api-key'], body: raw ? JSON.parse(raw) : null });
     res.setHeader('content-type', 'application/json');
+    if (req.url === '/v1/messages') {
+      if (req.headers['x-api-key'] !== 'sk-ant-test-key-0000000000') { res.statusCode = 401; return res.end(JSON.stringify({ error: { type: 'authentication_error', message: 'invalid x-api-key' } })); }
+      return res.end(JSON.stringify({ content: [{ type: 'text', text: 'Here you go:\n{"reply":"نعم متوفر، تحب أحجزه لك؟","rating":"hot","summary":"يسأل عن مقاس 42","next_step":"تأكيد الحجز","extra":1}' }] }));
+    }
     if (graphFail || req.headers.authorization === 'Bearer bad-token-0000000000000000') { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: graphFail || 'Invalid OAuth access token' } })); }
     // "strict" codes are only accepted with the page address as redirect_uri, like Meta's 36008 behaviour
     if (req.url.startsWith('/oauth/access_token') && req.url.includes('code=strict') && !req.url.includes('redirect_uri=https%3A%2F%2Fcrm.test%2F')) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'Error validating verification code. Please make sure your redirect_uri is identical', code: 100, error_subcode: 36008 } })); }
@@ -37,6 +41,7 @@ const graphStub = http.createServer((req, res) => {
   });
 }).listen(0);
 process.env.META_GRAPH_BASE = `http://127.0.0.1:${graphStub.address().port}`;
+process.env.ANTHROPIC_BASE = process.env.META_GRAPH_BASE; // the same stand-in answers for Claude
 process.env.MEDIA_DIR = (await import('node:fs')).mkdtempSync('/tmp/crm-media-');
 
 const { migrate } = await import('../src/db/migrate.js');
@@ -892,6 +897,30 @@ test('embedded signup: coexistence connects the app number, syncs contacts and h
   assert.deepEqual(thread.messages.map((m) => [m.direction, m.source, m.body]), [['in', 'customer', 'عندكم مقاس 42؟'], ['out', 'app', 'نعم متوفر']]);
   assert.equal(thread.window_open, false);
   assert.equal((await api('GET', '/api/leads', { token })).body.length, 0);
+  // AI assistant: off until the company adds its own key; the key is never returned; the draft is not sent
+  const cid = convs[0].id;
+  assert.equal(thread.ai.on, false);
+  assert.equal((await api('POST', `/api/conversations/${cid}/ai`, { token, body: {} })).status, 400);
+  assert.equal((await api('PUT', '/api/settings/ai', { token, body: { enabled: true, model: 'claude-sonnet-5-5', instructions: 'We sell shoes.' } })).status, 400); // no key yet
+  const wrongKey = await api('PUT', '/api/settings/ai', { token, body: { enabled: true, model: 'claude-sonnet-5-5', instructions: 'We sell shoes.', api_key: 'sk-ant-wrong-key-0000000000' } });
+  assert.deepEqual([wrongKey.status, wrongKey.body.has_key, 'key_enc' in wrongKey.body, 'api_key' in wrongKey.body], [200, true, false, false]);
+  const refused = await api('POST', `/api/conversations/${cid}/ai`, { token, body: {} });
+  assert.deepEqual([refused.status, refused.body.error], [400, 'AI: the API key was rejected']);
+  await api('PUT', '/api/settings/ai', { token, body: { enabled: true, model: 'claude-sonnet-5-5', instructions: 'We sell shoes.', api_key: 'sk-ant-test-key-0000000000' } });
+  assert.equal((await api('PUT', '/api/settings/ai', { token, body: { enabled: true, model: 'claude-haiku-5-5', instructions: 'We sell shoes.' } })).body.has_key, true); // key kept when omitted
+  const sentBefore = graphCalls.filter((c) => c.url.endsWith('/messages') && c.url !== '/v1/messages').length;
+  const sug = await api('POST', `/api/conversations/${cid}/ai`, { token, body: { lang: 'ar' } });
+  assert.deepEqual([sug.status, sug.body], [200, { reply: 'نعم متوفر، تحب أحجزه لك؟', rating: 'hot', summary: 'يسأل عن مقاس 42', next_step: 'تأكيد الحجز' }]);
+  const asked = graphCalls.at(-1);
+  assert.deepEqual([asked.url, asked.body.model, asked.body.system.includes('We sell shoes.'), asked.body.messages[0].content.includes('CUSTOMER: عندكم مقاس 42؟')], ['/v1/messages', 'claude-haiku-5-5', true, true]);
+  assert.equal(graphCalls.filter((c) => c.url.endsWith('/messages') && c.url !== '/v1/messages').length, sentBefore); // nothing went to WhatsApp
+  const after = (await api('GET', `/api/conversations/${cid}/messages`, { token })).body;
+  assert.deepEqual([after.ai.on, after.ai.rating, after.ai.summary, after.messages.length], [true, 'hot', 'يسأل عن مقاس 42', 2]);
+  // not in the plan -> refused
+  const aiPlan = await api('POST', '/api/platform/plans', { token: platformToken, body: { name: `NoAI ${Date.now()}`, max_users: null, max_leads: null, features: { whatsapp: true, meta: false }, is_default: false } });
+  const limited = await signup('ai2', aiPlan.body.id);
+  assert.deepEqual([(await api('GET', '/api/settings/ai', { token: limited })).body.allowed, (await api('PUT', '/api/settings/ai', { token: limited, body: { enabled: false, model: 'claude-sonnet-5-5' } })).status], [false, 402]);
+
   // a business that declines to share history is recorded as such
   const token2 = await signup('e2');
   assert.equal((await api('POST', '/api/whatsapp/embedded-signup', { token: token2, body: { code: 'good-code-123456', waba_id: '7700000002', coexistence: true } })).status, 409); // same number, other company

@@ -45,7 +45,7 @@ const planSchema = z.object({
   name: z.string().trim().min(2).max(60),
   max_users: z.number().int().positive().nullable(),
   max_leads: z.number().int().positive().nullable(),
-  features: z.object({ whatsapp: z.boolean(), meta: z.boolean() }),
+  features: z.object({ whatsapp: z.boolean(), meta: z.boolean(), ai: z.boolean().default(false) }),
   is_default: z.boolean().default(false),
 });
 

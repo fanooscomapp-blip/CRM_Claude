@@ -281,3 +281,8 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 }
 .es-box { border:1px solid var(--line); border-radius:var(--radius); padding:14px; margin:10px 0; } .es-box p { margin:8px 0 0; }
 .manual-connect { margin:10px 0; } .manual-connect summary { cursor:pointer; color:var(--muted); font-size:13px; margin-bottom:10px; }
+
+/* AI assessment strip above the composer */
+.ai-note { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:baseline; padding:8px 14px; border-top:1px solid var(--line); background:var(--line-soft); font-size:13px; line-height:1.6; }
+.ai-note .ai-next { flex-basis:100%; }
+.badge.ai-hot { background:var(--danger-soft); color:var(--danger); } .badge.ai-warm { background:var(--saffron-soft); color:#8A5800; } .badge.ai-cold { background:#DDEAF6; color:#1F4E82; }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, blobUrl } from '../lib/api.js';
-import { t, initials, relTime, timeOnly, dateOnly, dayKey } from '../lib/i18n.js';
+import { t, initials, relTime, timeOnly, dateOnly, dayKey, getLang } from '../lib/i18n.js';
 
 const paramCount = (body) => new Set([...(body || '').matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1])).size;
 
@@ -30,6 +30,7 @@ function Thread({ conv, users, can, onChanged }) {
   const [params, setParams] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [thinking, setThinking] = useState(false);
   const end = useRef(null);
   const count = useRef(0);
 
@@ -46,6 +47,12 @@ function Thread({ conv, users, can, onChanged }) {
     setBusy(true); setError('');
     try { await api(`/conversations/${conv.id}/messages`, { method: 'POST', body }); setText(''); await load(); onChanged(); }
     catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
+  // The assistant drafts into the box and refreshes its assessment; the agent edits and sends.
+  const askAi = async () => {
+    setThinking(true); setError('');
+    try { const r = await api(`/conversations/${conv.id}/ai`, { method: 'POST', body: { lang: getLang() } }); if (r.reply) setText(r.reply); await load(); onChanged(); }
+    catch (err) { setError(err.message); } finally { setThinking(false); }
   };
   const chosen = templates?.find((x) => `${x.name}|${x.language}` === tpl);
   const sendTemplate = () => send({ template: { name: chosen.name, language: chosen.language, body: chosen.body, params: params.slice(0, paramCount(chosen.body)) } });
@@ -90,16 +97,25 @@ function Thread({ conv, users, can, onChanged }) {
         <div ref={end} />
       </div>
 
+      {data?.ai?.summary && (
+        <aside className="ai-note">
+          {data.ai.rating && <span className={`badge ai-${data.ai.rating}`}>{t(`ai.${data.ai.rating}`)}</span>}
+          <span>{data.ai.summary}</span>
+          {data.ai.next_step && <span className="ai-next"><b>{t('ai.next')}</b> {data.ai.next_step}</span>}
+        </aside>
+      )}
       {error && <div className="error">{error}</div>}
       {data && can('leads.edit') && (data.window_open ? (
         <form className="composer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send({ text }); }}>
           <textarea rows="2" placeholder={t('wa.write')} value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (text.trim() && !busy) send({ text }); } }} />
+          {data.ai?.on && <button type="button" disabled={thinking} onClick={askAi} title={t('ai.suggestHelp')}>{thinking ? t('ai.thinking') : t('ai.suggest')}</button>}
           <button className="primary" disabled={busy || !text.trim()}>{t('wa.send')}</button>
         </form>
       ) : (
         <div className="composer template">
           <p className="window-note">{data.messages.some((m) => m.direction === 'in') ? t('wa.windowClosed') : t('wa.neverWrote')}</p>
+          {data.ai?.on && data.messages.some((m) => m.direction === 'in') && <button type="button" className="link" disabled={thinking} onClick={askAi}>{thinking ? t('ai.thinking') : t('ai.assess')}</button>}
           {templates?.length === 0 ? <p className="muted">{t('wa.noTemplates')}</p> : (
             <div className="row">
               <label>{t('wa.template')}
