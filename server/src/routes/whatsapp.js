@@ -57,7 +57,12 @@ router.put('/whatsapp/connection', requirePermission('integrations.manage'), asy
     if (err.code === '23505') throw new HttpError(409, 'This WhatsApp number is already connected to another account');
     throw err;
   }
-  res.json({ ok: true, display_phone: info.display_phone_number || null });
+  // Ask Meta to deliver this WhatsApp account's events (incoming messages, receipts) to our app's webhook.
+  // Without this subscription the connection looks fine but nothing ever arrives.
+  let subscribed = true; let subscribeError = null;
+  try { await graph(`${b.waba_id}/subscribed_apps`, { token: b.access_token, method: 'POST' }); }
+  catch (err) { subscribed = false; subscribeError = err.message; console.warn('whatsapp: subscribing the app to the WABA failed:', err.message); }
+  res.json({ ok: true, display_phone: info.display_phone_number || null, subscribed, subscribe_error: subscribeError });
 });
 
 router.delete('/whatsapp/connection', requirePermission('integrations.manage'), async (req, res) => {

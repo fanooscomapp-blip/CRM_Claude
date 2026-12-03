@@ -34,7 +34,7 @@ function WhatsAppCard({ can }) {
         <>
           {st.connected && <p className="ok-note">{t('was.connectedAs')} <b dir="ltr">{st.display_phone}</b>{st.verified_name ? ` (${st.verified_name})` : ''}</p>}
           {manage && (
-            <form onSubmit={(e) => { e.preventDefault(); run(() => api('/whatsapp/connection', { method: 'PUT', body: f })); }}>
+            <form onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await api('/whatsapp/connection', { method: 'PUT', body: f }); if (!r.subscribed) throw new Error(`${t('was.notSubscribed')} ${r.subscribe_error || ''}`); }); }}>
               <div className="row">
                 <label>{t('was.phoneId')}<input dir="ltr" value={f.phone_number_id} onChange={set('phone_number_id')} required /></label>
                 <label>{t('was.wabaId')}<input dir="ltr" value={f.waba_id} onChange={set('waba_id')} required /></label>

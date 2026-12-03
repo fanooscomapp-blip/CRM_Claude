@@ -520,6 +520,8 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   assert.match(bad.body.error, /Invalid OAuth/);
   const ok = await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'good-token-000000000000000000' } });
   assert.equal(ok.status, 200);
+  assert.equal(ok.body.subscribed, true);
+  assert.deepEqual([graphCalls.at(-1).method, graphCalls.at(-1).url], ['POST', '/2925382746/subscribed_apps']); // events are routed to our webhook
   const conn = (await api('GET', '/api/whatsapp/connection', { token })).body;
   assert.deepEqual([conn.connected, conn.display_phone, conn.access_token, conn.token_enc], [true, '+1 555 628 5607', undefined, undefined]);
   const stored = (await pool.query('SELECT token_enc FROM whatsapp_connections WHERE phone_number_id = $1', [phoneId])).rows[0].token_enc;
