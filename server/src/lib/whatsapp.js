@@ -34,7 +34,11 @@ export async function graph(path, { token, method = 'GET', body } = {}) {
     throw new HttpError(502, `WhatsApp is unreachable: ${err.message}`);
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new HttpError(400, `WhatsApp: ${data?.error?.message || `request failed (${res.status})`}`.slice(0, 300));
+  if (!res.ok) {
+    // Keep Meta's own reason in the log (never the token: only the path before the query string).
+    console.warn(`graph ${method} ${path.split('?')[0]} -> ${res.status}: ${JSON.stringify(data?.error || data).slice(0, 400)}`);
+    throw new HttpError(400, `WhatsApp: ${data?.error?.message || `request failed (${res.status})`}`.slice(0, 300));
+  }
   return data;
 }
 

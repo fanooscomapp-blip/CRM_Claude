@@ -78,6 +78,13 @@ router.get('/whatsapp/signup-config', requirePermission('integrations.manage'), 
 
 // Finishes Embedded Signup: the browser hands over the one-time code and the ids Meta reported.
 // Works for both a plain Cloud API number and a WhatsApp Business app number (coexistence).
+// Every refusal of a signup is written to the server log with its reason, so a failed connection can be diagnosed.
+router.use('/whatsapp/embedded-signup', (req, res, next) => {
+  const json = res.json.bind(res);
+  res.json = (body) => { if (res.statusCode >= 400) console.warn(`whatsapp signup failed (${res.statusCode}): ${body?.error || ''} ${body?.details ? JSON.stringify(body.details) : ''}`); return json(body); };
+  next();
+});
+
 router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'), async (req, res) => {
   const b = z.object({
     code: z.string().min(10).max(2000),
