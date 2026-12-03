@@ -135,7 +135,12 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
     const dbg = await graph(`debug_token?input_token=${encodeURIComponent(token)}`, { token: `${meta.appId}|${meta.appSecret}` });
     const scopes = dbg.data?.granular_scopes || [];
     const ids = (scopes.find((x) => x.scope === 'whatsapp_business_management') || scopes.find((x) => x.scope === 'whatsapp_business_messaging'))?.target_ids || [];
-    if (!ids.length) throw new HttpError(400, 'WhatsApp: the sign-in finished without sharing a WhatsApp account');
+    if (!ids.length) {
+      // Say what the token does carry, so the Meta-side cause (login configuration vs. no account chosen) is visible in the log.
+      console.warn(`whatsapp signup: token type ${dbg.data?.type || '?'}, scopes ${JSON.stringify(dbg.data?.scopes || [])}, granular ${JSON.stringify(scopes.map((x) => `${x.scope}:${(x.target_ids || []).length}`))}`);
+      const hasWa = (dbg.data?.scopes || []).some((x) => x.startsWith('whatsapp_business'));
+      throw new HttpError(400, hasWa ? 'WhatsApp: the sign-in finished without sharing a WhatsApp account' : 'WhatsApp: the Meta login configuration did not grant WhatsApp permissions');
+    }
     b.waba_id = String(ids[0]);
     console.log(`whatsapp signup: account id taken from the token (${ids.length} shared)`);
   }
