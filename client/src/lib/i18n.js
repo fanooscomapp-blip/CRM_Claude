@@ -100,6 +100,25 @@ const DICT = {
     'err.The default pipeline cannot be deleted': 'لا يمكن حذف البايبلاين الافتراضي',
     'err.Move or delete the deals in this pipeline first': 'انقل أو احذف صفقات هذا البايبلاين أولاً',
     'err.Email is not configured': 'البريد غير مُعدّ', 'err.ENCRYPTION_KEY is not set on the server': 'مفتاح التشفير غير مضبوط على السيرفر',
+    'nav.inbox': 'المحادثات', 'bell.whatsapp_message': 'رسالة واتساب جديدة',
+    'wa.search': 'بحث بالاسم أو الرقم', 'wa.empty': 'لا توجد محادثات بعد. ستظهر هنا أول رسالة تصلك على واتساب.', 'wa.pick': 'اختر محادثة من القائمة',
+    'wa.notConnected': 'واتساب غير مربوط بعد. اربطه من الإعدادات.', 'wa.write': 'اكتب رسالة…', 'wa.send': 'إرسال', 'wa.new': '+ محادثة',
+    'wa.windowClosed': 'مرّت 24 ساعة على آخر رسالة من العميل. واتساب يسمح الآن بإرسال قالب معتمد فقط.',
+    'wa.neverWrote': 'العميل لم يراسلك بعد. ابدأ المحادثة بقالب معتمد.', 'wa.template': 'القالب', 'wa.param': 'قيمة المتغيّر', 'wa.sendTemplate': 'إرسال القالب',
+    'wa.noTemplates': 'لا توجد قوالب معتمدة', 'wa.assignee': 'المسؤول', 'wa.fromApp': 'من تطبيق الموبايل', 'wa.deals': 'الصفقات',
+    'wa.status.sent': 'أُرسلت', 'wa.status.delivered': 'وصلت', 'wa.status.read': 'قُرئت', 'wa.status.failed': 'فشل الإرسال',
+    'wa.startTitle': 'محادثة جديدة', 'wa.chooseContact': 'اختر جهة اتصال لها رقم هاتف',
+    'was.title': 'ربط واتساب', 'was.help': 'ربط يدوي برقم من حساب واتساب للأعمال (يُستخدم الآن مع رقم الاختبار). الربط بزر واحد مع إبقاء تطبيق الموبايل يُضاف بعد موافقة ميتا.',
+    'was.phoneId': 'Phone number ID', 'was.wabaId': 'WhatsApp Business Account ID', 'was.token': 'Access token', 'was.tokenNote': 'توكن شاشة الاختبار مؤقت وينتهي خلال يوم تقريباً؛ عند انتهائه أدخل توكن جديد هنا.',
+    'was.connect': 'ربط', 'was.update': 'تحديث الربط', 'was.disconnect': 'فصل', 'was.disconnectConfirm': 'فصل واتساب؟ ستُحذف المحادثات المحفوظة.', 'was.connectedAs': 'مربوط بالرقم',
+    'was.notInPlan': 'ربط واتساب غير متاح في باقتك.', 'was.templates': 'قوالب الرسائل', 'was.tplName': 'اسم القالب (حروف إنجليزية صغيرة و _)', 'was.tplLang': 'اللغة',
+    'was.tplCategory': 'التصنيف', 'was.tplBody': 'نص القالب (استخدم {{1}} للمتغيّرات)', 'was.tplCreate': 'إنشاء قالب', 'was.tplSent': 'أُرسل القالب لمراجعة ميتا',
+    'meta.title': 'تطبيق ميتا (واتساب)', 'meta.help': 'بيانات تطبيقك على Meta for Developers. تُستخدم للتحقق من رسائل الـ webhook الواردة.',
+    'meta.appId': 'App ID', 'meta.secret': 'App Secret', 'meta.verify': 'Verify token (كلمة تختارها أنت)', 'meta.configId': 'Embedded Signup Configuration ID (لاحقاً)',
+    'meta.webhook': 'عنوان الـ Webhook (ضعه في إعدادات واتساب بتطبيق ميتا)',
+    'err.WhatsApp is not connected': 'واتساب غير مربوط', 'err.Outside the 24-hour window: send a template': 'خارج نافذة الـ 24 ساعة: أرسل قالباً',
+    'err.This contact has no phone number': 'جهة الاتصال بدون رقم هاتف', 'err.WhatsApp is not included in your plan': 'ربط واتساب غير متاح في باقتك',
+    'err.This WhatsApp number is already connected to another account': 'هذا الرقم مربوط بحساب آخر',
     'err.generic': 'حدث خطأ، حاول مرة أخرى',
     'err.Invalid email or password': 'البريد أو كلمة المرور غير صحيحة',
     'err.Email already registered': 'هذا البريد مسجّل من قبل',
@@ -206,6 +225,22 @@ const DICT = {
     'lead.custom': 'Additional fields', 'lead.pipeline': 'Pipeline',
     'pl.new': 'New pipeline', 'pl.name': 'Pipeline name', 'pl.makeDefault': 'Make default', 'pl.default': 'Default',
     'pl.delete': 'Delete pipeline', 'pl.deleteConfirm': 'Delete this pipeline and all its stages?', 'pl.stages': 'Stages', 'pl.all': 'All pipelines',
+    'nav.inbox': 'Inbox', 'bell.whatsapp_message': 'New WhatsApp message',
+    'wa.search': 'Search by name or number', 'wa.empty': 'No conversations yet. The first WhatsApp message you receive will appear here.', 'wa.pick': 'Choose a conversation from the list',
+    'wa.notConnected': 'WhatsApp is not connected yet. Connect it in Settings.', 'wa.write': 'Write a message…', 'wa.send': 'Send', 'wa.new': '+ Conversation',
+    'wa.windowClosed': 'More than 24 hours have passed since the customer last wrote. WhatsApp now only allows an approved template.',
+    'wa.neverWrote': 'This customer has not written to you yet. Start with an approved template.', 'wa.template': 'Template', 'wa.param': 'Variable value', 'wa.sendTemplate': 'Send template',
+    'wa.noTemplates': 'No approved templates', 'wa.assignee': 'Assigned to', 'wa.fromApp': 'from the mobile app', 'wa.deals': 'Deals',
+    'wa.status.sent': 'Sent', 'wa.status.delivered': 'Delivered', 'wa.status.read': 'Read', 'wa.status.failed': 'Failed',
+    'wa.startTitle': 'New conversation', 'wa.chooseContact': 'Choose a contact that has a phone number',
+    'was.title': 'WhatsApp connection', 'was.help': 'Manual connection to a WhatsApp Business number (used now with the test number). One-click connection that keeps the mobile app is added once Meta approves the app.',
+    'was.phoneId': 'Phone number ID', 'was.wabaId': 'WhatsApp Business Account ID', 'was.token': 'Access token', 'was.tokenNote': 'The token from the test screen is temporary and expires in about a day; when it does, enter a new one here.',
+    'was.connect': 'Connect', 'was.update': 'Update connection', 'was.disconnect': 'Disconnect', 'was.disconnectConfirm': 'Disconnect WhatsApp? Saved conversations will be deleted.', 'was.connectedAs': 'Connected to',
+    'was.notInPlan': 'WhatsApp is not included in your plan.', 'was.templates': 'Message templates', 'was.tplName': 'Template name (lowercase letters and _)', 'was.tplLang': 'Language',
+    'was.tplCategory': 'Category', 'was.tplBody': 'Template text (use {{1}} for variables)', 'was.tplCreate': 'Create template', 'was.tplSent': 'Template submitted to Meta for review',
+    'meta.title': 'Meta app (WhatsApp)', 'meta.help': 'Your app details from Meta for Developers. Used to verify incoming webhook messages.',
+    'meta.appId': 'App ID', 'meta.secret': 'App Secret', 'meta.verify': 'Verify token (a word you choose)', 'meta.configId': 'Embedded Signup Configuration ID (later)',
+    'meta.webhook': 'Webhook URL (paste it in the WhatsApp settings of your Meta app)',
     'err.generic': 'Something went wrong, please try again',
     'err.Invalid input': 'Please check your input (password must be at least 8 characters)',
     'err.Forbidden': 'You do not have permission for this action',
@@ -225,7 +260,7 @@ export const getLang = () => lang;
 export const setLang = (l) => { lang = l; try { localStorage.setItem(KEY, l); } catch { /* ignore */ } apply(); };
 export const t = (key) => DICT[lang][key] ?? DICT.en[key] ?? key;
 // Server errors arrive as English sentences; show a translation when we have one.
-export const errorText = (msg) => DICT[lang][`err.${msg}`] ?? (lang === 'en' && msg ? msg : DICT[lang]['err.generic']);
+export const errorText = (msg) => DICT[lang][`err.${msg}`] ?? ((lang === 'en' || /^(WhatsApp|Email failed)/.test(msg || '')) && msg ? msg : DICT[lang]['err.generic']);
 export const roleLabel = (name) => DICT[lang][`role.${name}`] ?? name;
 export const money = (v) => Number(v || 0).toLocaleString('en-US');
 export const dateTime = (v) => new Date(v).toLocaleString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });

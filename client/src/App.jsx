@@ -9,12 +9,13 @@ import LeadsPage from './pages/LeadsPage.jsx';
 import ContactsPage from './pages/ContactsPage.jsx';
 import TasksPage from './pages/TasksPage.jsx';
 import TeamPage from './pages/TeamPage.jsx';
+import InboxPage from './pages/InboxPage.jsx';
 import SettingsPage from './pages/SettingsPage.jsx';
 import PlatformPage from './pages/PlatformPage.jsx';
 import ChangePasswordModal from './pages/ChangePasswordModal.jsx';
 import NotificationsBell from './pages/NotificationsBell.jsx';
 
-const TABS = ['dashboard', 'pipeline', 'leads', 'contacts', 'tasks', 'team', 'settings'];
+const TABS = ['dashboard', 'pipeline', 'inbox', 'leads', 'contacts', 'tasks', 'team', 'settings'];
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
 const linkFromUrl = () => { const p = new URLSearchParams(window.location.search); return p.get('invite') ? { token: p.get('invite'), invite: true } : p.get('reset') ? { token: p.get('reset') } : null; };
 const resetTokenFromUrl = () => linkFromUrl()?.token || null;
@@ -47,6 +48,7 @@ export default function App() {
   const pages = {
     dashboard: <DashboardPage user={user} can={can} goTo={setTab} />,
     pipeline: <PipelinePage user={user} can={can} />,
+    inbox: <InboxPage user={user} can={can} goTo={setTab} />,
     leads: <LeadsPage user={user} can={can} />,
     contacts: <ContactsPage user={user} can={can} />,
     tasks: <TasksPage user={user} can={can} />,
@@ -58,7 +60,7 @@ export default function App() {
       <aside className="sidebar">
         <div className="brand">{user.platform ? t('plat.title') : user.tenant.name}</div>
         <nav>
-          {!user.platform && TABS.filter((k) => k !== 'settings' || can('settings.manage')).map((k) => (
+          {!user.platform && TABS.filter((k) => k !== 'settings' || can('settings.manage') || can('integrations.manage')).map((k) => (
             <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => setTab(k)}>
               <Icon name={k} /><span>{t(`nav.${k}`)}</span>
             </button>

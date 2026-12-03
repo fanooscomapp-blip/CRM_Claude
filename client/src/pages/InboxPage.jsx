@@ -1,0 +1,174 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '../lib/api.js';
+import { t, initials, relTime, timeOnly, dateOnly, dayKey } from '../lib/i18n.js';
+
+const paramCount = (body) => new Set([...(body || '').matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1])).size;
+
+function Thread({ conv, users, can, onChanged }) {
+  const [data, setData] = useState(null);
+  const [text, setText] = useState('');
+  const [templates, setTemplates] = useState(null);
+  const [tpl, setTpl] = useState('');
+  const [params, setParams] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const end = useRef(null);
+  const count = useRef(0);
+
+  const load = useCallback(() => api(`/conversations/${conv.id}/messages`).then((d) => {
+    setData(d);
+    if (d.messages.length !== count.current) { count.current = d.messages.length; setTimeout(() => end.current?.scrollIntoView({ block: 'end' }), 0); }
+  }).catch((e) => setError(e.message)), [conv.id]);
+
+  useEffect(() => { setData(null); count.current = 0; setError(''); setText(''); load(); const id = setInterval(load, 5000); return () => clearInterval(id); }, [load]);
+  // Templates are only needed (and fetched from Meta) when free text is not allowed.
+  useEffect(() => { if (data && !data.window_open && templates === null) api('/whatsapp/templates').then((all) => setTemplates(all.filter((x) => x.status === 'APPROVED'))).catch(() => setTemplates([])); }, [data]);
+
+  const send = async (body) => {
+    setBusy(true); setError('');
+    try { await api(`/conversations/${conv.id}/messages`, { method: 'POST', body }); setText(''); await load(); onChanged(); }
+    catch (err) { setError(err.message); } finally { setBusy(false); }
+  };
+  const chosen = templates?.find((x) => `${x.name}|${x.language}` === tpl);
+  const sendTemplate = () => send({ template: { name: chosen.name, language: chosen.language, body: chosen.body, params: params.slice(0, paramCount(chosen.body)) } });
+
+  let lastDay = '';
+  return (
+    <section className="thread">
+      <header className="thread-head">
+        <span className="avatar">{initials(conv.contact_name)}</span>
+        <div className="thread-who"><strong>{conv.contact_name}</strong><small className="muted num" dir="ltr">{conv.phone}</small></div>
+        {data?.deals.map((d) => <span key={d.id} className={`badge stage-${d.stage_kind}`}>{d.title} · {d.stage_name}</span>)}
+        <div className="spacer" />
+        {can('leads.assign') && (
+          <select className="filter" value={conv.assigned_to || ''} aria-label={t('wa.assignee')}
+            onChange={(e) => api(`/conversations/${conv.id}`, { method: 'PATCH', body: { assigned_to: e.target.value || null } }).then(onChanged).catch((err) => setError(err.message))}>
+            <option value="">{t('pipe.unassigned')}</option>
+            {users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        )}
+      </header>
+
+      <div className="bubbles">
+        {data?.messages.map((m) => {
+          const day = dayKey(m.created_at);
+          const showDay = day !== lastDay; lastDay = day;
+          return (
+            <div key={m.id} className="bubble-wrap">
+              {showDay && <div className="day-sep">{dateOnly(m.created_at)}</div>}
+              <div className={`bubble ${m.direction} ${m.status === 'failed' ? 'failed' : ''}`}>
+                <div className="bubble-body">{m.body || `[${m.type}]`}</div>
+                <div className="bubble-meta">
+                  {m.direction === 'out' && <span>{m.source === 'app' ? t('wa.fromApp') : m.sent_by_name}</span>}
+                  <span dir="ltr">{timeOnly(m.created_at)}</span>
+                  {m.direction === 'out' && m.source === 'api' && m.status && <span>{t(`wa.status.${m.status}`)}</span>}
+                </div>
+                {m.error && <div className="bubble-error">{m.error}</div>}
+              </div>
+            </div>
+          );
+        })}
+        <div ref={end} />
+      </div>
+
+      {error && <div className="error">{error}</div>}
+      {data && can('leads.edit') && (data.window_open ? (
+        <form className="composer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send({ text }); }}>
+          <textarea rows="2" placeholder={t('wa.write')} value={text} onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (text.trim() && !busy) send({ text }); } }} />
+          <button className="primary" disabled={busy || !text.trim()}>{t('wa.send')}</button>
+        </form>
+      ) : (
+        <div className="composer template">
+          <p className="window-note">{data.messages.some((m) => m.direction === 'in') ? t('wa.windowClosed') : t('wa.neverWrote')}</p>
+          {templates?.length === 0 ? <p className="muted">{t('wa.noTemplates')}</p> : (
+            <div className="row">
+              <label>{t('wa.template')}
+                <select value={tpl} onChange={(e) => { setTpl(e.target.value); setParams([]); }}>
+                  <option value="">—</option>
+                  {(templates || []).map((x) => <option key={`${x.name}|${x.language}`} value={`${x.name}|${x.language}`}>{x.name} ({x.language})</option>)}
+                </select>
+              </label>
+              {chosen && Array.from({ length: paramCount(chosen.body) }, (_, i) => (
+                <label key={i}>{t('wa.param')} {i + 1}<input value={params[i] || ''} onChange={(e) => { const p = [...params]; p[i] = e.target.value; setParams(p); }} /></label>
+              ))}
+              <button className="primary" disabled={busy || !chosen} onClick={sendTemplate}>{t('wa.sendTemplate')}</button>
+            </div>
+          )}
+          {chosen && <p className="muted tpl-preview">{chosen.body}</p>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function StartModal({ onClose, onStarted }) {
+  const [q, setQ] = useState('');
+  const [contacts, setContacts] = useState([]);
+  const [error, setError] = useState('');
+  useEffect(() => { const timer = setTimeout(() => api(`/contacts${q ? `?q=${encodeURIComponent(q)}` : ''}`).then((all) => setContacts(all.filter((c) => c.phone).slice(0, 30))).catch(() => {}), 200); return () => clearTimeout(timer); }, [q]);
+  const start = (c) => api('/conversations', { method: 'POST', body: { contact_id: c.id } }).then((r) => onStarted(r.id)).catch((e) => setError(e.message));
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="card modal small" onClick={(e) => e.stopPropagation()}>
+        <h2>{t('wa.startTitle')}</h2>
+        <input placeholder={t('con.search')} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+        <p className="muted spaced-top">{t('wa.chooseContact')}</p>
+        {error && <div className="error">{error}</div>}
+        <div className="pick-list">
+          {contacts.map((c) => <button key={c.id} className="conv" onClick={() => start(c)}><span className="avatar small">{initials(c.name)}</span><span className="conv-main"><strong>{c.name}</strong><small className="muted num" dir="ltr">{c.phone}</small></span></button>)}
+        </div>
+        <div className="actions"><button onClick={onClose}>{t('common.close')}</button></div>
+      </div>
+    </div>
+  );
+}
+
+export default function InboxPage({ can, goTo }) {
+  const [status, setStatus] = useState(null);
+  const [convs, setConvs] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [activeId, setActiveId] = useState(null);
+  const [search, setSearch] = useState('');
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(() => api(`/conversations${search ? `?q=${encodeURIComponent(search)}` : ''}`).then(setConvs).catch((e) => setError(e.message)), [search]);
+  useEffect(() => { api('/whatsapp/connection').then(setStatus).catch((e) => setError(e.message)); api('/users').then(setUsers).catch(() => {}); }, []);
+  useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); const id = setInterval(load, 10000); return () => { clearTimeout(timer); clearInterval(id); }; }, [load, search]);
+
+  if (status && !status.connected) {
+    return (
+      <div className="card empty-state">
+        <p>{t('wa.notConnected')}</p>
+        {can('integrations.manage') && <button className="primary" onClick={() => goTo('settings')}>{t('nav.settings')}</button>}
+      </div>
+    );
+  }
+  const active = convs.find((c) => c.id === activeId);
+  return (
+    <div className={`inbox ${active ? 'has-active' : ''}`}>
+      <aside className="conv-list card">
+        <div className="conv-tools">
+          <input placeholder={t('wa.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
+          <button onClick={() => setStarting(true)}>{t('wa.new')}</button>
+        </div>
+        {error && <div className="error">{error}</div>}
+        {convs.length === 0 && <p className="muted pad">{t('wa.empty')}</p>}
+        {convs.map((c) => (
+          <button key={c.id} className={`conv ${c.id === activeId ? 'active' : ''}`} onClick={() => setActiveId(c.id)}>
+            <span className="avatar">{initials(c.contact_name)}</span>
+            <span className="conv-main">
+              <span className="conv-top"><strong>{c.contact_name}</strong><small className="muted">{relTime(c.last_message_at)}</small></span>
+              <span className="conv-bottom"><span className="conv-preview">{c.last_preview}</span>{c.unread > 0 && c.id !== activeId && <span className="unread">{c.unread}</span>}</span>
+            </span>
+          </button>
+        ))}
+      </aside>
+      {active
+        ? <div className="thread-col"><button className="link back" onClick={() => setActiveId(null)}>‹ {t('nav.inbox')}</button><Thread key={active.id} conv={active} users={users} can={can} onChanged={load} /></div>
+        : <div className="card empty-state thread-col"><p className="muted">{t('wa.pick')}</p></div>}
+      {starting && <StartModal onClose={() => setStarting(false)} onStarted={async (id) => { setStarting(false); await load(); setActiveId(id); }} />}
+    </div>
+  );
+}

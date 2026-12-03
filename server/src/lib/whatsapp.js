@@ -1,0 +1,147 @@
+import { systemQuery, withTenant } from '../db/index.js';
+import { config } from './config.js';
+import { decrypt } from './crypto.js';
+import { HttpError } from './errors.js';
+import { normalizePhone } from './contacts.js';
+
+// Meta app settings: the super admin's screen first (secret encrypted in the database), then .env.
+export async function getMeta() {
+  const v = (await systemQuery("SELECT value FROM platform_settings WHERE key = 'meta'")).rows[0]?.value || {};
+  return {
+    appId: v.app_id || config.meta.appId,
+    appSecret: v.app_secret_enc ? decrypt(v.app_secret_enc) : config.meta.appSecret,
+    verifyToken: v.verify_token || config.meta.verifyToken,
+    configId: v.config_id || '',
+  };
+}
+
+const GRAPH_BASE = () => (process.env.META_GRAPH_BASE || 'https://graph.facebook.com').replace(/\/$/, '');
+const GRAPH_VERSION = () => (process.env.META_GRAPH_VERSION ? `/${process.env.META_GRAPH_VERSION}` : '');
+
+// Calls the Graph API. Meta's own error text is passed on so the user can see what to fix.
+export async function graph(path, { token, method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch(`${GRAPH_BASE()}${GRAPH_VERSION()}/${path}`, {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(20000),
+    });
+  } catch (err) {
+    throw new HttpError(502, `WhatsApp is unreachable: ${err.message}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new HttpError(400, `WhatsApp: ${data?.error?.message || `request failed (${res.status})`}`.slice(0, 300));
+  return data;
+}
+
+// Text shown in the thread for each kind of WhatsApp message (media itself is not downloaded yet).
+export function messageText(m) {
+  switch (m.type) {
+    case 'text': return m.text?.body || '';
+    case 'button': return m.button?.text || '';
+    case 'interactive': return m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || '';
+    case 'image': case 'video': case 'document': case 'audio': case 'sticker':
+      return m[m.type]?.caption || m[m.type]?.filename || '';
+    case 'location': return [m.location?.name, m.location?.address].filter(Boolean).join(' - ');
+    default: return '';
+  }
+}
+
+// Find the contact by phone inside a tenant, or create it. `q` must be tenant-scoped.
+async function contactForPhone(q, tenantId, phone, name) {
+  const found = (await q('SELECT id, name FROM contacts WHERE phone = $1', [phone])).rows[0];
+  if (found) return { ...found, created: false };
+  const row = (await q('INSERT INTO contacts (tenant_id, name, phone) VALUES ($1,$2,$3) RETURNING id, name',
+    [tenantId, (name || '').trim().slice(0, 160) || phone, phone])).rows[0];
+  return { ...row, created: true };
+}
+
+async function conversationFor(q, tenantId, connectionId, contactId) {
+  const found = (await q('SELECT id FROM conversations WHERE connection_id = $1 AND contact_id = $2', [connectionId, contactId])).rows[0];
+  if (found) return found.id;
+  // New conversations go to whoever owns this contact's most recent deal, if anyone.
+  const owner = (await q('SELECT owner_id FROM leads WHERE contact_id = $1 AND owner_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1', [contactId])).rows[0];
+  return (await q('INSERT INTO conversations (tenant_id, connection_id, contact_id, assigned_to) VALUES ($1,$2,$3,$4) RETURNING id',
+    [tenantId, connectionId, contactId, owner?.owner_id || null])).rows[0].id;
+}
+export { conversationFor };
+
+// A first message from someone with no open deal becomes a new lead (source: whatsapp), within the plan limit.
+async function ensureLead(q, tenantId, contact) {
+  const open = await q(`SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = $1 AND s.kind = 'open' LIMIT 1`, [contact.id]);
+  if (open.rowCount) return;
+  const plan = (await q('SELECT p.max_leads FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id')).rows[0];
+  if (plan?.max_leads != null && (await q('SELECT count(*)::int AS n FROM leads')).rows[0].n >= plan.max_leads) return;
+  const lead = (await q(
+    `INSERT INTO leads (tenant_id, contact_id, name, source, stage_id)
+     SELECT $1, $2, $3, 'whatsapp', s.id FROM stages s JOIN pipelines p ON p.id = s.pipeline_id
+      WHERE p.is_default ORDER BY s.position LIMIT 1 RETURNING id`, [tenantId, contact.id, contact.name])).rows[0];
+  if (lead) await q("INSERT INTO activities (tenant_id, lead_id, type, body) VALUES ($1,$2,'created','WhatsApp')", [tenantId, lead.id]);
+}
+
+async function storeMessage(q, tenantId, conversationId, m) {
+  const r = await q(
+    `INSERT INTO messages (tenant_id, conversation_id, direction, source, wa_id, type, body, status, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+       -- Meta's timestamps are whole seconds: for live messages use arrival time so threads keep their order;
+       -- keep Meta's time only for messages that are genuinely old (delayed delivery, history).
+       CASE WHEN to_timestamp($9::double precision) < now() - interval '1 minute' THEN to_timestamp($9::double precision) ELSE now() END)
+     ON CONFLICT (tenant_id, wa_id) WHERE wa_id IS NOT NULL DO NOTHING RETURNING id`,
+    [tenantId, conversationId, m.direction, m.source, m.waId, m.type, m.body, m.status, m.timestamp || null]);
+  return r.rowCount > 0; // false = Meta re-delivered a message we already have
+}
+
+// Handle one webhook payload from Meta. Each number is looked up in our own table to find its tenant;
+// nothing in the payload can pick the tenant.
+export async function processWebhook(payload) {
+  for (const entry of payload?.entry || []) {
+    for (const change of entry.changes || []) {
+      const value = change.value || {};
+      const phoneNumberId = value.metadata?.phone_number_id;
+      if (!phoneNumberId) continue;
+      const conn = (await systemQuery('SELECT id, tenant_id FROM whatsapp_connections WHERE phone_number_id = $1', [String(phoneNumberId)])).rows[0];
+      if (!conn) continue;
+      const names = Object.fromEntries((value.contacts || []).map((c) => [c.wa_id, c.profile?.name]));
+
+      await withTenant(conn.tenant_id, async (q) => {
+        // Messages from customers.
+        for (const m of value.messages || []) {
+          const phone = normalizePhone(`+${m.from}`);
+          if (!phone || m.type === 'reaction') continue;
+          const contact = await contactForPhone(q, conn.tenant_id, phone, names[m.from]);
+          const convId = await conversationFor(q, conn.tenant_id, conn.id, contact.id);
+          const body = messageText(m);
+          const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'in', source: 'customer', waId: m.id, type: m.type, body, status: 'received', timestamp: m.timestamp });
+          if (!isNew) continue;
+          await q(`UPDATE conversations SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, unread = unread + 1 WHERE id = $1`,
+            [convId, (body || `[${m.type}]`).slice(0, 120)]);
+          await ensureLead(q, conn.tenant_id, contact);
+          const conv = (await q('SELECT assigned_to FROM conversations WHERE id = $1', [convId])).rows[0];
+          if (conv.assigned_to) {
+            await q(`INSERT INTO notifications (tenant_id, user_id, type, title) VALUES ($1,$2,'whatsapp_message',$3)`, [conn.tenant_id, conv.assigned_to, contact.name]);
+          }
+        }
+        // Messages the business sent from the WhatsApp Business mobile app (coexistence): show them, never re-send.
+        for (const m of value.message_echoes || []) {
+          const phone = normalizePhone(`+${m.to}`);
+          if (!phone) continue;
+          const contact = await contactForPhone(q, conn.tenant_id, phone, null);
+          const convId = await conversationFor(q, conn.tenant_id, conn.id, contact.id);
+          const body = messageText(m);
+          const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'out', source: 'app', waId: m.id, type: m.type, body, status: 'sent', timestamp: m.timestamp });
+          if (isNew) await q('UPDATE conversations SET last_message_at = now(), last_preview = $2 WHERE id = $1', [convId, (body || `[${m.type}]`).slice(0, 120)]);
+        }
+        // Delivery receipts for messages we sent.
+        for (const s of value.statuses || []) {
+          const rank = { sent: 1, delivered: 2, read: 3 };
+          await q(
+            `UPDATE messages SET status = $2, error = $3 WHERE wa_id = $1
+              AND ($2 = 'failed' OR COALESCE(($4::jsonb ->> status)::int, 0) < ($4::jsonb ->> $2)::int)`,
+            [s.id, s.status, s.errors?.[0]?.title || s.errors?.[0]?.message || null, JSON.stringify(rank)]);
+        }
+      });
+    }
+  }
+}

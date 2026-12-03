@@ -21,3 +21,11 @@ Known limits to design around (verify against Meta's current docs before release
 - Eligibility depends on Meta (country, app version, number history).
 
 Reference: https://developers.facebook.com/documentation/business-messaging/whatsapp/embedded-signup/onboarding-business-app-users
+
+## What is built now
+
+- Super admin screen: Meta app card (App ID, App Secret, verify token). The webhook URL is `https://<domain>/api/webhooks/meta`; subscribe the `messages` field (and `smb_message_echoes`, `history`, `smb_app_state_sync` once coexistence is enabled).
+- Company Settings: manual WhatsApp connection (Phone number ID, WABA ID, access token). The token is verified against Meta and stored encrypted.
+- Inbox: conversations, replies inside the 24-hour window, approved templates outside it, delivery receipts.
+
+Still to do after Meta approves the app: Embedded Signup (one-click connect with coexistence), contact and history sync within 24 hours of onboarding, media download, long-lived system-user tokens.

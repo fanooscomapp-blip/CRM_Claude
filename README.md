@@ -13,6 +13,7 @@ leads, users, roles, pipeline and integrations; isolation is enforced by Postgre
 - Contacts and companies as their own records (one person, many deals; a phone number identifies a contact), CSV import with duplicate detection
 - Team invitations by email (the user chooses their own password); SMTP configured by the super admin in the UI
 - Custom fields on deals and contacts; multiple pipelines
+- WhatsApp inbox (Cloud API): manual connection per company, receive/send, delivery status, 24-hour window with template fallback, template list/create, new chats become leads, mobile-app echoes shown
 - In-app notifications: lead assigned, task assigned, task due reminders
 - Tasks and meetings with a calendar, dashboard, password change / reset by email (needs SMTP_* in .env)
 - "Own leads only" visibility for agents (`leads.view_all` permission)

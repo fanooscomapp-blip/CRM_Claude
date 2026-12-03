@@ -10,6 +10,24 @@ process.env.SMTP_HOST = 'test';
 process.env.ENCRYPTION_KEY = 'ab'.repeat(32);
 process.env.PUBLIC_URL = 'https://crm.test';
 
+// A stand-in for Meta's Graph API so tests never touch the network.
+const http = await import('node:http');
+const graphCalls = [];
+let graphFail = null;
+const graphStub = http.createServer((req, res) => {
+  let raw = ''; req.on('data', (c) => { raw += c; });
+  req.on('end', () => {
+    graphCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: raw ? JSON.parse(raw) : null });
+    res.setHeader('content-type', 'application/json');
+    if (graphFail || req.headers.authorization === 'Bearer bad-token-0000000000000000') { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: graphFail || 'Invalid OAuth access token' } })); }
+    if (req.url.includes('message_templates') && req.method === 'GET') return res.end(JSON.stringify({ data: [{ name: 'hello_world', language: 'en_US', status: 'APPROVED', category: 'UTILITY', components: [{ type: 'BODY', text: 'Hello {{1}}' }] }] }));
+    if (req.url.includes('message_templates')) return res.end(JSON.stringify({ id: 'tpl1', status: 'PENDING' }));
+    if (req.url.endsWith('/messages')) return res.end(JSON.stringify({ messages: [{ id: `wamid.out.${graphCalls.length}` }] }));
+    res.end(JSON.stringify({ display_phone_number: '+1 555 628 5607', verified_name: 'Test Number' }));
+  });
+}).listen(0);
+process.env.META_GRAPH_BASE = `http://127.0.0.1:${graphStub.address().port}`;
+
 const { migrate } = await import('../src/db/migrate.js');
 const { createApp } = await import('../src/app.js');
 const { pool } = await import('../src/db/index.js');
@@ -60,7 +78,7 @@ before(async () => {
   platformToken = (await login(adminEmail)).body.token;
   assert.ok(platformToken);
 });
-after(async () => { server.close(); await pool.end(); });
+after(async () => { server.close(); graphStub.close(); await pool.end(); });
 
 test('signup creates a company with roles and a pipeline', async () => {
   const token = await signup('a0');
@@ -484,4 +502,103 @@ test('multiple pipelines: separate stages and deals; default cannot be deleted',
   assert.equal((await api('POST', '/api/leads', { token: other, body: { name: 'x', pipeline_id: all[0].id } })).status, 400);
   assert.equal((await api('GET', `/api/pipeline?id=${all[0].id}`, { token: other })).status, 404);
   assert.equal((await api('DELETE', `/api/pipelines/${all[0].id}`, { token: other })).status, 404);
+});
+
+test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async () => {
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const hook = (payload) => { const raw = JSON.stringify(payload); return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  const phoneId = `77${Date.now()}`;
+  const inbound = (id, from, text, name = 'Customer One') => ({ object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: {
+    metadata: { phone_number_id: phoneId }, contacts: [{ wa_id: from, profile: { name } }],
+    messages: [{ id, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
+
+  const token = await signup('h1');
+  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, connected: false });
+  // a wrong token is rejected by Meta and nothing is saved
+  const bad = await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'bad-token-0000000000000000' } });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /Invalid OAuth/);
+  const ok = await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'good-token-000000000000000000' } });
+  assert.equal(ok.status, 200);
+  const conn = (await api('GET', '/api/whatsapp/connection', { token })).body;
+  assert.deepEqual([conn.connected, conn.display_phone, conn.access_token, conn.token_enc], [true, '+1 555 628 5607', undefined, undefined]);
+  const stored = (await pool.query('SELECT token_enc FROM whatsapp_connections WHERE phone_number_id = $1', [phoneId])).rows[0].token_enc;
+  assert.ok(!stored.includes('good-token'));
+  // the same number cannot be claimed by another company
+  const other = await signup('h2');
+  assert.equal((await api('PUT', '/api/whatsapp/connection', { token: other, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'good-token-000000000000000000' } })).status, 409);
+
+  // inbound message: contact + conversation + lead are created; a redelivery is ignored
+  assert.equal((await hook(inbound('wamid.in.1', '201005550001', 'السلام عليكم'))).status, 200);
+  assert.equal((await hook(inbound('wamid.in.1', '201005550001', 'السلام عليكم'))).status, 200);
+  let convs = (await api('GET', '/api/conversations', { token })).body;
+  assert.deepEqual(convs.map((c) => [c.contact_name, c.phone, c.unread, c.last_preview]), [['Customer One', '+201005550001', 1, 'السلام عليكم']]);
+  const leads = (await api('GET', '/api/leads', { token })).body;
+  assert.deepEqual(leads.map((l) => [l.name, l.source]), [['Customer One', 'whatsapp']]);
+  await hook(inbound('wamid.in.2', '201005550001', 'عندي استفسار'));
+  assert.equal((await api('GET', '/api/leads', { token })).body.length, 1); // no second lead while one is open
+
+  const id = convs[0].id;
+  let thread = (await api('GET', `/api/conversations/${id}/messages`, { token })).body;
+  assert.deepEqual([thread.messages.length, thread.window_open, thread.deals.length], [2, true, 1]);
+  assert.equal((await api('GET', '/api/conversations', { token })).body[0].unread, 0); // opening marks as read
+
+  // reply inside the window goes to Meta with this company's token and number
+  const sent = await api('POST', `/api/conversations/${id}/messages`, { token, body: { text: 'أهلاً بك' } });
+  assert.equal(sent.status, 201);
+  const call = graphCalls.at(-1);
+  assert.deepEqual([call.url, call.auth, call.body.to, call.body.text.body], [`/${phoneId}/messages`, 'Bearer good-token-000000000000000000', '201005550001', 'أهلاً بك']);
+  // delivery receipts move forward only
+  const waId = `wamid.out.${graphCalls.length}`;
+  const status = (st) => hook({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId }, statuses: [{ id: waId, status: st }] } }] }] });
+  await status('read'); await status('delivered');
+  thread = (await api('GET', `/api/conversations/${id}/messages`, { token })).body;
+  assert.equal(thread.messages.at(-1).status, 'read');
+  // a message sent from the phone app (coexistence echo) is shown and nothing is re-sent
+  const before = graphCalls.length;
+  await hook({ entry: [{ changes: [{ field: 'smb_message_echoes', value: { metadata: { phone_number_id: phoneId },
+    message_echoes: [{ id: 'wamid.echo.1', to: '201005550001', timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: 'رد من الموبايل' } }] } }] }] });
+  thread = (await api('GET', `/api/conversations/${id}/messages`, { token })).body;
+  assert.deepEqual([thread.messages.at(-1).source, thread.messages.at(-1).body, graphCalls.length], ['app', 'رد من الموبايل', before]);
+
+  // after 24h only a template is allowed
+  await pool.query("UPDATE conversations SET last_inbound_at = now() - interval '25 hours' WHERE id = $1", [id]);
+  const late = await api('POST', `/api/conversations/${id}/messages`, { token, body: { text: 'متابعة' } });
+  assert.equal(late.status, 400);
+  assert.match(late.body.error, /24-hour/);
+  const tpls = (await api('GET', '/api/whatsapp/templates', { token })).body;
+  assert.equal(tpls[0].name, 'hello_world');
+  const tpl = await api('POST', `/api/conversations/${id}/messages`, { token, body: { template: { name: 'hello_world', language: 'en_US', body: tpls[0].body, params: ['Mona'] } } });
+  assert.equal(tpl.status, 201);
+  assert.equal(graphCalls.at(-1).body.template.components[0].parameters[0].text, 'Mona');
+  assert.equal((await api('GET', `/api/conversations/${id}/messages`, { token })).body.messages.at(-1).body, 'Hello Mona');
+  assert.equal((await api('POST', '/api/whatsapp/templates', { token, body: { name: 'offer_1', language: 'ar', category: 'MARKETING', body: 'عرض خاص' } })).status, 201);
+  assert.equal((await api('POST', '/api/whatsapp/templates', { token, body: { name: 'Bad Name', language: 'ar', category: 'MARKETING', body: 'x' } })).status, 400);
+  // Meta's own error reaches the user
+  graphFail = 'Recipient phone number not in allowed list';
+  const failed = await api('POST', `/api/conversations/${id}/messages`, { token, body: { template: { name: 'hello_world', language: 'en_US' } } });
+  graphFail = null;
+  assert.match(failed.body.error, /not in allowed list/);
+
+  // the other company sees nothing, cannot read or write this thread; an unknown number's webhook is ignored
+  assert.equal((await api('GET', '/api/conversations', { token: other })).body.length, 0);
+  assert.equal((await api('GET', `/api/conversations/${id}/messages`, { token: other })).status, 404);
+  assert.equal((await api('POST', `/api/conversations/${id}/messages`, { token: other, body: { text: 'x' } })).status, 400); // not connected
+  const unknown = inbound('wamid.in.9', '201005559999', 'x'); unknown.entry[0].changes[0].value.metadata.phone_number_id = '000000';
+  assert.equal((await hook(unknown)).status, 200);
+  assert.equal((await api('GET', '/api/conversations', { token })).body.length, 1);
+
+  // agents only see conversations that are theirs
+  const role = (await api('GET', '/api/roles', { token })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const email = `wa-agent-${uniq}@example.com`;
+  const agentUser = await api('POST', '/api/users', { token, body: { name: 'Agent', email, password, role_id: role } });
+  const agent = (await login(email)).body.token;
+  assert.equal((await api('GET', '/api/conversations', { token: agent })).body.length, 0);
+  assert.equal((await api('GET', `/api/conversations/${id}/messages`, { token: agent })).status, 404);
+  assert.equal((await api('PATCH', `/api/conversations/${id}`, { token, body: { assigned_to: agentUser.body.id } })).status, 200);
+  assert.equal((await api('GET', '/api/conversations', { token: agent })).body.length, 1);
+  // a plan without WhatsApp cannot connect
+  const plan = await api('POST', '/api/platform/plans', { token: platformToken, body: { name: `NoWA ${uniq}`, max_users: null, max_leads: null, features: { whatsapp: false, meta: false } } });
+  const limited = await signup('h3', plan.body.id);
+  assert.equal((await api('PUT', '/api/whatsapp/connection', { token: limited, body: { phone_number_id: `88${Date.now()}`, waba_id: '111111', access_token: 'good-token-000000000000000000' } })).status, 402);
 });

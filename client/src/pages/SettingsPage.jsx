@@ -5,7 +5,78 @@ import { t } from '../lib/i18n.js';
 const TYPES = ['text', 'number', 'date', 'select', 'checkbox'];
 const splitOptions = (v) => v.split(/[,،]/).map((o) => o.trim()).filter(Boolean);
 
-export default function SettingsPage() {
+function WhatsAppCard({ can }) {
+  const [st, setSt] = useState(null);
+  const [f, setF] = useState({ phone_number_id: '', waba_id: '', access_token: '' });
+  const [templates, setTemplates] = useState([]);
+  const [tpl, setTpl] = useState({ name: '', language: 'ar', category: 'UTILITY', body: '' });
+  const [msg, setMsg] = useState(null);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const setT = (k) => (e) => setTpl({ ...tpl, [k]: e.target.value });
+
+  const load = async () => {
+    try {
+      const s = await api('/whatsapp/connection');
+      setSt(s); setF({ phone_number_id: s.phone_number_id || '', waba_id: s.waba_id || '', access_token: '' });
+      if (s.connected) setTemplates(await api('/whatsapp/templates').catch(() => []));
+    } catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  useEffect(() => { load(); }, []);
+  const run = async (fn, okText) => { try { setMsg(null); await fn(); if (okText) setMsg({ ok: true, text: okText }); await load(); } catch (err) { setMsg({ ok: false, text: err.message }); } };
+
+  if (!st) return null;
+  const manage = can('integrations.manage');
+  return (
+    <section className="card">
+      <h2>{t('was.title')}</h2>
+      <p className="muted">{t('was.help')}</p>
+      {!st.allowed ? <p className="error">{t('was.notInPlan')}</p> : (
+        <>
+          {st.connected && <p className="ok-note">{t('was.connectedAs')} <b dir="ltr">{st.display_phone}</b>{st.verified_name ? ` (${st.verified_name})` : ''}</p>}
+          {manage && (
+            <form onSubmit={(e) => { e.preventDefault(); run(() => api('/whatsapp/connection', { method: 'PUT', body: f })); }}>
+              <div className="row">
+                <label>{t('was.phoneId')}<input dir="ltr" value={f.phone_number_id} onChange={set('phone_number_id')} required /></label>
+                <label>{t('was.wabaId')}<input dir="ltr" value={f.waba_id} onChange={set('waba_id')} required /></label>
+              </div>
+              <label>{t('was.token')}<input dir="ltr" type="password" autoComplete="off" value={f.access_token} onChange={set('access_token')} required /></label>
+              <p className="muted">{t('was.tokenNote')}</p>
+              <div className="actions">
+                <button className="primary">{st.connected ? t('was.update') : t('was.connect')}</button>
+                {st.connected && <button type="button" className="danger" onClick={() => window.confirm(t('was.disconnectConfirm')) && run(() => api('/whatsapp/connection', { method: 'DELETE' }))}>{t('was.disconnect')}</button>}
+              </div>
+            </form>
+          )}
+          {st.connected && (
+            <>
+              <div className="form-section spaced-top">{t('was.templates')}</div>
+              {templates.length > 0 && (
+                <table>
+                  <thead><tr><th>{t('wa.template')}</th><th>{t('was.tplLang')}</th><th>{t('was.tplCategory')}</th><th>{t('team.status')}</th></tr></thead>
+                  <tbody>{templates.map((x) => <tr key={x.name + x.language}><td><strong dir="ltr">{x.name}</strong><div className="muted">{x.body}</div></td><td>{x.language}</td><td>{x.category}</td><td><span className={`badge ${x.status === 'APPROVED' ? 'active' : x.status === 'REJECTED' ? 'suspended' : 'pending'}`}>{x.status}</span></td></tr>)}</tbody>
+                </table>
+              )}
+              {manage && (
+                <form className="spaced-top" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/whatsapp/templates', { method: 'POST', body: tpl }); setTpl({ ...tpl, name: '', body: '' }); }, t('was.tplSent')); }}>
+                  <div className="row">
+                    <label>{t('was.tplName')}<input dir="ltr" value={tpl.name} onChange={setT('name')} pattern="[a-z0-9_]+" required /></label>
+                    <label className="narrow-field">{t('was.tplLang')}<input dir="ltr" value={tpl.language} onChange={setT('language')} required /></label>
+                    <label>{t('was.tplCategory')}<select value={tpl.category} onChange={setT('category')}><option>UTILITY</option><option>MARKETING</option></select></label>
+                  </div>
+                  <label>{t('was.tplBody')}<textarea rows="3" value={tpl.body} onChange={setT('body')} required /></label>
+                  <div className="actions"><button>{t('was.tplCreate')}</button></div>
+                </form>
+              )}
+            </>
+          )}
+        </>
+      )}
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
+export default function SettingsPage({ can }) {
   const [fields, setFields] = useState([]);
   const [form, setForm] = useState({ entity: 'lead', label: '', type: 'text', options: '' });
   const [error, setError] = useState('');
@@ -26,6 +97,8 @@ export default function SettingsPage() {
   return (
     <div className="page">
       {error && <div className="error">{error}</div>}
+      <WhatsAppCard can={can} />
+      {can('settings.manage') && (
       <section className="card">
         <h2>{t('set.fields')}</h2>
         <p className="muted">{t('set.fieldsHelp')}</p>
@@ -65,6 +138,7 @@ export default function SettingsPage() {
           <button className="primary">{t('set.addField')}</button>
         </form>
       </section>
+      )}
     </div>
   );
 }

@@ -73,6 +73,41 @@ function SmtpCard() {
   );
 }
 
+function MetaCard() {
+  const [f, setF] = useState({ app_id: '', config_id: '', verify_token: '', app_secret: '' });
+  const [hasSecret, setHasSecret] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const load = () => api('/platform/settings/meta').then((v) => { setF({ app_id: v.app_id, config_id: v.config_id, verify_token: v.verify_token, app_secret: '' }); setHasSecret(v.has_secret); }).catch((e) => setMsg({ ok: false, text: e.message }));
+  useEffect(() => { load(); }, []);
+  const save = async (e) => {
+    e.preventDefault();
+    const body = { app_id: f.app_id, config_id: f.config_id, verify_token: f.verify_token };
+    if (f.app_secret) body.app_secret = f.app_secret;
+    try { await api('/platform/settings/meta', { method: 'PUT', body }); setMsg({ ok: true, text: t('smtp.saved') }); load(); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <section className="card">
+      <h2>{t('meta.title')}</h2>
+      <p className="muted">{t('meta.help')}</p>
+      <form onSubmit={save}>
+        <div className="row">
+          <label>{t('meta.appId')}<input dir="ltr" value={f.app_id} onChange={set('app_id')} /></label>
+          <label>{t('meta.secret')}<input dir="ltr" type="password" autoComplete="new-password" value={f.app_secret} onChange={set('app_secret')} placeholder={hasSecret ? t('smtp.keep') : ''} /></label>
+        </div>
+        <div className="row">
+          <label>{t('meta.verify')}<input dir="ltr" value={f.verify_token} onChange={set('verify_token')} /></label>
+          <label>{t('meta.configId')}<input dir="ltr" value={f.config_id} onChange={set('config_id')} /></label>
+        </div>
+        <label>{t('meta.webhook')}<input dir="ltr" readOnly value={`${window.location.origin}/api/webhooks/meta`} onFocus={(e) => e.target.select()} /></label>
+        <div className="actions"><button className="primary">{t('common.save')}</button></div>
+      </form>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
 export default function PlatformPage() {
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
@@ -137,6 +172,8 @@ export default function PlatformPage() {
             onSave={(f) => run(async () => { await api('/platform/plans', { method: 'POST', body: toBody(f) }); setNewKey(newKey + 1); })} />
         </div>
       </section>
+
+      <MetaCard />
 
       <SmtpCard />
     </div>

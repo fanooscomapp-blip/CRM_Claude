@@ -121,4 +121,28 @@ router.post('/settings/smtp/test', async (req, res) => {
   }
 });
 
+// ---- Meta app (WhatsApp): credentials for the webhook and, later, Embedded Signup ----
+router.get('/settings/meta', async (_req, res) => {
+  const v = (await systemQuery("SELECT value FROM platform_settings WHERE key = 'meta'")).rows[0]?.value || {};
+  res.json({ app_id: v.app_id || '', config_id: v.config_id || '', verify_token: v.verify_token || '', has_secret: Boolean(v.app_secret_enc) });
+});
+
+router.put('/settings/meta', async (req, res) => {
+  const b = z.object({
+    app_id: z.string().trim().max(40).default(''), config_id: z.string().trim().max(40).default(''),
+    verify_token: z.string().trim().max(200).default(''), app_secret: z.string().trim().max(200).optional(), // omitted = keep
+  }).parse(req.body);
+  const cur = (await systemQuery("SELECT value FROM platform_settings WHERE key = 'meta'")).rows[0]?.value || {};
+  let secretEnc = cur.app_secret_enc || null;
+  if (b.app_secret !== undefined) {
+    try { secretEnc = b.app_secret ? encrypt(b.app_secret) : null; }
+    catch { throw new HttpError(400, 'ENCRYPTION_KEY is not set on the server'); }
+  }
+  const value = { app_id: b.app_id, config_id: b.config_id, verify_token: b.verify_token, app_secret_enc: secretEnc };
+  await systemQuery(
+    `INSERT INTO platform_settings (key, value) VALUES ('meta', $1)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(value)]);
+  res.json({ ok: true });
+});
+
 export default router;

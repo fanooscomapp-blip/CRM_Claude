@@ -1,0 +1,189 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { HttpError, notFound } from '../lib/errors.js';
+import { requirePermission } from '../middleware/auth.js';
+import { encrypt, decrypt } from '../lib/crypto.js';
+import { graph, conversationFor } from '../lib/whatsapp.js';
+import { tenantPlan } from '../lib/limits.js';
+
+const router = Router();
+const uuid = z.string().uuid();
+const scope = (req) => (req.can('leads.view_all') ? null : req.user.id);
+// Without leads.view_all: conversations assigned to you, or with a contact whose deal is yours.
+const VISIBLE = `($1::uuid IS NULL OR cv.assigned_to = $1 OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = $1))`;
+
+const connection = async (q) => (await q('SELECT * FROM whatsapp_connections ORDER BY created_at LIMIT 1')).rows[0];
+const requireConnection = async (q) => {
+  const c = await connection(q);
+  if (!c || !c.token_enc) throw new HttpError(400, 'WhatsApp is not connected');
+  return { ...c, token: decrypt(c.token_enc) };
+};
+
+// ---- Connection (manual for now; Embedded Signup with coexistence replaces this once Meta approves the app) ----
+router.get('/whatsapp/connection', async (req, res) => {
+  const c = await req.db(connection);
+  const plan = req.user.plan;
+  res.json({
+    allowed: !plan?.name || plan.features?.whatsapp === true,
+    connected: Boolean(c?.token_enc),
+    ...(c ? { mode: c.mode, phone_number_id: c.phone_number_id, waba_id: c.waba_id, display_phone: c.display_phone, verified_name: c.verified_name, status: c.status } : {}),
+  });
+});
+
+router.put('/whatsapp/connection', requirePermission('integrations.manage'), async (req, res) => {
+  const b = z.object({
+    phone_number_id: z.string().trim().regex(/^\d{5,25}$/), waba_id: z.string().trim().regex(/^\d{5,25}$/),
+    access_token: z.string().trim().min(20).max(1000),
+  }).parse(req.body);
+  // Proves the token really controls this number before anything is saved.
+  const info = await graph(`${b.phone_number_id}?fields=display_phone_number,verified_name`, { token: b.access_token });
+  let tokenEnc;
+  try { tokenEnc = encrypt(b.access_token); } catch { throw new HttpError(400, 'ENCRYPTION_KEY is not set on the server'); }
+  try {
+    await req.db(async (q) => {
+      const plan = await tenantPlan(q);
+      if (plan.name && plan.features?.whatsapp !== true) throw new HttpError(402, 'WhatsApp is not included in your plan');
+      const cur = await connection(q);
+      if (cur) {
+        await q(`UPDATE whatsapp_connections SET phone_number_id = $2, waba_id = $3, token_enc = $4, display_phone = $5, verified_name = $6, status = 'connected' WHERE id = $1`,
+          [cur.id, b.phone_number_id, b.waba_id, tokenEnc, info.display_phone_number || null, info.verified_name || null]);
+      } else {
+        await q(`INSERT INTO whatsapp_connections (tenant_id, mode, phone_number_id, waba_id, token_enc, display_phone, verified_name, status)
+                 VALUES ($1,'cloud_api',$2,$3,$4,$5,$6,'connected')`,
+          [req.user.tenant_id, b.phone_number_id, b.waba_id, tokenEnc, info.display_phone_number || null, info.verified_name || null]);
+      }
+    });
+  } catch (err) {
+    if (err.code === '23505') throw new HttpError(409, 'This WhatsApp number is already connected to another account');
+    throw err;
+  }
+  res.json({ ok: true, display_phone: info.display_phone_number || null });
+});
+
+router.delete('/whatsapp/connection', requirePermission('integrations.manage'), async (req, res) => {
+  await req.db((q) => q('DELETE FROM whatsapp_connections'));
+  res.status(204).end();
+});
+
+// ---- Templates (live from Meta) ----
+router.get('/whatsapp/templates', async (req, res) => {
+  const c = await req.db(requireConnection);
+  const data = await graph(`${c.waba_id}/message_templates?fields=name,language,status,category,components&limit=200`, { token: c.token });
+  res.json((data.data || []).map((tpl) => ({
+    name: tpl.name, language: tpl.language, status: tpl.status, category: tpl.category,
+    body: tpl.components?.find((x) => x.type === 'BODY')?.text || '',
+  })));
+});
+
+router.post('/whatsapp/templates', requirePermission('integrations.manage'), async (req, res) => {
+  const b = z.object({
+    name: z.string().trim().regex(/^[a-z0-9_]{1,512}$/, 'Template name: lowercase letters, digits and _ only'),
+    language: z.string().trim().regex(/^[a-z]{2}(_[A-Z]{2})?$/),
+    category: z.enum(['MARKETING', 'UTILITY']),
+    body: z.string().trim().min(1).max(1024),
+  }).parse(req.body);
+  const c = await req.db(requireConnection);
+  const out = await graph(`${c.waba_id}/message_templates`, { token: c.token, method: 'POST',
+    body: { name: b.name, language: b.language, category: b.category, components: [{ type: 'BODY', text: b.body }] } });
+  res.status(201).json({ id: out.id, status: out.status });
+});
+
+// ---- Conversations ----
+router.get('/conversations', async (req, res) => {
+  const search = z.string().trim().max(80).optional().parse(req.query.q);
+  const { rows } = await req.db((q) => q(
+    `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.last_message_at, cv.last_inbound_at, cv.last_preview, cv.unread,
+            c.name AS contact_name, c.phone, u.name AS assignee_name
+       FROM conversations cv JOIN contacts c ON c.id = cv.contact_id LEFT JOIN users u ON u.id = cv.assigned_to
+      WHERE ${VISIBLE} AND ($2::text IS NULL OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%')
+      ORDER BY cv.last_message_at DESC LIMIT 300`, [scope(req), search || null]));
+  res.json(rows);
+});
+
+// Open (or start) the conversation with a contact, e.g. from the contact or deal screen.
+router.post('/conversations', async (req, res) => {
+  const { contact_id } = z.object({ contact_id: uuid }).parse(req.body);
+  const id = await req.db(async (q) => {
+    const c = await requireConnection(q);
+    const contact = (await q('SELECT id, phone FROM contacts WHERE id = $1', [contact_id])).rows[0];
+    if (!contact) throw notFound();
+    if (!contact.phone) throw new HttpError(400, 'This contact has no phone number');
+    return conversationFor(q, req.user.tenant_id, c.id, contact.id);
+  });
+  res.status(201).json({ id });
+});
+
+const visibleConversation = async (q, req, id) => {
+  const row = (await q(
+    `SELECT cv.id, cv.last_inbound_at, cv.contact_id, c.phone, c.name AS contact_name FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
+      WHERE cv.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
+  if (!row) throw notFound();
+  return row;
+};
+
+router.get('/conversations/:id/messages', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const data = await req.db(async (q) => {
+    const cv = await visibleConversation(q, req, id);
+    const messages = (await q(
+      `SELECT m.id, m.direction, m.source, m.type, m.body, m.status, m.error, m.created_at, u.name AS sent_by_name
+         FROM messages m LEFT JOIN users u ON u.id = m.sent_by WHERE m.conversation_id = $1 ORDER BY m.created_at DESC LIMIT 300`, [id])).rows.reverse();
+    await q('UPDATE conversations SET unread = 0 WHERE id = $1 AND unread > 0', [id]);
+    const deals = (await q(
+      `SELECT l.id, l.name AS title, s.name AS stage_name, s.kind AS stage_kind FROM leads l JOIN stages s ON s.id = l.stage_id
+        WHERE l.contact_id = $1 AND ($2::uuid IS NULL OR l.owner_id = $2) ORDER BY l.updated_at DESC LIMIT 5`, [cv.contact_id, scope(req)])).rows;
+    // Free-form replies are only allowed within 24 hours of the customer's last message.
+    const windowOpen = Boolean(cv.last_inbound_at) && Date.now() - new Date(cv.last_inbound_at).getTime() < 24 * 3600e3;
+    return { messages, window_open: windowOpen, window_ends_at: cv.last_inbound_at ? new Date(new Date(cv.last_inbound_at).getTime() + 24 * 3600e3) : null, deals };
+  });
+  res.json(data);
+});
+
+router.patch('/conversations/:id', requirePermission('leads.assign'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const { assigned_to } = z.object({ assigned_to: uuid.nullable() }).parse(req.body);
+  try {
+    const r = await req.db((q) => q('UPDATE conversations SET assigned_to = $2 WHERE id = $1', [id, assigned_to]));
+    if (!r.rowCount) throw notFound();
+    res.json({ id });
+  } catch (err) {
+    if (err.code === '23503') throw new HttpError(400, 'Unknown user or lead');
+    throw err;
+  }
+});
+
+// Send a text (inside the 24-hour window) or an approved template (any time).
+router.post('/conversations/:id/messages', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object({
+    text: z.string().trim().min(1).max(4096).optional(),
+    template: z.object({ name: z.string().min(1).max(512), language: z.string().min(2).max(10), body: z.string().max(1024).optional(), params: z.array(z.string().max(500)).max(20).default([]) }).optional(),
+  }).refine((v) => Boolean(v.text) !== Boolean(v.template), 'Send either text or a template').parse(req.body);
+
+  const { conn, cv } = await req.db(async (q) => ({ conn: await requireConnection(q), cv: await visibleConversation(q, req, id) }));
+  if (!cv.phone) throw new HttpError(400, 'This contact has no phone number');
+  const windowOpen = Boolean(cv.last_inbound_at) && Date.now() - new Date(cv.last_inbound_at).getTime() < 24 * 3600e3;
+  if (b.text && !windowOpen) throw new HttpError(400, 'Outside the 24-hour window: send a template');
+
+  const to = cv.phone.replace(/^\+/, '');
+  const payload = b.text
+    ? { messaging_product: 'whatsapp', to, type: 'text', text: { body: b.text } }
+    : { messaging_product: 'whatsapp', to, type: 'template', template: {
+      name: b.template.name, language: { code: b.template.language },
+      ...(b.template.params.length ? { components: [{ type: 'body', parameters: b.template.params.map((p) => ({ type: 'text', text: p })) }] } : {}) } };
+  const out = await graph(`${conn.phone_number_id}/messages`, { token: conn.token, method: 'POST', body: payload });
+
+  // Show the template as the customer sees it when we know its text.
+  const body = b.text || (b.template.body ? b.template.body.replace(/\{\{(\d+)\}\}/g, (_, n) => b.template.params[Number(n) - 1] ?? '') : `[${b.template.name}]`);
+  const row = await req.db(async (q) => {
+    const m = (await q(
+      `INSERT INTO messages (tenant_id, conversation_id, direction, source, wa_id, type, body, status, sent_by)
+       VALUES ($1,$2,'out','api',$3,$4,$5,'sent',$6) RETURNING id`,
+      [req.user.tenant_id, id, out.messages?.[0]?.id || null, b.text ? 'text' : 'template', body, req.user.id])).rows[0];
+    await q('UPDATE conversations SET last_message_at = now(), last_preview = $2 WHERE id = $1', [id, body.slice(0, 120)]);
+    return m;
+  });
+  res.status(201).json(row);
+});
+
+export default router;
