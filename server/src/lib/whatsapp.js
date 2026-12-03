@@ -13,6 +13,7 @@ export async function getMeta() {
     appSecret: v.app_secret_enc ? decrypt(v.app_secret_enc) : config.meta.appSecret,
     verifyToken: v.verify_token || config.meta.verifyToken,
     configId: v.config_id || '',
+    graphVersion: v.graph_version || process.env.META_GRAPH_VERSION || 'v27.0',
   };
 }
 
@@ -25,7 +26,7 @@ export async function graph(path, { token, method = 'GET', body } = {}) {
   try {
     res = await fetch(`${GRAPH_BASE()}${GRAPH_VERSION()}/${path}`, {
       method,
-      headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+      headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(20000),
     });
@@ -150,6 +151,49 @@ export async function processWebhook(payload) {
           const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'out', source: 'app', waId: m.id, type: m.type, body, status: 'sent', timestamp: m.timestamp, media: mediaOf(m) });
           if (isNew && mediaOf(m)) toDownload.push([conn.tenant_id, isNew]);
           if (isNew) await q('UPDATE conversations SET last_message_at = now(), last_preview = $2 WHERE id = $1', [convId, (body || `[${m.type}]`).slice(0, 120)]);
+        }
+        // Coexistence: the contact list of the WhatsApp Business app.
+        for (const item of value.state_sync || []) {
+          if (item.type !== 'contact' || item.action !== 'add') continue;
+          const phone = normalizePhone(`+${String(item.contact?.phone_number || '').replace(/^\+/, '')}`);
+          if (!phone) continue;
+          const name = (item.contact.full_name || item.contact.first_name || '').trim().slice(0, 160);
+          const existing = (await q('SELECT id, name FROM contacts WHERE phone = $1', [phone])).rows[0];
+          if (!existing) await q('INSERT INTO contacts (tenant_id, name, phone) VALUES ($1,$2,$3)', [conn.tenant_id, name || phone, phone]);
+          else if (name && existing.name === phone) await q('UPDATE contacts SET name = $2 WHERE id = $1', [existing.id, name]); // only replace a placeholder name
+        }
+        if (change.field === 'smb_app_state_sync' && (value.state_sync || []).length) {
+          await q("UPDATE whatsapp_connections SET sync_status = CASE WHEN sync_status IN ('history','done','declined') THEN sync_status ELSE 'contacts' END WHERE id = $1", [conn.id]);
+        }
+        // Coexistence: past chats from the app. Stored as conversations only - old chats do not become new leads.
+        for (const h of value.history || []) {
+          if ((h.errors || []).some((e) => Number(e.code) === 2593109)) {
+            await q("UPDATE whatsapp_connections SET sync_status = 'declined' WHERE id = $1", [conn.id]); // the business chose not to share history
+            continue;
+          }
+          for (const th of h.threads || []) {
+            const customer = String(th.context?.wa_id || th.id || '').replace(/^\+/, '');
+            const phone = normalizePhone(`+${customer}`);
+            if (!phone) continue;
+            const contact = await contactForPhone(q, conn.tenant_id, phone, null);
+            const convId = await conversationFor(q, conn.tenant_id, conn.id, contact.id);
+            for (const m of th.messages || []) {
+              const inbound = String(m.from || '').replace(/^\+/, '') === customer;
+              await storeMessage(q, conn.tenant_id, convId, { direction: inbound ? 'in' : 'out', source: inbound ? 'customer' : 'app', waId: m.id,
+                type: m.type === 'media_placeholder' ? 'media' : m.type, body: messageText(m), status: m.history_context?.status || (inbound ? 'received' : 'sent'), timestamp: m.timestamp });
+            }
+            // Bring the conversation summary in line with what is now stored.
+            await q(
+              `UPDATE conversations cv SET
+                 last_message_at = COALESCE((SELECT max(created_at) FROM messages WHERE conversation_id = cv.id), cv.last_message_at),
+                 last_inbound_at = (SELECT max(created_at) FROM messages WHERE conversation_id = cv.id AND direction = 'in'),
+                 last_preview = COALESCE((SELECT COALESCE(NULLIF(body, ''), '[' || type || ']') FROM messages WHERE conversation_id = cv.id ORDER BY created_at DESC LIMIT 1), cv.last_preview)
+               WHERE cv.id = $1`, [convId]);
+          }
+          const progress = Number(h.metadata?.progress);
+          if (Number.isFinite(progress)) {
+            await q("UPDATE whatsapp_connections SET sync_progress = $2, sync_status = CASE WHEN $2 >= 100 THEN 'done' ELSE 'history' END WHERE id = $1 AND sync_status IS DISTINCT FROM 'declined'", [conn.id, progress]);
+          }
         }
         // Delivery receipts for messages we sent.
         for (const s of value.statuses || []) {

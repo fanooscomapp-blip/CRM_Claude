@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, SOURCES, sourceLabel } from '../lib/i18n.js';
+import { runEmbeddedSignup } from '../lib/facebook.js';
 
 const TYPES = ['text', 'number', 'date', 'select', 'checkbox'];
 const splitOptions = (v) => v.split(/[,،]/).map((o) => o.trim()).filter(Boolean);
@@ -24,6 +25,30 @@ function WhatsAppCard({ can }) {
   useEffect(() => { load(); }, []);
   const run = async (fn, okText) => { try { setMsg(null); await fn(); if (okText) setMsg({ ok: true, text: okText }); await load(); } catch (err) { setMsg({ ok: false, text: err.message }); } };
 
+  const [signup, setSignup] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (can('integrations.manage')) api('/whatsapp/signup-config').then(setSignup).catch(() => setSignup({ ready: false })); }, []);
+  // While a coexistence sync is running, keep the status fresh.
+  useEffect(() => {
+    if (!st?.connected || !['requested', 'contacts', 'history'].includes(st.sync_status)) return undefined;
+    const id = setInterval(() => api('/whatsapp/connection').then((s2) => setSt((cur) => ({ ...cur, ...s2 }))).catch(() => {}), 8000);
+    return () => clearInterval(id);
+  }, [st?.connected, st?.sync_status]);
+
+  const connectWithMeta = async () => {
+    setMsg(null); setBusy(true);
+    try {
+      const result = await runEmbeddedSignup(signup);
+      setMsg({ ok: true, text: t('es.connecting') });
+      const r = await api('/whatsapp/embedded-signup', { method: 'POST', body: result });
+      setMsg(r.sync_error ? { ok: false, text: `${t('es.syncWarn')} ${r.sync_error}` } : null);
+      await load();
+    } catch (err) {
+      const known = { cancelled: 'es.cancelled', sdk_blocked: 'es.blocked', no_session: 'es.noSession' }[err.message];
+      setMsg({ ok: false, text: known ? t(known) : err.message });
+    } finally { setBusy(false); }
+  };
+
   if (!st) return null;
   const manage = can('integrations.manage');
   return (
@@ -32,8 +57,19 @@ function WhatsAppCard({ can }) {
       <p className="muted">{t('was.help')}</p>
       {!st.allowed ? <p className="error">{t('was.notInPlan')}</p> : (
         <>
-          {st.connected && <p className="ok-note">{t('was.connectedAs')} <b dir="ltr">{st.display_phone}</b>{st.verified_name ? ` (${st.verified_name})` : ''}</p>}
+          {st.connected && (
+            <p className="ok-note">{t('was.connectedAs')} <b dir="ltr">{st.display_phone}</b>{st.verified_name ? ` (${st.verified_name})` : ''} · {st.mode === 'coexistence' ? t('es.modeCoex') : t('es.modeApi')}
+              {st.sync_status && <><br />{t(`sync.${st.sync_status}`)}{st.sync_status === 'history' && st.sync_progress != null ? ` (${st.sync_progress}%)` : ''}</>}
+            </p>
+          )}
           {manage && (
+            <div className="es-box">
+              <button type="button" className="primary" disabled={busy || !signup?.ready} onClick={connectWithMeta}>{t('es.button')}</button>
+              <p className="muted">{signup && !signup.ready ? t('es.notReady') : t('es.help')}</p>
+            </div>
+          )}
+          {manage && (
+            <details className="manual-connect"><summary>{t('es.manual')}</summary>
             <form onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await api('/whatsapp/connection', { method: 'PUT', body: f }); if (!r.subscribed) throw new Error(`${t('was.notSubscribed')} ${r.subscribe_error || ''}`); }); }}>
               <div className="row">
                 <label>{t('was.phoneId')}<input dir="ltr" value={f.phone_number_id} onChange={set('phone_number_id')} required /></label>
@@ -43,10 +79,11 @@ function WhatsAppCard({ can }) {
               <p className="muted">{t('was.tokenNote')}</p>
               <div className="actions">
                 <button className="primary">{st.connected ? t('was.update') : t('was.connect')}</button>
-                {st.connected && <button type="button" className="danger" onClick={() => window.confirm(t('was.disconnectConfirm')) && run(() => api('/whatsapp/connection', { method: 'DELETE' }))}>{t('was.disconnect')}</button>}
               </div>
             </form>
+            </details>
           )}
+          {manage && st.connected && <div className="actions"><button type="button" className="danger" onClick={() => window.confirm(t('was.disconnectConfirm')) && run(() => api('/whatsapp/connection', { method: 'DELETE' }))}>{t('was.disconnect')}</button></div>}
           {st.connected && (
             <>
               <div className="form-section spaced-top">{t('was.templates')}</div>

@@ -21,6 +21,10 @@ const graphStub = http.createServer((req, res) => {
     graphCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: raw ? JSON.parse(raw) : null });
     res.setHeader('content-type', 'application/json');
     if (graphFail || req.headers.authorization === 'Bearer bad-token-0000000000000000') { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: graphFail || 'Invalid OAuth access token' } })); }
+    if (req.url.startsWith('/oauth/access_token')) { if (!req.url.includes('client_secret=meta-secret') || req.url.includes('code=bad')) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'This authorization code has expired' } })); } return res.end(JSON.stringify({ access_token: 'business-token-abcdefghijklmnop' })); }
+    if (req.url.includes('/phone_numbers')) return res.end(JSON.stringify({ data: [{ id: '4400110011', display_phone_number: '+20 100 000 0000' }] }));
+    if (req.url.startsWith('/4400110011?')) return res.end(JSON.stringify({ display_phone_number: '+20 100 000 0000', verified_name: 'My Shop', is_on_biz_app: true, platform_type: 'CLOUD_API' }));
+    if (req.url.endsWith('/smb_app_data') || req.url.endsWith('/register')) return res.end(JSON.stringify({ messaging_product: 'whatsapp', request_id: 'r1', success: true }));
     if (req.url === '/media-file') { res.setHeader('content-type', 'image/jpeg'); return res.end(Buffer.from('JPEGDATA')); }
     if (req.url === '/MEDIA123' || req.url === '/MEDIA999') return res.end(JSON.stringify({ url: `http://127.0.0.1:${graphStub.address().port}/media-file`, mime_type: req.url === '/MEDIA999' ? 'text/html' : 'image/jpeg' }));
     if (req.url.includes('message_templates') && req.method === 'GET') return res.end(JSON.stringify({ data: [{ name: 'hello_world', language: 'en_US', status: 'APPROVED', category: 'UTILITY', components: [{ type: 'BODY', text: 'Hello {{1}}' }] }] }));
@@ -812,4 +816,63 @@ test('products and quotes: totals are computed on the server; acceptance updates
   assert.equal((await api('POST', '/api/quotes', { token: other, body: { lead_id: theirs.body.id, items: [{ product_id: p2.body.id, description: 'x', quantity: 1, unit_price: 1 }] } })).status, 400);
   assert.equal((await api('POST', '/api/quotes', { token: other, body: { lead_id: theirs.body.id, items: [items[1]] } })).body.seq, 1);
   assert.equal((await api('GET', '/api/settings/company', { token: other })).body.currency, 'EGP');
+});
+
+test('embedded signup: coexistence connects the app number, syncs contacts and history without creating leads', async () => {
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const hook = (field, value) => { const raw = JSON.stringify({ entry: [{ changes: [{ field, value: { metadata: { phone_number_id: '4400110011' }, ...value } }] }] }); return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  await api('PUT', '/api/platform/settings/meta', { token: platformToken, body: { app_id: '1652411409955755', config_id: '998877', verify_token: 'verify-me', app_secret: 'meta-secret' } });
+  const token = await signup('e1');
+  const cfg = (await api('GET', '/api/whatsapp/signup-config', { token })).body;
+  assert.deepEqual([cfg.ready, cfg.app_id, cfg.config_id, cfg.graph_version, cfg.app_secret], [true, '1652411409955755', '998877', 'v27.0', undefined]);
+
+  const bad = await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'bad-code-0000', waba_id: '7700000001', coexistence: true } });
+  assert.equal(bad.status, 400);
+  assert.match(bad.body.error, /expired/);
+  assert.equal((await api('GET', '/api/whatsapp/connection', { token })).body.connected, false);
+
+  const start = graphCalls.length;
+  const ok = await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'good-code-123456', waba_id: '7700000001', coexistence: true } });
+  assert.deepEqual([ok.status, ok.body.mode, ok.body.display_phone, ok.body.sync_error], [200, 'coexistence', '+20 100 000 0000', null]);
+  const calls = graphCalls.slice(start).map((c) => `${c.method} ${c.url.split('?')[0]}`);
+  assert.deepEqual(calls, ['GET /oauth/access_token', 'GET /7700000001/phone_numbers', 'GET /4400110011', 'POST /7700000001/subscribed_apps', 'POST /4400110011/smb_app_data', 'POST /4400110011/smb_app_data']);
+  assert.ok(!calls.includes('POST /4400110011/register')); // an app number must not be re-registered
+  assert.deepEqual(graphCalls.slice(-2).map((c) => c.body.sync_type), ['smb_app_state_sync', 'history']);
+  assert.equal(graphCalls.at(-1).auth, 'Bearer business-token-abcdefghijklmnop');
+  let conn = (await api('GET', '/api/whatsapp/connection', { token })).body;
+  assert.deepEqual([conn.connected, conn.mode, conn.sync_status], [true, 'coexistence', 'requested']);
+
+  // contacts from the phone app
+  await hook('smb_app_state_sync', { state_sync: [{ type: 'contact', action: 'add', contact: { full_name: 'Hany Saad', phone_number: '201500000001' } }, { type: 'contact', action: 'add', contact: { phone_number: '201500000002' } }] });
+  const contacts = (await api('GET', '/api/contacts', { token })).body.map((c) => [c.name, c.phone]).sort();
+  assert.deepEqual(contacts, [['+201500000002', '+201500000002'], ['Hany Saad', '+201500000001']]);
+  // past chats: both directions, in order, no leads created, window stays closed for old chats
+  const old = String(Math.floor(Date.now() / 1000) - 5 * 86400);
+  await hook('history', { history: [{ metadata: { phase: 0, chunk_order: 1, progress: 40 }, threads: [{ id: '201500000001', messages: [
+    { from: '201500000001', id: 'wamid.h1', timestamp: old, type: 'text', text: { body: 'عندكم مقاس 42؟' }, history_context: { status: 'read' } },
+    { from: '201000000000', to: '201500000001', id: 'wamid.h2', timestamp: String(Number(old) + 60), type: 'text', text: { body: 'نعم متوفر' }, history_context: { status: 'delivered' } },
+  ] }] }] });
+  conn = (await api('GET', '/api/whatsapp/connection', { token })).body;
+  assert.deepEqual([conn.sync_status, conn.sync_progress], ['history', 40]);
+  await hook('history', { history: [{ metadata: { phase: 2, chunk_order: 2, progress: 100 }, threads: [] }] });
+  assert.equal((await api('GET', '/api/whatsapp/connection', { token })).body.sync_status, 'done');
+  const convs = (await api('GET', '/api/conversations', { token })).body;
+  assert.deepEqual(convs.map((c) => [c.contact_name, c.last_preview, c.unread]), [['Hany Saad', 'نعم متوفر', 0]]);
+  const thread = (await api('GET', `/api/conversations/${convs[0].id}/messages`, { token })).body;
+  assert.deepEqual(thread.messages.map((m) => [m.direction, m.source, m.body]), [['in', 'customer', 'عندكم مقاس 42؟'], ['out', 'app', 'نعم متوفر']]);
+  assert.equal(thread.window_open, false);
+  assert.equal((await api('GET', '/api/leads', { token })).body.length, 0);
+  // a business that declines to share history is recorded as such
+  const token2 = await signup('e2');
+  assert.equal((await api('POST', '/api/whatsapp/embedded-signup', { token: token2, body: { code: 'good-code-123456', waba_id: '7700000002', coexistence: true } })).status, 409); // same number, other company
+  await hook('history', { history: [{ errors: [{ code: 2593109, title: 'History sharing is turned off' }] }] });
+  assert.equal((await api('GET', '/api/whatsapp/connection', { token })).body.sync_status, 'declined');
+  // agents cannot run the signup
+  const role = (await api('GET', '/api/roles', { token })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const email = `es-agent-${uniq}@example.com`;
+  await api('POST', '/api/users', { token, body: { name: 'Agent', email, password, role_id: role } });
+  const agent = (await login(email)).body.token;
+  assert.equal((await api('GET', '/api/whatsapp/signup-config', { token: agent })).status, 403);
+  assert.equal((await api('POST', '/api/whatsapp/embedded-signup', { token: agent, body: { code: 'good-code-123456', waba_id: '7700000001' } })).status, 403);
+  await pool.query("DELETE FROM platform_settings WHERE key = 'meta'");
 });

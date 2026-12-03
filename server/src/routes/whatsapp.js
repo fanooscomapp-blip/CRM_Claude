@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
 import { encrypt, decrypt } from '../lib/crypto.js';
-import { graph, conversationFor } from '../lib/whatsapp.js';
+import { graph, conversationFor, getMeta } from '../lib/whatsapp.js';
+import crypto from 'node:crypto';
 import { tenantPlan } from '../lib/limits.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -29,7 +30,8 @@ router.get('/whatsapp/connection', async (req, res) => {
   res.json({
     allowed: !plan?.name || plan.features?.whatsapp === true,
     connected: Boolean(c?.token_enc),
-    ...(c ? { mode: c.mode, phone_number_id: c.phone_number_id, waba_id: c.waba_id, display_phone: c.display_phone, verified_name: c.verified_name, status: c.status } : {}),
+    ...(c ? { mode: c.mode, phone_number_id: c.phone_number_id, waba_id: c.waba_id, display_phone: c.display_phone, verified_name: c.verified_name, status: c.status,
+      sync_status: c.sync_status, sync_progress: c.sync_progress } : {}),
   });
 });
 
@@ -66,6 +68,87 @@ router.put('/whatsapp/connection', requirePermission('integrations.manage'), asy
   try { await graph(`${b.waba_id}/subscribed_apps`, { token: b.access_token, method: 'POST' }); }
   catch (err) { subscribed = false; subscribeError = err.message; console.warn('whatsapp: subscribing the app to the WABA failed:', err.message); }
   res.json({ ok: true, display_phone: info.display_phone_number || null, subscribed, subscribe_error: subscribeError });
+});
+
+// What the browser needs to open Meta's Embedded Signup window (public identifiers only).
+router.get('/whatsapp/signup-config', requirePermission('integrations.manage'), async (_req, res) => {
+  const meta = await getMeta();
+  res.json({ ready: Boolean(meta.appId && meta.configId && meta.appSecret), app_id: meta.appId, config_id: meta.configId, graph_version: meta.graphVersion });
+});
+
+// Finishes Embedded Signup: the browser hands over the one-time code and the ids Meta reported.
+// Works for both a plain Cloud API number and a WhatsApp Business app number (coexistence).
+router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'), async (req, res) => {
+  const b = z.object({
+    code: z.string().min(10).max(2000),
+    waba_id: z.string().regex(/^\d{5,25}$/),
+    phone_number_id: z.string().regex(/^\d{5,25}$/).optional(),
+    business_id: z.string().regex(/^\d{5,25}$/).optional(),
+    coexistence: z.boolean().default(false),
+  }).parse(req.body);
+  const meta = await getMeta();
+  if (!meta.appId || !meta.appSecret) throw new HttpError(400, 'The Meta app is not configured');
+  await req.db(async (q) => {
+    const plan = await tenantPlan(q);
+    if (plan.name && plan.features?.whatsapp !== true) throw new HttpError(402, 'WhatsApp is not included in your plan');
+  });
+
+  // 1. Swap the short-lived code for this business's own access token.
+  const exchanged = await graph(`oauth/access_token?client_id=${encodeURIComponent(meta.appId)}&client_secret=${encodeURIComponent(meta.appSecret)}&code=${encodeURIComponent(b.code)}`, { token: '' });
+  const token = exchanged.access_token;
+  if (!token) throw new HttpError(400, 'WhatsApp: no access token was returned');
+
+  // 2. Which number? The coexistence flow reports only the account, which holds exactly one number.
+  let phoneId = b.phone_number_id;
+  if (!phoneId) {
+    const numbers = await graph(`${b.waba_id}/phone_numbers?fields=id,display_phone_number,verified_name`, { token });
+    phoneId = numbers.data?.[0]?.id;
+    if (!phoneId) throw new HttpError(400, 'WhatsApp: this account has no phone number');
+  }
+  const info = await graph(`${phoneId}?fields=display_phone_number,verified_name,is_on_biz_app,platform_type`, { token });
+  const coexistence = b.coexistence || info.is_on_biz_app === true;
+
+  // 3. Route this account's events to our webhook.
+  await graph(`${b.waba_id}/subscribed_apps`, { token, method: 'POST' });
+
+  // 4. A plain Cloud API number must be registered; an app number already is, and must not be registered again.
+  let pinEnc = null;
+  if (!coexistence) {
+    const pin = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    await graph(`${phoneId}/register`, { token, method: 'POST', body: { messaging_product: 'whatsapp', pin } });
+    pinEnc = encrypt(pin);
+  }
+
+  let connId;
+  try {
+    connId = await req.db(async (q) => {
+      const cur = await connection(q);
+      const vals = [coexistence ? 'coexistence' : 'cloud_api', phoneId, b.waba_id, encrypt(token), info.display_phone_number || null, info.verified_name || null, b.business_id || null, pinEnc, coexistence ? 'requested' : null];
+      if (cur) {
+        await q(`UPDATE whatsapp_connections SET mode = $2, phone_number_id = $3, waba_id = $4, token_enc = $5, display_phone = $6, verified_name = $7,
+                        business_id = $8, pin_enc = $9, sync_status = $10, sync_progress = NULL, status = 'connected', connected_at = now() WHERE id = $1`, [cur.id, ...vals]);
+        return cur.id;
+      }
+      return (await q(`INSERT INTO whatsapp_connections (tenant_id, mode, phone_number_id, waba_id, token_enc, display_phone, verified_name, business_id, pin_enc, sync_status, status, connected_at)
+                       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'connected', now()) RETURNING id`, [req.user.tenant_id, ...vals])).rows[0].id;
+    });
+  } catch (err) {
+    if (err.code === '23505') throw new HttpError(409, 'This WhatsApp number is already connected to another account');
+    throw err;
+  }
+
+  // 5. Coexistence: ask the app for its contacts and chat history. Meta allows each request once, within 24 hours.
+  let syncError = null;
+  if (coexistence) {
+    try {
+      await graph(`${phoneId}/smb_app_data`, { token, method: 'POST', body: { messaging_product: 'whatsapp', sync_type: 'smb_app_state_sync' } });
+      await graph(`${phoneId}/smb_app_data`, { token, method: 'POST', body: { messaging_product: 'whatsapp', sync_type: 'history' } });
+    } catch (err) {
+      syncError = err.message;
+      await req.db((q) => q("UPDATE whatsapp_connections SET sync_status = 'failed' WHERE id = $1", [connId]));
+    }
+  }
+  res.json({ ok: true, mode: coexistence ? 'coexistence' : 'cloud_api', display_phone: info.display_phone_number || null, sync_error: syncError });
 });
 
 router.delete('/whatsapp/connection', requirePermission('integrations.manage'), async (req, res) => {

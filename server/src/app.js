@@ -22,11 +22,19 @@ export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
   // Attachments are fetched with the user's token and shown from blob: URLs, so those must be allowed for media only.
-  app.use(helmet({ contentSecurityPolicy: { directives: {
-    ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-    'img-src': ["'self'", 'data:', 'blob:'],
-    'media-src': ["'self'", 'blob:'],
-  } } }));
+  app.use(helmet({
+    // Meta's Embedded Signup opens a popup that reports back to this page, which "same-origin" would block.
+    crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+    contentSecurityPolicy: { directives: {
+      ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+      'img-src': ["'self'", 'data:', 'blob:', 'https://www.facebook.com'],
+      'media-src': ["'self'", 'blob:'],
+      // Only Meta's SDK may be loaded from elsewhere, and only it may be talked to or framed.
+      'script-src': ["'self'", 'https://connect.facebook.net'],
+      'connect-src': ["'self'", 'https://www.facebook.com', 'https://web.facebook.com', 'https://graph.facebook.com', 'https://connect.facebook.net'],
+      'frame-src': ['https://www.facebook.com', 'https://web.facebook.com'],
+    } },
+  }));
   if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin.split(',') }));
   // rawBody is kept so webhook signatures can be verified against the exact bytes Meta sent.
   app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));

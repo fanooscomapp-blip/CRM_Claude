@@ -29,3 +29,17 @@ Reference: https://developers.facebook.com/documentation/business-messaging/what
 - Inbox: conversations, replies inside the 24-hour window, approved templates outside it, delivery receipts.
 
 Still to do after Meta approves the app: Embedded Signup (one-click connect with coexistence), contact and history sync within 24 hours of onboarding, media download, long-lived system-user tokens.
+
+## Embedded Signup (one-click connect, coexistence)
+
+Built: the "Connect a WhatsApp Business account" button in company Settings. It loads Meta's SDK, runs Embedded Signup
+(`featureType: whatsapp_business_app_onboarding`, `sessionInfoVersion: 3`), exchanges the code for the business token,
+subscribes the app to the account, registers the number only when it is not an app number, then requests contact and
+history sync. Webhook fields handled: `messages`, `smb_message_echoes`, `smb_app_state_sync`, `history`.
+
+Setup in the Meta app (once):
+1. Facebook Login for Business > Configurations > Create from template > "WhatsApp Embedded Signup Configuration With 60 Expiration Token". Copy the configuration ID into the super admin "Meta app" card.
+2. Facebook Login for Business > Settings > Client OAuth settings: Client OAuth login, Web OAuth login, Enforce HTTPS, Embedded Browser OAuth Login, Strict Mode and Login with the JavaScript SDK = Yes; add `https://<domain>/` to Allowed domains and Valid OAuth redirect URIs.
+3. WhatsApp > Configuration (webhooks): also subscribe `smb_message_echoes`, `smb_app_state_sync`, `history`, `account_update`.
+
+Not yet verified against Meta's live flow (only against a local stand-in for the API).

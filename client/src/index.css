@@ -279,3 +279,5 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
   .sheet-notes { margin-top:22px; } .sheet-notes p { white-space:pre-wrap; margin:4px 0 0; }
   .sheet-foot { margin-top:28px; color:#555; font-size:10.5pt; }
 }
+.es-box { border:1px solid var(--line); border-radius:var(--radius); padding:14px; margin:10px 0; } .es-box p { margin:8px 0 0; }
+.manual-connect { margin:10px 0; } .manual-connect summary { cursor:pointer; color:var(--muted); font-size:13px; margin-bottom:10px; }
