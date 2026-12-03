@@ -1,0 +1,44 @@
+import express from 'express';
+import helmet from 'helmet';
+import cors from 'cors';
+import rateLimit from 'express-rate-limit';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { ZodError } from 'zod';
+import { config } from './lib/config.js';
+import { requireAuth } from './middleware/auth.js';
+import authRoutes from './routes/auth.js';
+import userRoutes from './routes/users.js';
+import crmRoutes from './routes/crm.js';
+import webhookRoutes from './routes/webhooks.js';
+
+export function createApp() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(helmet());
+  if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin.split(',') }));
+  // rawBody is kept so webhook signatures can be verified against the exact bytes Meta sent.
+  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
+
+  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.use('/api/webhooks', webhookRoutes);
+  app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, skip: (req) => req.path === '/me' }), authRoutes);
+  app.use('/api', requireAuth, userRoutes, crmRoutes);
+  app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
+
+  const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+  if (fs.existsSync(publicDir)) {
+    app.use(express.static(publicDir));
+    app.get('/{*any}', (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
+  }
+
+  app.use((err, _req, res, _next) => {
+    if (err instanceof ZodError) return res.status(400).json({ error: 'Invalid input', details: err.issues });
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    if (err.code === '22P02') return res.status(400).json({ error: 'Invalid input' });
+    console.error(err);
+    res.status(500).json({ error: 'Server error' });
+  });
+  return app;
+}

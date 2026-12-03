@@ -1,0 +1,21 @@
+import 'dotenv/config';
+
+const required = (name) => {
+  const v = process.env[name];
+  if (!v) throw new Error(`Missing environment variable ${name}`);
+  return v;
+};
+
+export const config = {
+  port: Number(process.env.PORT || 4100),
+  databaseUrl: required('DATABASE_URL'),
+  jwtSecret: required('JWT_SECRET'),
+  jwtExpiresIn: process.env.JWT_EXPIRES_IN || '12h',
+  encryptionKey: process.env.ENCRYPTION_KEY || '',
+  corsOrigin: process.env.CORS_ORIGIN || '',
+  meta: {
+    appId: process.env.META_APP_ID || '',
+    appSecret: process.env.META_APP_SECRET || '',
+    verifyToken: process.env.META_WEBHOOK_VERIFY_TOKEN || '',
+  },
+};

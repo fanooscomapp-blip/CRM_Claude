@@ -1,0 +1,26 @@
+# Production override: automatic HTTPS via Caddy on ports 80/443.
+# Enabled by COMPOSE_FILE=docker-compose.yml:docker-compose.prod.yml in .env (deploy/server-setup.sh sets it).
+# Do NOT use this file on a server where another app already owns ports 80/443.
+services:
+  app:
+    environment:
+      CORS_ORIGIN: https://${DOMAIN:?Set DOMAIN in .env}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
