@@ -93,6 +93,7 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
     business_id: z.string().regex(/^\d{5,25}$/).optional(),
     coexistence: z.boolean().default(false),
     page_url: z.string().url().max(500).optional(), // where the sign-in window was opened from
+    redirect_uri: z.string().url().max(300).refine((v) => new URL(v).pathname === '/connect/whatsapp' && !new URL(v).search, 'Unexpected return address').optional(), // the full-page flow: the exact address Meta returned to
   }).parse(req.body);
   const meta = await getMeta();
   if (!meta.appId || !meta.appSecret) throw new HttpError(400, 'The Meta app is not configured');
@@ -105,8 +106,9 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
   // A code issued through Meta's JavaScript SDK is tied to a redirect address the SDK chose and does not report.
   // Meta's guide shows the exchange without one, but in practice it is sometimes refused (error 100 / 36008),
   // so the usual forms are tried in turn. Only that specific refusal moves on to the next form.
-  const candidates = [undefined, ''];
-  if (b.page_url) {
+  // The full-page flow knows its return address exactly, so nothing is guessed there.
+  const candidates = b.redirect_uri ? [b.redirect_uri] : [undefined, ''];
+  if (b.page_url && !b.redirect_uri) {
     const u = new URL(b.page_url);
     for (const c of [`${u.origin}${u.pathname}`, `${u.origin}/`, u.origin]) if (!candidates.includes(c)) candidates.push(c);
   }

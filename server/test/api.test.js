@@ -864,6 +864,14 @@ test('embedded signup: coexistence connects the app number, syncs contacts and h
   await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'bad-code-0000', waba_id: '7700000001', page_url: 'https://crm.test/' } });
   assert.equal(graphCalls.slice(b5).filter((c) => c.url.startsWith('/oauth/access_token')).length, 1);
 
+  // the full-page flow sends its exact return address, and only that one is used
+  const b6 = graphCalls.length;
+  const full = await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'strict-code-123456', redirect_uri: 'https://crm.test/connect/whatsapp' } });
+  assert.equal(full.status, 200);
+  assert.deepEqual(graphCalls.slice(b6).filter((c) => c.url.startsWith('/oauth/access_token')).map((c) => new URL(`http://x${c.url}`).searchParams.get('redirect_uri')), ['https://crm.test/connect/whatsapp']);
+  assert.equal((await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'good-code-123456', redirect_uri: 'https://crm.test/connect/whatsapp' } })).status, 200);
+  assert.equal((await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'good-code-123456', redirect_uri: 'https://evil.test/elsewhere' } })).status, 400);
+
   // contacts from the phone app
   await hook('smb_app_state_sync', { state_sync: [{ type: 'contact', action: 'add', contact: { full_name: 'Hany Saad', phone_number: '201500000001' } }, { type: 'contact', action: 'add', contact: { phone_number: '201500000002' } }] });
   const contacts = (await api('GET', '/api/contacts', { token })).body.map((c) => [c.name, c.phone]).sort();

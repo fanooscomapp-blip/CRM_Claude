@@ -16,6 +16,7 @@ import PlatformPage from './pages/PlatformPage.jsx';
 import ChangePasswordModal from './pages/ChangePasswordModal.jsx';
 import NotificationsBell from './pages/NotificationsBell.jsx';
 import LegalPage from './pages/LegalPage.jsx';
+import { hasSignupReturn } from './lib/facebook.js';
 
 const TABS = ['dashboard', 'pipeline', 'inbox', 'leads', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
@@ -25,7 +26,7 @@ const resetTokenFromUrl = () => linkFromUrl()?.token || null;
 export default function App() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(Boolean(getToken()) && !resetTokenFromUrl());
-  const [tab, setTab] = useState('pipeline');
+  const [tab, setTab] = useState(hasSignupReturn ? 'settings' : 'pipeline'); // returning from Meta's WhatsApp sign-in lands on settings
   const [lang, setLangState] = useState(getLang());
   const [changingPassword, setChangingPassword] = useState(false);
   const [resetToken, setResetToken] = useState(resetTokenFromUrl());

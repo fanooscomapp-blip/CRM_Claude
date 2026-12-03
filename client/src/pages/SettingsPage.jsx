@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, SOURCES, sourceLabel } from '../lib/i18n.js';
-import { runEmbeddedSignup } from '../lib/facebook.js';
+import { startSignup, signupRedirectUri, takeSignupReturn } from '../lib/facebook.js';
 
 const TYPES = ['text', 'number', 'date', 'select', 'checkbox'];
 const splitOptions = (v) => v.split(/[,،]/).map((o) => o.trim()).filter(Boolean);
@@ -35,20 +35,25 @@ function WhatsAppCard({ can }) {
     return () => clearInterval(id);
   }, [st?.connected, st?.sync_status]);
 
-  const connectWithMeta = async () => {
-    setMsg(null); setBusy(true);
-    try {
-      setMsg({ ok: true, text: t('es.waiting') });
-      const result = await runEmbeddedSignup(signup, (status) => { if (status === 'finishing') setMsg({ ok: true, text: t('es.connecting') }); });
-      setMsg({ ok: true, text: t('es.connecting') });
-      const r = await api('/whatsapp/embedded-signup', { method: 'POST', body: { ...result, page_url: window.location.origin + window.location.pathname } });
-      setMsg(r.sync_error ? { ok: false, text: `${t('es.syncWarn')} ${r.sync_error}` } : null);
-      await load();
-    } catch (err) {
-      const known = { cancelled: 'es.cancelled', sdk_blocked: 'es.blocked', no_session: 'es.noSession', no_code: 'es.noCode' }[err.message];
-      setMsg({ ok: false, text: known ? t(known) : err.message });
-    } finally { setBusy(false); }
-  };
+  const connectWithMeta = () => { setMsg({ ok: true, text: t('es.waiting') }); setBusy(true); startSignup(signup); };
+  // Back from Meta with a one-time code: finish the connection.
+  useEffect(() => {
+    const back = takeSignupReturn();
+    if (!back) return;
+    (async () => {
+      setBusy(true);
+      try {
+        if (back.error) throw new Error(back.error);
+        setMsg({ ok: true, text: t('es.connecting') });
+        const r = await api('/whatsapp/embedded-signup', { method: 'POST', body: { code: back.code, redirect_uri: signupRedirectUri() } });
+        setMsg(r.sync_error ? { ok: false, text: `${t('es.syncWarn')} ${r.sync_error}` } : null);
+        await load();
+      } catch (err) {
+        const known = { cancelled: 'es.cancelled', state: 'es.state' }[err.message];
+        setMsg({ ok: false, text: known ? t(known) : err.message });
+      } finally { setBusy(false); }
+    })();
+  }, []);
 
   if (!st) return null;
   const manage = can('integrations.manage');
