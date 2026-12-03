@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
+import { t, dateTime } from '../lib/i18n.js';
 
 export default function LeadModal({ lead, stages, users, user, can, onClose, onSaved }) {
   const isNew = !lead.id;
@@ -27,7 +28,7 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
   };
 
   const remove = async () => {
-    if (!window.confirm('حذف هذا العميل المحتمل نهائياً؟')) return;
+    if (!window.confirm(t('lead.deleteConfirm'))) return;
     try { await api(`/leads/${lead.id}`, { method: 'DELETE' }); onSaved(); } catch (err) { setError(err.message); }
   };
 
@@ -41,27 +42,27 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
     <div className="overlay" onClick={onClose}>
       <div className="card modal" onClick={(e) => e.stopPropagation()}>
         <form onSubmit={save}>
-          <h2>{isNew ? 'عميل محتمل جديد' : lead.name}</h2>
+          <h2>{isNew ? t('lead.new') : lead.name}</h2>
           <fieldset disabled={!editable}>
-            <label>الاسم<input value={form.name} onChange={set('name')} required /></label>
+            <label>{t('lead.name')}<input value={form.name} onChange={set('name')} required /></label>
             <div className="row">
-              <label>الهاتف / واتساب<input dir="ltr" value={form.phone} onChange={set('phone')} /></label>
-              <label>البريد<input dir="ltr" value={form.email} onChange={set('email')} /></label>
+              <label>{t('lead.phone')}<input dir="ltr" value={form.phone} onChange={set('phone')} /></label>
+              <label>{t('lead.email')}<input dir="ltr" value={form.email} onChange={set('email')} /></label>
             </div>
             <div className="row">
-              <label>الشركة<input value={form.company} onChange={set('company')} /></label>
-              <label>قيمة الصفقة<input type="number" min="0" dir="ltr" value={form.value} onChange={set('value')} /></label>
+              <label>{t('lead.company')}<input value={form.company} onChange={set('company')} /></label>
+              <label>{t('lead.value')}<input type="number" min="0" dir="ltr" value={form.value} onChange={set('value')} /></label>
             </div>
             <div className="row">
-              <label>المرحلة
+              <label>{t('lead.stage')}
                 <select value={form.stage_id} onChange={set('stage_id')}>
                   {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
               </label>
               {can('leads.assign') && (
-                <label>المسؤول
+                <label>{t('lead.owner')}
                   <select value={form.owner_id} onChange={set('owner_id')}>
-                    <option value="">غير مخصص</option>
+                    <option value="">{t('pipe.unassigned')}</option>
                     {users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                   </select>
                 </label>
@@ -70,24 +71,24 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
           </fieldset>
           {error && <div className="error">{error}</div>}
           <div className="actions">
-            {editable && <button className="primary">حفظ</button>}
-            <button type="button" onClick={onClose}>إغلاق</button>
+            {editable && <button className="primary">{t('common.save')}</button>}
+            <button type="button" onClick={onClose}>{t('common.close')}</button>
             <div className="spacer" />
-            {!isNew && can('leads.delete') && <button type="button" className="danger" onClick={remove}>حذف</button>}
+            {!isNew && can('leads.delete') && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
           </div>
         </form>
         {!isNew && (
           <div className="notes">
-            <h3>الملاحظات</h3>
+            <h3>{t('lead.notes')}</h3>
             <div className="row">
-              <input placeholder="اكتب ملاحظة…" value={note} onChange={(e) => setNote(e.target.value)}
+              <input placeholder={t('lead.notePlaceholder')} value={note} onChange={(e) => setNote(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && addNote()} />
-              <button type="button" onClick={addNote}>إضافة</button>
+              <button type="button" onClick={addNote}>{t('common.add')}</button>
             </div>
             {notes.map((n) => (
               <div key={n.id} className="note">
                 <div>{n.body}</div>
-                <div className="muted">{n.user_name} · {new Date(n.created_at).toLocaleString('ar-EG')}</div>
+                <div className="muted">{n.user_name} · {dateTime(n.created_at)}</div>
               </div>
             ))}
           </div>

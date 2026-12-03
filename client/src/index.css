@@ -48,3 +48,10 @@ th { font-size:13px; color:var(--muted); font-weight:600; } td select { max-widt
 .role { border:1px solid var(--line); border-radius:10px; padding:12px; }
 .check { display:flex; gap:8px; align-items:flex-start; color:var(--ink); }
 @media (max-width:600px) { .row { flex-direction:column; align-items:stretch; } main { padding:12px; } }
+.auth-head { display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+.table-wrap { overflow-x:auto; }
+.badge { display:inline-block; border-radius:999px; padding:2px 10px; font-size:12px; font-weight:600; white-space:nowrap; }
+.badge.pending { background:#fef3c7; color:#92400e; } .badge.active { background:#dcfce7; color:#166534; } .badge.suspended { background:#fee2e2; color:#991b1b; }
+.plans { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:16px; }
+.plan { border:1px solid var(--line); border-radius:10px; padding:12px; }
+.plan-foot { display:flex; justify-content:space-between; align-items:center; margin-top:8px; }

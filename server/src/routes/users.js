@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { PERMISSIONS } from '../lib/permissions.js';
 import { requirePermission } from '../middleware/auth.js';
+import { assertUserSlot } from '../lib/limits.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -25,10 +26,13 @@ router.post('/users', requirePermission('users.manage'), async (req, res) => {
   }).parse(req.body);
   const hash = await bcrypt.hash(body.password, 10);
   try {
-    const { rows } = await req.db((q) => q(
-      `INSERT INTO users (tenant_id, role_id, name, email, password_hash)
-       VALUES ($1,$2,$3,$4,$5) RETURNING id, name, email, is_active, role_id`,
-      [req.user.tenant_id, body.role_id, body.name, body.email, hash]));
+    const { rows } = await req.db(async (q) => {
+      await assertUserSlot(q);
+      return q(
+        `INSERT INTO users (tenant_id, role_id, name, email, password_hash)
+         VALUES ($1,$2,$3,$4,$5) RETURNING id, name, email, is_active, role_id`,
+        [req.user.tenant_id, body.role_id, body.name, body.email, hash]);
+    });
     res.status(201).json(rows[0]);
   } catch (err) {
     if (err.code === '23505') throw new HttpError(409, 'Email already registered');
@@ -50,11 +54,17 @@ router.patch('/users/:id', requirePermission('users.manage'), async (req, res) =
   }
   const hash = body.password ? await bcrypt.hash(body.password, 10) : null;
   try {
-    const { rows } = await req.db((q) => q(
-      `UPDATE users SET name = COALESCE($2, name), role_id = COALESCE($3, role_id),
-              is_active = COALESCE($4, is_active), password_hash = COALESCE($5, password_hash)
-        WHERE id = $1 RETURNING id, name, email, is_active, role_id`,
-      [id, body.name ?? null, body.role_id ?? null, body.is_active ?? null, hash]));
+    const { rows } = await req.db(async (q) => {
+      if (body.is_active === true) {
+        const cur = await q('SELECT is_active FROM users WHERE id = $1', [id]);
+        if (cur.rows[0] && !cur.rows[0].is_active) await assertUserSlot(q);
+      }
+      return q(
+        `UPDATE users SET name = COALESCE($2, name), role_id = COALESCE($3, role_id),
+                is_active = COALESCE($4, is_active), password_hash = COALESCE($5, password_hash)
+          WHERE id = $1 RETURNING id, name, email, is_active, role_id`,
+        [id, body.name ?? null, body.role_id ?? null, body.is_active ?? null, hash]);
+    });
     if (!rows[0]) throw notFound();
     res.json(rows[0]);
   } catch (err) {

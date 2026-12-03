@@ -7,11 +7,12 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
 import { config } from './lib/config.js';
-import { requireAuth } from './middleware/auth.js';
+import { requireAuth, requirePlatform } from './middleware/auth.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
 import crmRoutes from './routes/crm.js';
 import webhookRoutes from './routes/webhooks.js';
+import platformRoutes from './routes/platform.js';
 
 export function createApp() {
   const app = express();
@@ -24,6 +25,7 @@ export function createApp() {
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, skip: (req) => req.path === '/me' }), authRoutes);
+  app.use('/api/platform', requirePlatform, platformRoutes);
   app.use('/api', requireAuth, userRoutes, crmRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 

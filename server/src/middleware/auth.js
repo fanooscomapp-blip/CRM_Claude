@@ -1,31 +1,56 @@
 import jwt from 'jsonwebtoken';
 import { config } from '../lib/config.js';
 import { HttpError } from '../lib/errors.js';
-import { withTenant } from '../db/index.js';
+import { withTenant, systemQuery } from '../db/index.js';
+import { tenantPlan } from '../lib/limits.js';
 
 export const signToken = (user) =>
   jwt.sign({ sub: user.id, tid: user.tenant_id }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
 
-// Verifies the token, then reloads the user inside their tenant so role changes and
-// deactivation apply immediately. Attaches req.user and req.db (tenant-scoped runner).
-export async function requireAuth(req, _res, next) {
+export const signPlatformToken = (admin) =>
+  jwt.sign({ sub: admin.id, pa: true }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
+
+const readClaims = (req) => {
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) throw new HttpError(401, 'Unauthorized');
-  let claims;
-  try { claims = jwt.verify(header.slice(7), config.jwtSecret); } catch { throw new HttpError(401, 'Unauthorized'); }
+  try { return jwt.verify(header.slice(7), config.jwtSecret); } catch { throw new HttpError(401, 'Unauthorized'); }
+};
+
+// Tenant users. Reloads the user inside their tenant on every request so role changes,
+// deactivation and company suspension apply immediately. Attaches req.user and req.db.
+export async function requireAuth(req, _res, next) {
+  const claims = readClaims(req);
+  if (claims.pa || !claims.tid) throw new HttpError(401, 'Unauthorized');
   const user = await withTenant(claims.tid, async (q) => {
     const { rows } = await q(
       `SELECT u.id, u.tenant_id, u.name, u.email, u.is_active, r.id AS role_id, r.name AS role_name, r.permissions,
-              t.name AS tenant_name, t.is_active AS tenant_active
+              t.name AS tenant_name, t.status AS tenant_status
          FROM users u JOIN roles r ON r.id = u.role_id JOIN tenants t ON t.id = u.tenant_id
         WHERE u.id = $1`, [claims.sub]);
+    if (rows[0]) rows[0].plan = await tenantPlan(q);
     return rows[0];
   });
-  if (!user || !user.is_active || !user.tenant_active) throw new HttpError(401, 'Unauthorized');
+  if (!user || !user.is_active || user.tenant_status !== 'active') throw new HttpError(401, 'Unauthorized');
   req.user = user;
   req.can = (p) => user.permissions.includes(p);
   req.db = (fn) => withTenant(user.tenant_id, fn);
   next();
+}
+
+// Platform (super) admins: manage companies and plans across all tenants.
+export async function requirePlatform(req, _res, next) {
+  const claims = readClaims(req);
+  if (!claims.pa) throw new HttpError(403, 'Forbidden');
+  const { rows } = await systemQuery('SELECT id, name, email FROM platform_admins WHERE id = $1', [claims.sub]);
+  if (!rows[0]) throw new HttpError(401, 'Unauthorized');
+  req.admin = rows[0];
+  next();
+}
+
+// Either kind of session (used by /auth/me).
+export async function requireAnySession(req, res, next) {
+  const claims = readClaims(req);
+  return claims.pa ? requirePlatform(req, res, next) : requireAuth(req, res, next);
 }
 
 export const requirePermission = (perm) => (req, _res, next) => {

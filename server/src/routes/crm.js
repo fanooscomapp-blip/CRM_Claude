@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
+import { assertLeadSlot } from '../lib/limits.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -85,13 +86,16 @@ router.post('/leads', requirePermission('leads.create'), async (req, res) => {
   // Only people who may assign can hand a new lead to someone else.
   const owner = req.can('leads.assign') && body.owner_id !== undefined ? body.owner_id : req.user.id;
   try {
-    const { rows } = await req.db((q) => q(
+    const { rows } = await req.db(async (q) => {
+      await assertLeadSlot(q);
+      return q(
       `INSERT INTO leads (tenant_id, name, phone, email, company, source, value, owner_id, stage_id)
        VALUES ($1,$2,$3,$4,$5,COALESCE($6,'manual'),COALESCE($7,0),$8,
          COALESCE($9, (SELECT s.id FROM stages s JOIN pipelines p ON p.id = s.pipeline_id WHERE p.is_default ORDER BY s.position LIMIT 1)))
        RETURNING id`,
       [req.user.tenant_id, body.name, body.phone ?? null, body.email ?? null, body.company ?? null,
-        body.source ?? null, body.value ?? null, owner, body.stage_id ?? null]));
+        body.source ?? null, body.value ?? null, owner, body.stage_id ?? null]);
+    });
     res.status(201).json(rows[0]);
   } catch (err) {
     if (err.code === '23503') throw new HttpError(400, 'Unknown stage or owner');

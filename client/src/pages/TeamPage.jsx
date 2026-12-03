@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { PERMISSION_LABELS, roleLabel } from '../lib/labels.js';
+import { t, roleLabel } from '../lib/i18n.js';
 
 export default function TeamPage({ user, can }) {
   const [users, setUsers] = useState([]);
@@ -38,9 +38,14 @@ export default function TeamPage({ user, can }) {
     <div className="page">
       {error && <div className="error">{error}</div>}
       <section className="card">
-        <h2>الموظفون</h2>
+        <h2>{t('team.users')}</h2>
+        {user.plan && (
+          <p className="muted">
+            {t('team.plan')}: {user.plan.name} · {t('team.usersUsed')}: {users.filter((u) => u.is_active).length} / {user.plan.max_users ?? t('common.unlimited')}
+          </p>
+        )}
         <table>
-          <thead><tr><th>الاسم</th><th>البريد</th><th>الدور</th><th>الحالة</th></tr></thead>
+          <thead><tr><th>{t('team.name')}</th><th>{t('team.email')}</th><th>{t('team.role')}</th><th>{t('team.status')}</th></tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
@@ -56,9 +61,9 @@ export default function TeamPage({ user, can }) {
                 <td>
                   {can('users.manage') && u.id !== user.id ? (
                     <button onClick={() => run(() => api(`/users/${u.id}`, { method: 'PATCH', body: { is_active: !u.is_active } }))}>
-                      {u.is_active ? 'إيقاف' : 'تفعيل'}
+                      {u.is_active ? t('team.deactivate') : t('team.activate')}
                     </button>
-                  ) : (u.is_active ? 'فعّال' : 'موقوف')}
+                  ) : (u.is_active ? t('team.active') : t('team.inactive'))}
                 </td>
               </tr>
             ))}
@@ -66,19 +71,19 @@ export default function TeamPage({ user, can }) {
         </table>
         {can('users.manage') && (
           <form className="row add" onSubmit={addUser}>
-            <input placeholder="الاسم" value={form.name} onChange={set('name')} required />
-            <input placeholder="البريد" type="email" dir="ltr" value={form.email} onChange={set('email')} required />
-            <input placeholder="كلمة مرور (8+)" type="password" dir="ltr" value={form.password} onChange={set('password')} required minLength={8} />
+            <input placeholder={t('team.name')} value={form.name} onChange={set('name')} required />
+            <input placeholder={t('team.email')} type="email" dir="ltr" value={form.email} onChange={set('email')} required />
+            <input placeholder={t('team.passwordHint')} type="password" dir="ltr" value={form.password} onChange={set('password')} required minLength={8} />
             <select value={form.role_id || roles[roles.length - 1]?.id || ''} onChange={set('role_id')}>
               {roles.map((r) => <option key={r.id} value={r.id}>{roleLabel(r.name)}</option>)}
             </select>
-            <button className="primary">إضافة موظف</button>
+            <button className="primary">{t('team.addUser')}</button>
           </form>
         )}
       </section>
 
       <section className="card">
-        <h2>الأدوار والصلاحيات</h2>
+        <h2>{t('team.roles')}</h2>
         <div className="roles">
           {roles.map((role) => (
             <div key={role.id} className="role">
@@ -87,7 +92,7 @@ export default function TeamPage({ user, can }) {
                 <label key={perm} className="check">
                   <input type="checkbox" checked={role.permissions.includes(perm)}
                     disabled={role.is_system || !can('roles.manage')} onChange={() => togglePermission(role, perm)} />
-                  {PERMISSION_LABELS[perm] || perm}
+                  {t(`perm.${perm}`)}
                 </label>
               ))}
             </div>
@@ -95,8 +100,8 @@ export default function TeamPage({ user, can }) {
         </div>
         {can('roles.manage') && (
           <form className="row add" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/roles', { method: 'POST', body: { name: newRole, permissions: [] } }); setNewRole(''); }); }}>
-            <input placeholder="اسم دور جديد" value={newRole} onChange={(e) => setNewRole(e.target.value)} required minLength={2} />
-            <button>إضافة دور</button>
+            <input placeholder={t('team.newRole')} value={newRole} onChange={(e) => setNewRole(e.target.value)} required minLength={2} />
+            <button>{t('team.addRole')}</button>
           </form>
         )}
       </section>

@@ -25,11 +25,24 @@ const api = async (method, path, { token, body, headers, raw } = {}) => {
   return { status: res.status, body: json };
 };
 
-const signup = async (n) => {
-  const r = await api('POST', '/api/auth/register', {
-    body: { company: `Company ${n}`, name: `Owner ${n}`, email: `owner-${n}-${uniq}@example.com`, password: 'Passw0rd!123' },
-  });
-  assert.equal(r.status, 201);
+let platformToken;
+const password = 'Passw0rd!123';
+const emailOf = (n) => `owner-${n}-${uniq}@example.com`;
+
+const register = (n, extra = {}) => api('POST', '/api/auth/register', {
+  body: { company: `Company ${n}`, name: `Owner ${n}`, email: emailOf(n), password, ...extra },
+});
+const login = (email) => api('POST', '/api/auth/login', { body: { email, password } });
+const tenantIdOf = async (n) =>
+  (await pool.query('SELECT tenant_id FROM users WHERE lower(email) = $1', [emailOf(n)])).rows[0].tenant_id;
+
+// Register a company, approve it as the platform admin (optionally on a given plan), and sign in.
+const signup = async (n, planId) => {
+  assert.equal((await register(n)).status, 201);
+  const body = { status: 'active', ...(planId !== undefined ? { plan_id: planId } : { plan_id: null }) };
+  assert.equal((await api('PATCH', `/api/platform/tenants/${await tenantIdOf(n)}`, { token: platformToken, body })).status, 200);
+  const r = await login(emailOf(n));
+  assert.equal(r.status, 200);
   return r.body.token;
 };
 
@@ -37,6 +50,12 @@ before(async () => {
   await migrate();
   server = createApp().listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
+  const bcrypt = (await import('bcryptjs')).default;
+  const adminEmail = `super-${uniq}@example.com`;
+  await pool.query('INSERT INTO platform_admins (name, email, password_hash) VALUES ($1,$2,$3)',
+    ['Super', adminEmail, await bcrypt.hash(password, 4)]);
+  platformToken = (await login(adminEmail)).body.token;
+  assert.ok(platformToken);
 });
 after(async () => { server.close(); await pool.end(); });
 
@@ -52,10 +71,67 @@ test('signup creates a company with roles and a pipeline', async () => {
 
 test('login works and rejects a wrong password', async () => {
   await signup('l1');
-  const email = `owner-l1-${uniq}@example.com`;
-  assert.equal((await api('POST', '/api/auth/login', { body: { email, password: 'Passw0rd!123' } })).status, 200);
-  assert.equal((await api('POST', '/api/auth/login', { body: { email, password: 'wrong-password' } })).status, 401);
+  assert.equal((await login(emailOf('l1'))).status, 200);
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: emailOf('l1'), password: 'wrong-password' } })).status, 401);
   assert.equal((await api('GET', '/api/leads')).status, 401);
+});
+
+test('a new company cannot sign in until the platform admin approves it; suspension locks it out', async () => {
+  const reg = await register('p1', { lang: 'en' });
+  assert.equal(reg.status, 201);
+  assert.equal(reg.body.token, undefined);
+  const pending = await login(emailOf('p1'));
+  assert.equal(pending.status, 403);
+  assert.equal(pending.body.error, 'Company pending approval');
+  // wrong password on a pending company reveals nothing about its status
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: emailOf('p1'), password: 'nope' } })).status, 401);
+
+  const id = await tenantIdOf('p1');
+  const list = (await api('GET', '/api/platform/tenants', { token: platformToken })).body;
+  assert.equal(list.find((t) => t.id === id).status, 'pending');
+  await api('PATCH', `/api/platform/tenants/${id}`, { token: platformToken, body: { status: 'active' } });
+  const token = (await login(emailOf('p1'))).body.token;
+  assert.equal((await api('GET', '/api/pipeline', { token })).body.stages[0].name, 'New'); // English signup
+  assert.equal((await api('GET', '/api/auth/me', { token })).body.plan.name, 'Trial');     // default plan
+
+  await api('PATCH', `/api/platform/tenants/${id}`, { token: platformToken, body: { status: 'suspended' } });
+  assert.equal((await api('GET', '/api/leads', { token })).status, 401); // existing session dies at once
+  assert.equal((await login(emailOf('p1'))).status, 403);
+});
+
+test('platform API is closed to company users, and company API to the platform token', async () => {
+  const token = await signup('x1');
+  assert.equal((await api('GET', '/api/platform/tenants', { token })).status, 403);
+  assert.equal((await api('PATCH', `/api/platform/tenants/${await tenantIdOf('x1')}`, { token, body: { plan_id: null } })).status, 403);
+  assert.equal((await api('GET', '/api/platform/plans')).status, 401);
+  assert.equal((await api('GET', '/api/leads', { token: platformToken })).status, 401);
+  assert.equal((await api('GET', '/api/auth/me', { token: platformToken })).body.platform, true);
+});
+
+test('plan limits cap users and leads', async () => {
+  const plan = await api('POST', '/api/platform/plans', { token: platformToken,
+    body: { name: `Tiny ${uniq}`, max_users: 2, max_leads: 2, features: { whatsapp: true, meta: false } } });
+  assert.equal(plan.status, 201);
+  const token = await signup('q1', plan.body.id);
+  const me = (await api('GET', '/api/auth/me', { token })).body;
+  assert.deepEqual([me.plan.max_users, me.plan.max_leads, me.plan.features.whatsapp], [2, 2, true]);
+  const role = (await api('GET', '/api/roles', { token })).body.roles[2].id;
+  const mk = (i) => api('POST', '/api/users', { token, body: { name: `User ${i}`, email: `q-${i}-${uniq}@example.com`, password, role_id: role } });
+  const second = await mk(1);
+  assert.equal(second.status, 201);
+  assert.equal((await mk(2)).status, 402);
+  // freeing a seat allows another user; re-activating beyond the cap is refused
+  await api('PATCH', `/api/users/${second.body.id}`, { token, body: { is_active: false } });
+  assert.equal((await mk(3)).status, 201);
+  assert.equal((await api('PATCH', `/api/users/${second.body.id}`, { token, body: { is_active: true } })).status, 402);
+
+  assert.equal((await api('POST', '/api/leads', { token, body: { name: 'L1' } })).status, 201);
+  assert.equal((await api('POST', '/api/leads', { token, body: { name: 'L2' } })).status, 201);
+  assert.equal((await api('POST', '/api/leads', { token, body: { name: 'L3' } })).status, 402);
+  // raising the plan lifts the cap immediately
+  await api('PATCH', `/api/platform/plans/${plan.body.id}`, { token: platformToken,
+    body: { name: `Tiny ${uniq}`, max_users: 2, max_leads: null, features: { whatsapp: true, meta: false } } });
+  assert.equal((await api('POST', '/api/leads', { token, body: { name: 'L3' } })).status, 201);
 });
 
 test('one company can never see or change another company\'s data', async () => {
@@ -96,9 +172,9 @@ test('a sales agent only sees own leads and cannot manage users', async () => {
   const roles = (await api('GET', '/api/roles', { token: admin })).body.roles;
   const agentRole = roles.find((r) => r.name === 'Sales Agent').id;
   const email = `agent-${uniq}@example.com`;
-  const created = await api('POST', '/api/users', { token: admin, body: { name: 'Agent', email, password: 'Passw0rd!123', role_id: agentRole } });
+  const created = await api('POST', '/api/users', { token: admin, body: { name: 'Agent', email, password, role_id: agentRole } });
   assert.equal(created.status, 201);
-  const agent = (await api('POST', '/api/auth/login', { body: { email, password: 'Passw0rd!123' } })).body.token;
+  const agent = (await login(email)).body.token;
 
   const adminLead = await api('POST', '/api/leads', { token: admin, body: { name: 'Admin lead' } });
   const mine = await api('POST', '/api/leads', { token: agent, body: { name: 'Agent lead', owner_id: null } });

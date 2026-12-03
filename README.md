@@ -5,7 +5,9 @@ leads, users, roles, pipeline and integrations; isolation is enforced by Postgre
 
 ## What is built (phase 1)
 
-- Company signup, login (JWT), users, roles with editable permissions
+- Company signup (pending until a platform admin approves it), login (JWT), users, roles with editable permissions
+- Platform super admin: approve/suspend companies, plans with user/lead limits and feature flags
+- Arabic and English UI (RTL/LTR)
 - Leads, kanban pipeline with custom stages, assignment, notes timeline
 - "Own leads only" visibility for agents (`leads.view_all` permission)
 - Meta webhook endpoint (`/api/webhooks/meta`): verification handshake, signature check, durable storage
@@ -16,7 +18,7 @@ leads, users, roles, pipeline and integrations; isolation is enforced by Postgre
 2. WhatsApp: Embedded Signup incl. Business-app coexistence, shared inbox, templates, 24h window
 3. Meta Lead Ads, Messenger, Instagram DM
 4. Tasks/reminders, reports and dashboards
-5. Plans, subscriptions, platform super-admin
+5. Online payment and self-service plan upgrades
 
 See [docs/whatsapp.md](docs/whatsapp.md) for the Meta requirements that should be started now.
 
@@ -39,6 +41,12 @@ First time, on the server as root:
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/fanooscomapp-blip/CRM_claude/main/deploy/server-setup.sh)
+```
+
+Create the platform super admin (once), on the server:
+
+```bash
+cd /opt/sales-crm && docker compose exec app node src/cli/create-superadmin.js you@example.com
 ```
 
 Every update afterwards, from Windows PowerShell in the project folder:

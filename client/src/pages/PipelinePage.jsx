@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { money } from '../lib/labels.js';
+import { t, money } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
 
 export default function PipelinePage({ user, can }) {
@@ -32,7 +32,7 @@ export default function PipelinePage({ user, can }) {
   };
 
   const addStage = async () => {
-    const name = window.prompt('اسم المرحلة الجديدة');
+    const name = window.prompt(t('pipe.stagePrompt'));
     if (!name?.trim()) return;
     try { await api('/stages', { method: 'POST', body: { name } }); load(); } catch (err) { setError(err.message); }
   };
@@ -40,10 +40,10 @@ export default function PipelinePage({ user, can }) {
   return (
     <>
       <div className="toolbar">
-        <input className="search" placeholder="بحث بالاسم أو الهاتف أو الشركة" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="search" placeholder={t('pipe.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="spacer" />
-        {can('pipeline.manage') && <button onClick={addStage}>+ مرحلة</button>}
-        {can('leads.create') && <button className="primary" onClick={() => setEditing({})}>+ عميل محتمل</button>}
+        {can('pipeline.manage') && <button onClick={addStage}>{t('pipe.addStage')}</button>}
+        {can('leads.create') && <button className="primary" onClick={() => setEditing({})}>{t('pipe.addLead')}</button>}
       </div>
       {error && <div className="error">{error}</div>}
       <div className="board">
@@ -63,7 +63,7 @@ export default function PipelinePage({ user, can }) {
                   {lead.company && <div className="muted">{lead.company}</div>}
                   {lead.phone && <div className="muted" dir="ltr">{lead.phone}</div>}
                   <div className="lead-foot">
-                    <span>{lead.owner_name || 'غير مخصص'}</span>
+                    <span>{lead.owner_name || t('pipe.unassigned')}</span>
                     {Number(lead.value) > 0 && <span>{money(lead.value)}</span>}
                   </div>
                 </article>

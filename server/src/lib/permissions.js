@@ -16,11 +16,10 @@ export const DEFAULT_ROLES = [
   { name: 'Sales Agent', permissions: ['leads.create', 'leads.edit'] },
 ];
 
-export const DEFAULT_STAGES = [
-  { name: 'جديد', kind: 'open' },
-  { name: 'تم التواصل', kind: 'open' },
-  { name: 'مؤهل', kind: 'open' },
-  { name: 'عرض سعر', kind: 'open' },
-  { name: 'تم البيع', kind: 'won' },
-  { name: 'خسارة', kind: 'lost' },
-];
+const STAGE_KINDS = ['open', 'open', 'open', 'open', 'won', 'lost'];
+const STAGE_NAMES = {
+  ar: ['جديد', 'تم التواصل', 'مؤهل', 'عرض سعر', 'تم البيع', 'خسارة'],
+  en: ['New', 'Contacted', 'Qualified', 'Proposal', 'Won', 'Lost'],
+};
+export const defaultStages = (lang) => STAGE_NAMES[lang === 'en' ? 'en' : 'ar'].map((name, i) => ({ name, kind: STAGE_KINDS[i] }));
+export const defaultPipelineName = (lang) => (lang === 'en' ? 'Sales' : 'المبيعات');
