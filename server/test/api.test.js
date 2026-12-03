@@ -6,6 +6,8 @@ import crypto from 'node:crypto';
 process.env.JWT_SECRET ||= 'test-secret';
 process.env.META_APP_SECRET = 'meta-secret';
 process.env.META_WEBHOOK_VERIFY_TOKEN = 'verify-me';
+process.env.SMTP_HOST = 'test';
+process.env.PUBLIC_URL = 'https://crm.test';
 
 const { migrate } = await import('../src/db/migrate.js');
 const { createApp } = await import('../src/app.js');
@@ -190,7 +192,9 @@ test('a sales agent only sees own leads and cannot manage users', async () => {
   const stages = (await api('GET', '/api/pipeline', { token: agent })).body.stages;
   assert.equal((await api('PATCH', `/api/leads/${mine.body.id}`, { token: agent, body: { stage_id: stages[2].id } })).status, 200);
   assert.equal((await api('POST', `/api/leads/${mine.body.id}/activities`, { token: agent, body: { body: 'called, will follow up' } })).status, 201);
-  assert.equal((await api('GET', `/api/leads/${mine.body.id}/activities`, { token: agent })).body.length, 1);
+  const timeline = (await api('GET', `/api/leads/${mine.body.id}/activities`, { token: agent })).body;
+  assert.deepEqual(timeline.map((a) => a.type).sort(), ['created', 'note', 'stage_change']);
+  assert.equal(timeline.find((a) => a.type === 'stage_change').body, `${stages[0].name} → ${stages[2].name}`);
 
   // deactivating the agent kills the session immediately
   assert.equal((await api('PATCH', `/api/users/${created.body.id}`, { token: admin, body: { is_active: false } })).status, 200);
@@ -205,4 +209,94 @@ test('meta webhook: verification handshake and signature check', async () => {
   const sig = 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
   assert.equal((await api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sig } })).status, 200);
   assert.equal((await api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) } })).status, 401);
+});
+
+test('stages can be renamed, reordered and deleted (only when empty)', async () => {
+  const token = await signup('s1');
+  const stages = (await api('GET', '/api/pipeline', { token })).body.stages;
+  assert.equal((await api('PATCH', `/api/stages/${stages[1].id}`, { token, body: { name: 'Renamed' } })).status, 200);
+  const order = [stages[1].id, stages[0].id, ...stages.slice(2).map((s) => s.id)];
+  assert.equal((await api('PUT', '/api/stages/order', { token, body: { ids: order } })).status, 200);
+  const after = (await api('GET', '/api/pipeline', { token })).body.stages;
+  assert.deepEqual(after.slice(0, 2).map((s) => s.name), ['Renamed', stages[0].name]);
+  await api('POST', '/api/leads', { token, body: { name: 'In stage', stage_id: stages[2].id } });
+  assert.equal((await api('DELETE', `/api/stages/${stages[2].id}`, { token })).status, 409);
+  assert.equal((await api('DELETE', `/api/stages/${stages[3].id}`, { token })).status, 204);
+  // another company cannot reorder or delete these stages
+  const other = await signup('s2');
+  assert.equal((await api('DELETE', `/api/stages/${stages[4].id}`, { token: other })).status, 404);
+  await api('PUT', '/api/stages/order', { token: other, body: { ids: [stages[0].id, stages[1].id] } });
+  assert.deepEqual((await api('GET', '/api/pipeline', { token })).body.stages.slice(0, 2).map((s) => s.name), ['Renamed', stages[0].name]);
+});
+
+test('tasks: create, calendar range, complete, and own-only visibility for agents', async () => {
+  const admin = await signup('t1');
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const email = `task-agent-${uniq}@example.com`;
+  const agentUser = await api('POST', '/api/users', { token: admin, body: { name: 'Agent', email, password, role_id: role } });
+  const agent = (await login(email)).body.token;
+  const lead = await api('POST', '/api/leads', { token: admin, body: { name: 'Admin lead' } });
+  const due = new Date(Date.now() + 3600e3).toISOString();
+
+  const mineT = await api('POST', '/api/tasks', { token: admin, body: { title: 'Call back', type: 'call', due_at: due, lead_id: lead.body.id } });
+  assert.equal(mineT.status, 201);
+  const forAgent = await api('POST', '/api/tasks', { token: admin, body: { title: 'Demo', type: 'meeting', due_at: due, duration_min: 30, assigned_to: agentUser.body.id } });
+  assert.equal(forAgent.status, 201);
+  assert.equal((await api('GET', '/api/tasks', { token: admin })).body.length, 2);
+
+  const seen = (await api('GET', '/api/tasks', { token: agent })).body;
+  assert.deepEqual(seen.map((t) => t.title), ['Demo']);
+  // the agent cannot attach a task to a lead they cannot see, touch the admin's task, or assign to others
+  assert.equal((await api('POST', '/api/tasks', { token: agent, body: { title: 'x', due_at: due, lead_id: lead.body.id } })).status, 404);
+  assert.equal((await api('PATCH', `/api/tasks/${mineT.body.id}`, { token: agent, body: { done: true } })).status, 404);
+  assert.equal((await api('DELETE', `/api/tasks/${mineT.body.id}`, { token: agent })).status, 404);
+  assert.equal((await api('PATCH', `/api/tasks/${forAgent.body.id}`, { token: agent, body: { assigned_to: agentUser.body.id } })).status, 403);
+  assert.equal((await api('PATCH', `/api/tasks/${forAgent.body.id}`, { token: agent, body: { done: true } })).status, 200);
+  assert.equal((await api('GET', '/api/tasks?status=open', { token: admin })).body.length, 1);
+
+  const from = encodeURIComponent(new Date(Date.now() + 86400e3).toISOString());
+  assert.equal((await api('GET', `/api/tasks?from=${from}`, { token: admin })).body.length, 0);
+  const dash = (await api('GET', '/api/dashboard', { token: admin })).body;
+  assert.equal(dash.tasks.next_24h, 1);
+  assert.equal(dash.byStage.reduce((n, s) => n + s.count, 0), 1);
+  assert.equal((await api('GET', '/api/dashboard', { token: agent })).body.byStage.reduce((n, s) => n + s.count, 0), 0);
+  // another company sees nothing and cannot use this lead
+  const other = await signup('t2');
+  assert.equal((await api('GET', '/api/tasks', { token: other })).body.length, 0);
+  assert.equal((await api('POST', '/api/tasks', { token: other, body: { title: 'x', due_at: due, lead_id: lead.body.id } })).status, 404);
+});
+
+test('lead filters and CSV export respect visibility', async () => {
+  const token = await signup('f1');
+  const stages = (await api('GET', '/api/pipeline', { token })).body.stages;
+  await api('POST', '/api/leads', { token, body: { name: '=cmd()', source: 'facebook', stage_id: stages[1].id } });
+  await api('POST', '/api/leads', { token, body: { name: 'Plain', source: 'referral' } });
+  assert.equal((await api('GET', `/api/leads?stage_id=${stages[1].id}`, { token })).body.length, 1);
+  assert.equal((await api('GET', '/api/leads?source=referral', { token })).body[0].name, 'Plain');
+  const csv = (await api('GET', '/api/leads/export.csv', { token })).body;
+  assert.match(csv, /"'=cmd\(\)"/);   // formula neutralised
+  assert.equal(csv.trim().split('\r\n').length, 3);
+  const other = await signup('f2');
+  assert.equal((await api('GET', '/api/leads/export.csv', { token: other })).body.trim().split('\r\n').length, 1);
+});
+
+test('password: change, forgot + reset by emailed single-use link', async () => {
+  const { outbox } = await import('../src/lib/mailer.js');
+  const token = await signup('w1');
+  const email = emailOf('w1');
+  assert.equal((await api('POST', '/api/auth/change-password', { token, body: { current: 'wrong', password: 'NewPassw0rd!1' } })).status, 400);
+  assert.equal((await api('POST', '/api/auth/change-password', { token, body: { current: password, password: 'NewPassw0rd!1' } })).status, 200);
+  assert.equal((await login(email)).status, 401);
+
+  const before = outbox.length;
+  assert.equal((await api('POST', '/api/auth/forgot', { body: { email: 'nobody@example.com' } })).status, 200);
+  assert.equal(outbox.length, before); // unknown email: same answer, no mail
+  assert.equal((await api('POST', '/api/auth/forgot', { body: { email, lang: 'en' } })).status, 200);
+  const mail = outbox.at(-1);
+  assert.equal(mail.to, email);
+  const resetToken = mail.text.match(/https:\/\/crm\.test\/\?reset=([0-9a-f]+)/)[1];
+  assert.equal((await api('POST', '/api/auth/reset', { body: { token: resetToken, password: 'short' } })).status, 400);
+  assert.equal((await api('POST', '/api/auth/reset', { body: { token: resetToken, password } })).status, 200);
+  assert.equal((await api('POST', '/api/auth/reset', { body: { token: resetToken, password: 'Another1234' } })).status, 400); // single use
+  assert.equal((await login(email)).status, 200);
 });

@@ -19,3 +19,13 @@ export async function api(path, { method = 'GET', body } = {}) {
   if (!res.ok) throw new Error(errorText(data?.error));
   return data;
 }
+
+// Authenticated file download (the token lives in a header, so a plain link cannot be used).
+export async function download(path, filename) {
+  const res = await fetch('/api' + path, { headers: { authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new Error(errorText(''));
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  URL.revokeObjectURL(url);
+}

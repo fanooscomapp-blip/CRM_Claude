@@ -1,0 +1,32 @@
+import { useState } from 'react';
+import { api } from '../lib/api.js';
+import { t } from '../lib/i18n.js';
+
+export default function ChangePasswordModal({ onClose }) {
+  const [form, setForm] = useState({ current: '', password: '' });
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    try { await api('/auth/change-password', { method: 'POST', body: form }); setDone(true); setError(''); }
+    catch (err) { setError(err.message); }
+  };
+  return (
+    <div className="overlay" onClick={onClose}>
+      <form className="card modal small" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+        <h2>{t('acct.changePassword')}</h2>
+        {done ? <p>{t('acct.changed')}</p> : (
+          <>
+            <label>{t('acct.current')}<input type="password" dir="ltr" value={form.current} onChange={(e) => setForm({ ...form, current: e.target.value })} required /></label>
+            <label>{t('acct.new')}<input type="password" dir="ltr" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} required minLength={8} /></label>
+          </>
+        )}
+        {error && <div className="error">{error}</div>}
+        <div className="actions">
+          {!done && <button className="primary">{t('common.save')}</button>}
+          <button type="button" onClick={onClose}>{t('common.close')}</button>
+        </div>
+      </form>
+    </div>
+  );
+}

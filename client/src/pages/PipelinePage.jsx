@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t, money } from '../lib/i18n.js';
+import { t, money, dateTime } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
+import StagesModal from './StagesModal.jsx';
 
 export default function PipelinePage({ user, can }) {
   const [stages, setStages] = useState([]);
@@ -9,6 +10,7 @@ export default function PipelinePage({ user, can }) {
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState(null); // lead object, or {} for a new one
+  const [managing, setManaging] = useState(false);
   const [dragId, setDragId] = useState(null);
   const [error, setError] = useState('');
 
@@ -20,7 +22,7 @@ export default function PipelinePage({ user, can }) {
       setStages(p.stages); setLeads(l); setUsers(u); setError('');
     } catch (err) { setError(err.message); }
   }, [search]);
-  useEffect(() => { const t = setTimeout(load, search ? 300 : 0); return () => clearTimeout(t); }, [load, search]);
+  useEffect(() => { const timer = setTimeout(load, search ? 300 : 0); return () => clearTimeout(timer); }, [load, search]);
 
   const moveTo = async (stageId) => {
     const lead = leads.find((l) => l.id === dragId);
@@ -31,18 +33,13 @@ export default function PipelinePage({ user, can }) {
     catch (err) { setError(err.message); load(); }
   };
 
-  const addStage = async () => {
-    const name = window.prompt(t('pipe.stagePrompt'));
-    if (!name?.trim()) return;
-    try { await api('/stages', { method: 'POST', body: { name } }); load(); } catch (err) { setError(err.message); }
-  };
-
+  const now = Date.now();
   return (
     <>
       <div className="toolbar">
         <input className="search" placeholder={t('pipe.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="spacer" />
-        {can('pipeline.manage') && <button onClick={addStage}>{t('pipe.addStage')}</button>}
+        {can('pipeline.manage') && <button onClick={() => setManaging(true)}>{t('pipe.manageStages')}</button>}
         {can('leads.create') && <button className="primary" onClick={() => setEditing({})}>{t('pipe.addLead')}</button>}
       </div>
       {error && <div className="error">{error}</div>}
@@ -62,6 +59,11 @@ export default function PipelinePage({ user, can }) {
                   <div className="lead-name">{lead.name}</div>
                   {lead.company && <div className="muted">{lead.company}</div>}
                   {lead.phone && <div className="muted" dir="ltr">{lead.phone}</div>}
+                  {stage.kind === 'open' && (
+                    <div className={`next-task ${!lead.next_task_at ? 'none' : new Date(lead.next_task_at) < now ? 'late' : ''}`}>
+                      {lead.next_task_at ? dateTime(lead.next_task_at) : t('pipe.noTask')}
+                    </div>
+                  )}
                   <div className="lead-foot">
                     <span>{lead.owner_name || t('pipe.unassigned')}</span>
                     {Number(lead.value) > 0 && <span>{money(lead.value)}</span>}
@@ -74,8 +76,9 @@ export default function PipelinePage({ user, can }) {
       </div>
       {editing && (
         <LeadModal lead={editing} stages={stages} users={users} user={user} can={can}
-          onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />
+          onClose={() => { setEditing(null); load(); }} onSaved={() => { setEditing(null); load(); }} />
       )}
+      {managing && <StagesModal stages={stages} onClose={() => setManaging(false)} onChanged={load} />}
     </>
   );
 }

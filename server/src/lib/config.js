@@ -13,6 +13,14 @@ export const config = {
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '12h',
   encryptionKey: process.env.ENCRYPTION_KEY || '',
   corsOrigin: process.env.CORS_ORIGIN || '',
+  publicUrl: (process.env.PUBLIC_URL || '').replace(/\/$/, ''),
+  smtp: {
+    host: process.env.SMTP_HOST || '',
+    port: Number(process.env.SMTP_PORT || 587),
+    user: process.env.SMTP_USER || '',
+    pass: process.env.SMTP_PASS || '',
+    from: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@localhost',
+  },
   meta: {
     appId: process.env.META_APP_ID || '',
     appSecret: process.env.META_APP_SECRET || '',

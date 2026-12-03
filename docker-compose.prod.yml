@@ -5,6 +5,7 @@ services:
   app:
     environment:
       CORS_ORIGIN: https://${DOMAIN:?Set DOMAIN in .env}
+      PUBLIC_URL: https://${DOMAIN}
 
   caddy:
     image: caddy:2-alpine

@@ -1,25 +1,37 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t, dateTime } from '../lib/i18n.js';
+import { t, dateTime, SOURCES, sourceLabel } from '../lib/i18n.js';
+import TaskModal from './TaskModal.jsx';
+
+const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email', 'whatsapp'];
+const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change'];
 
 export default function LeadModal({ lead, stages, users, user, can, onClose, onSaved }) {
   const isNew = !lead.id;
   const [form, setForm] = useState({
     name: lead.name || '', phone: lead.phone || '', email: lead.email || '', company: lead.company || '',
     value: lead.value || 0, stage_id: lead.stage_id || stages[0]?.id, owner_id: lead.id ? (lead.owner_id || '') : user.id,
+    source: lead.source || 'manual', expected_close: lead.expected_close || '', lost_reason: lead.lost_reason || '',
   });
-  const [notes, setNotes] = useState([]);
-  const [note, setNote] = useState('');
+  const [activities, setActivities] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [entry, setEntry] = useState({ type: 'note', body: '' });
+  const [taskEditing, setTaskEditing] = useState(null);
   const [error, setError] = useState('');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const editable = isNew ? can('leads.create') : can('leads.edit');
+  const isLost = stages.find((s) => s.id === form.stage_id)?.kind === 'lost';
+  const sources = SOURCES.includes(form.source) ? SOURCES : [...SOURCES, form.source];
 
-  const loadNotes = () => api(`/leads/${lead.id}/activities`).then(setNotes).catch(() => {});
-  useEffect(() => { if (!isNew) loadNotes(); }, []);
+  const loadSide = () => Promise.all([
+    api(`/leads/${lead.id}/activities`).then(setActivities),
+    api(`/tasks?lead_id=${lead.id}`).then(setTasks),
+  ]).catch((err) => setError(err.message));
+  useEffect(() => { if (!isNew) loadSide(); }, []);
 
   const save = async (e) => {
     e.preventDefault();
-    const body = { ...form, value: Number(form.value) || 0 };
+    const body = { ...form, value: Number(form.value) || 0, expected_close: form.expected_close || null, lost_reason: isLost ? (form.lost_reason || null) : null };
     if (can('leads.assign')) body.owner_id = form.owner_id || null; else delete body.owner_id;
     try {
       await api(isNew ? '/leads' : `/leads/${lead.id}`, { method: isNew ? 'POST' : 'PATCH', body });
@@ -32,68 +44,105 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
     try { await api(`/leads/${lead.id}`, { method: 'DELETE' }); onSaved(); } catch (err) { setError(err.message); }
   };
 
-  const addNote = async () => {
-    if (!note.trim()) return;
-    try { await api(`/leads/${lead.id}/activities`, { method: 'POST', body: { body: note } }); setNote(''); loadNotes(); }
+  const addActivity = async (e) => {
+    e.preventDefault();
+    if (!entry.body.trim()) return;
+    try { await api(`/leads/${lead.id}/activities`, { method: 'POST', body: entry }); setEntry({ ...entry, body: '' }); loadSide(); }
     catch (err) { setError(err.message); }
   };
+  const toggleTask = (task) => api(`/tasks/${task.id}`, { method: 'PATCH', body: { done: !task.done_at } }).then(loadSide).catch((err) => setError(err.message));
 
   return (
     <div className="overlay" onClick={onClose}>
-      <div className="card modal" onClick={(e) => e.stopPropagation()}>
-        <form onSubmit={save}>
-          <h2>{isNew ? t('lead.new') : lead.name}</h2>
-          <fieldset disabled={!editable}>
-            <label>{t('lead.name')}<input value={form.name} onChange={set('name')} required /></label>
-            <div className="row">
-              <label>{t('lead.phone')}<input dir="ltr" value={form.phone} onChange={set('phone')} /></label>
-              <label>{t('lead.email')}<input dir="ltr" value={form.email} onChange={set('email')} /></label>
-            </div>
-            <div className="row">
-              <label>{t('lead.company')}<input value={form.company} onChange={set('company')} /></label>
-              <label>{t('lead.value')}<input type="number" min="0" dir="ltr" value={form.value} onChange={set('value')} /></label>
-            </div>
-            <div className="row">
-              <label>{t('lead.stage')}
-                <select value={form.stage_id} onChange={set('stage_id')}>
-                  {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                </select>
-              </label>
-              {can('leads.assign') && (
-                <label>{t('lead.owner')}
-                  <select value={form.owner_id} onChange={set('owner_id')}>
-                    <option value="">{t('pipe.unassigned')}</option>
-                    {users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+      <div className={`card modal ${isNew ? '' : 'large'}`} onClick={(e) => e.stopPropagation()}>
+        <div className={isNew ? '' : 'lead-layout'}>
+          <form onSubmit={save}>
+            <h2>{isNew ? t('lead.new') : lead.name}</h2>
+            <fieldset disabled={!editable}>
+              <label>{t('lead.name')}<input value={form.name} onChange={set('name')} required /></label>
+              <div className="row">
+                <label>{t('lead.phone')}<input dir="ltr" value={form.phone} onChange={set('phone')} /></label>
+                <label>{t('lead.email')}<input dir="ltr" value={form.email} onChange={set('email')} /></label>
+              </div>
+              <div className="row">
+                <label>{t('lead.company')}<input value={form.company} onChange={set('company')} /></label>
+                <label>{t('lead.value')}<input type="number" min="0" dir="ltr" value={form.value} onChange={set('value')} /></label>
+              </div>
+              <div className="row">
+                <label>{t('lead.stage')}
+                  <select value={form.stage_id} onChange={set('stage_id')}>
+                    {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                   </select>
                 </label>
-              )}
-            </div>
-          </fieldset>
-          {error && <div className="error">{error}</div>}
-          <div className="actions">
-            {editable && <button className="primary">{t('common.save')}</button>}
-            <button type="button" onClick={onClose}>{t('common.close')}</button>
-            <div className="spacer" />
-            {!isNew && can('leads.delete') && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
-          </div>
-        </form>
-        {!isNew && (
-          <div className="notes">
-            <h3>{t('lead.notes')}</h3>
-            <div className="row">
-              <input placeholder={t('lead.notePlaceholder')} value={note} onChange={(e) => setNote(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && addNote()} />
-              <button type="button" onClick={addNote}>{t('common.add')}</button>
-            </div>
-            {notes.map((n) => (
-              <div key={n.id} className="note">
-                <div>{n.body}</div>
-                <div className="muted">{n.user_name} · {dateTime(n.created_at)}</div>
+                {can('leads.assign') && (
+                  <label>{t('lead.owner')}
+                    <select value={form.owner_id} onChange={set('owner_id')}>
+                      <option value="">{t('pipe.unassigned')}</option>
+                      {users.filter((u) => u.is_active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                    </select>
+                  </label>
+                )}
               </div>
-            ))}
-          </div>
-        )}
+              <div className="row">
+                <label>{t('lead.source')}
+                  <select value={form.source} onChange={set('source')}>{sources.map((s) => <option key={s} value={s}>{sourceLabel(s)}</option>)}</select>
+                </label>
+                <label>{t('lead.expectedClose')}<input type="date" dir="ltr" value={form.expected_close} onChange={set('expected_close')} /></label>
+              </div>
+              {isLost && <label>{t('lead.lostReason')}<input value={form.lost_reason} onChange={set('lost_reason')} /></label>}
+            </fieldset>
+            {error && <div className="error">{error}</div>}
+            <div className="actions">
+              {editable && <button className="primary">{t('common.save')}</button>}
+              <button type="button" onClick={onClose}>{t('common.close')}</button>
+              <div className="spacer" />
+              {!isNew && can('leads.delete') && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
+            </div>
+          </form>
+
+          {!isNew && (
+            <div className="lead-side">
+              <div className="side-head">
+                <h3>{t('lead.tasks')}</h3>
+                <button type="button" onClick={() => setTaskEditing({})}>{t('task.add')}</button>
+              </div>
+              {tasks.length === 0 && <p className="muted">{t('task.none')}</p>}
+              {tasks.map((task) => (
+                <div key={task.id} className={`task-line ${task.done_at ? 'done' : new Date(task.due_at) < Date.now() ? 'late' : ''}`}>
+                  <input type="checkbox" checked={Boolean(task.done_at)} onChange={() => toggleTask(task)} aria-label={t('task.done')} />
+                  <button type="button" className="task-main" onClick={() => setTaskEditing(task)}>
+                    <span>{t(`task.type.${task.type}`)} · {task.title}</span>
+                    <span className="muted">{dateTime(task.due_at)} · {task.assignee_name}</span>
+                  </button>
+                </div>
+              ))}
+
+              <h3 className="spaced">{t('lead.activity')}</h3>
+              <form className="row" onSubmit={addActivity}>
+                <select className="narrow" value={entry.type} onChange={(e) => setEntry({ ...entry, type: e.target.value })}>
+                  {ACTIVITY_TYPES.map((k) => <option key={k} value={k}>{t(`act.${k}`)}</option>)}
+                </select>
+                <input placeholder={t('lead.notePlaceholder')} value={entry.body} onChange={(e) => setEntry({ ...entry, body: e.target.value })} />
+                <button>{t('common.add')}</button>
+              </form>
+              <div className="timeline">
+                {activities.map((a) => (
+                  <div key={a.id} className={`note ${SYSTEM_TYPES.includes(a.type) ? 'system' : ''}`}>
+                    <div><span className="tag">{t(`act.${a.type}`)}</span> {a.body}</div>
+                    <div className="muted">{a.user_name} · {dateTime(a.created_at)}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
+      {taskEditing && (
+        <div onClick={(e) => e.stopPropagation()}>
+          <TaskModal task={taskEditing.id ? taskEditing : null} lead={lead} users={users} user={user} can={can}
+            onClose={() => setTaskEditing(null)} onSaved={() => { setTaskEditing(null); loadSide(); }} />
+        </div>
+      )}
     </div>
   );
 }

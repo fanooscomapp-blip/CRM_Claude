@@ -9,6 +9,8 @@ export default function TeamPage({ user, can }) {
   const [form, setForm] = useState({ name: '', email: '', password: '', role_id: '' });
   const [newRole, setNewRole] = useState('');
   const [error, setError] = useState('');
+  const [resetting, setResetting] = useState(null);
+  const [newPassword, setNewPassword] = useState('');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
   const load = async () => {
@@ -60,9 +62,12 @@ export default function TeamPage({ user, can }) {
                 </td>
                 <td>
                   {can('users.manage') && u.id !== user.id ? (
-                    <button onClick={() => run(() => api(`/users/${u.id}`, { method: 'PATCH', body: { is_active: !u.is_active } }))}>
-                      {u.is_active ? t('team.deactivate') : t('team.activate')}
-                    </button>
+                    <div className="cell-actions">
+                      <button onClick={() => run(() => api(`/users/${u.id}`, { method: 'PATCH', body: { is_active: !u.is_active } }))}>
+                        {u.is_active ? t('team.deactivate') : t('team.activate')}
+                      </button>
+                      <button onClick={() => setResetting(u)}>{t('team.resetPassword')}</button>
+                    </div>
                   ) : (u.is_active ? t('team.active') : t('team.inactive'))}
                 </td>
               </tr>
@@ -105,6 +110,22 @@ export default function TeamPage({ user, can }) {
           </form>
         )}
       </section>
+      {resetting && (
+        <div className="overlay" onClick={() => setResetting(null)}>
+          <form className="card modal small" onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => { await api(`/users/${resetting.id}`, { method: 'PATCH', body: { password: newPassword } }); setResetting(null); setNewPassword(''); });
+            }}>
+            <h2>{t('team.resetPassword')} · {resetting.name}</h2>
+            <label>{t('team.resetPrompt')}<input type="password" dir="ltr" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required minLength={8} autoFocus /></label>
+            <div className="actions">
+              <button className="primary">{t('common.save')}</button>
+              <button type="button" onClick={() => setResetting(null)}>{t('common.close')}</button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

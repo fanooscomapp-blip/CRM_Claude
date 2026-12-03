@@ -30,6 +30,37 @@ const DICT = {
     'plat.plans': 'الباقات', 'plat.planName': 'اسم الباقة', 'plat.maxUsers': 'أقصى عدد موظفين', 'plat.maxLeads': 'أقصى عدد ليدز',
     'plat.whatsapp': 'ربط واتساب', 'plat.meta': 'ربط ميتا (Lead Ads)', 'plat.default': 'الباقة الافتراضية للشركات الجديدة',
     'plat.emptyUnlimited': 'فارغ = غير محدود', 'plat.addPlan': 'إضافة باقة', 'plat.companiesOnPlan': 'شركات',
+    'nav.dashboard': 'الرئيسية', 'nav.leads': 'العملاء المحتملون', 'nav.tasks': 'المهام والمواعيد',
+    'acct.changePassword': 'تغيير كلمة المرور', 'acct.current': 'كلمة المرور الحالية', 'acct.new': 'كلمة المرور الجديدة (8+)',
+    'acct.changed': 'تم تغيير كلمة المرور',
+    'auth.forgot': 'نسيت كلمة المرور؟', 'auth.forgotTitle': 'استعادة كلمة المرور', 'auth.sendLink': 'إرسال رابط الاستعادة',
+    'auth.forgotSent': 'إذا كان البريد مسجلاً، ستصلك رسالة فيها رابط لاختيار كلمة مرور جديدة.',
+    'auth.resetTitle': 'اختر كلمة مرور جديدة', 'auth.resetDone': 'تم تغيير كلمة المرور. سجّل الدخول الآن.', 'auth.back': 'رجوع لتسجيل الدخول',
+    'dash.newLeads': 'عملاء جدد هذا الشهر', 'dash.won': 'صفقات مكسوبة هذا الشهر', 'dash.wonValue': 'قيمة المكسوب هذا الشهر',
+    'dash.lost': 'خسائر هذا الشهر', 'dash.overdue': 'مهام متأخرة', 'dash.next24': 'مهام خلال 24 ساعة',
+    'dash.byStage': 'العملاء حسب المرحلة', 'dash.byOwner': 'أداء الموظفين', 'dash.bySource': 'مصادر العملاء',
+    'dash.count': 'العدد', 'dash.value': 'القيمة', 'dash.wonCol': 'مكسوب', 'dash.empty': 'لا توجد بيانات بعد',
+    'pipe.manageStages': 'إدارة المراحل', 'pipe.nextTask': 'المهمة القادمة', 'pipe.noTask': 'بدون مهمة',
+    'stage.kind.open': 'مفتوحة', 'stage.kind.won': 'مكسوبة', 'stage.kind.lost': 'خاسرة',
+    'stage.deleteConfirm': 'حذف هذه المرحلة؟', 'stage.newName': 'اسم مرحلة جديدة', 'stage.up': 'تحريك لأعلى', 'stage.down': 'تحريك لأسفل',
+    'lead.source': 'المصدر', 'lead.expectedClose': 'تاريخ الإغلاق المتوقع', 'lead.lostReason': 'سبب الخسارة',
+    'lead.activity': 'النشاط', 'lead.addActivity': 'تسجيل نشاط', 'lead.tasks': 'المهام والمواعيد', 'lead.details': 'البيانات',
+    'lead.created': 'تاريخ الإضافة', 'leads.allStages': 'كل المراحل', 'leads.allOwners': 'كل الموظفين', 'leads.allSources': 'كل المصادر',
+    'leads.export': 'تصدير Excel', 'leads.empty': 'لا يوجد عملاء مطابقون', 'leads.count': 'عميل',
+    'src.manual': 'إدخال يدوي', 'src.whatsapp': 'واتساب', 'src.facebook': 'فيسبوك', 'src.instagram': 'انستغرام',
+    'src.website': 'الموقع', 'src.referral': 'توصية', 'src.phone': 'اتصال هاتفي', 'src.other': 'أخرى',
+    'act.note': 'ملاحظة', 'act.call': 'مكالمة', 'act.meeting': 'اجتماع', 'act.email': 'بريد', 'act.whatsapp': 'واتساب',
+    'act.created': 'تمت إضافة العميل', 'act.stage_change': 'تغيير المرحلة', 'act.owner_change': 'تغيير المسؤول',
+    'task.new': 'مهمة جديدة', 'task.edit': 'تعديل المهمة', 'task.title': 'العنوان', 'task.type': 'النوع', 'task.due': 'الموعد',
+    'task.duration': 'المدة (دقيقة)', 'task.assignee': 'المسؤول', 'task.notes': 'ملاحظات', 'task.lead': 'العميل', 'task.noLead': 'بدون عميل',
+    'task.type.task': 'مهمة', 'task.type.call': 'مكالمة', 'task.type.meeting': 'اجتماع', 'task.type.follow_up': 'متابعة',
+    'task.done': 'تم', 'task.overdue': 'متأخرة', 'task.today': 'اليوم', 'task.upcoming': 'قادمة', 'task.completed': 'منجزة',
+    'task.none': 'لا توجد مهام', 'task.list': 'قائمة', 'task.calendar': 'كالندر', 'task.add': '+ مهمة / موعد',
+    'task.deleteConfirm': 'حذف هذه المهمة؟', 'task.everyone': 'كل الموظفين', 'task.mine': 'مهامي', 'cal.today': 'اليوم',
+    'team.resetPassword': 'تغيير كلمة المرور', 'team.resetPrompt': 'كلمة مرور جديدة للموظف (8 أحرف على الأقل)', 'team.resetDone': 'تم تغيير كلمة مرور الموظف',
+    'err.Current password is incorrect': 'كلمة المرور الحالية غير صحيحة',
+    'err.Reset link is invalid or expired': 'رابط الاستعادة غير صالح أو منتهي',
+    'err.Unknown user or lead': 'الموظف أو العميل غير موجود',
     'err.generic': 'حدث خطأ، حاول مرة أخرى',
     'err.Invalid email or password': 'البريد أو كلمة المرور غير صحيحة',
     'err.Email already registered': 'هذا البريد مسجّل من قبل',
@@ -75,6 +106,34 @@ const DICT = {
     'plat.plans': 'Plans', 'plat.planName': 'Plan name', 'plat.maxUsers': 'Max users', 'plat.maxLeads': 'Max leads',
     'plat.whatsapp': 'WhatsApp integration', 'plat.meta': 'Meta integration (Lead Ads)', 'plat.default': 'Default plan for new companies',
     'plat.emptyUnlimited': 'empty = unlimited', 'plat.addPlan': 'Add plan', 'plat.companiesOnPlan': 'companies',
+    'nav.dashboard': 'Dashboard', 'nav.leads': 'Leads', 'nav.tasks': 'Tasks & calendar',
+    'acct.changePassword': 'Change password', 'acct.current': 'Current password', 'acct.new': 'New password (8+)',
+    'acct.changed': 'Password changed',
+    'auth.forgot': 'Forgot password?', 'auth.forgotTitle': 'Reset your password', 'auth.sendLink': 'Send reset link',
+    'auth.forgotSent': 'If that email is registered, you will receive a link to choose a new password.',
+    'auth.resetTitle': 'Choose a new password', 'auth.resetDone': 'Password changed. You can sign in now.', 'auth.back': 'Back to sign in',
+    'dash.newLeads': 'New leads this month', 'dash.won': 'Deals won this month', 'dash.wonValue': 'Won value this month',
+    'dash.lost': 'Lost this month', 'dash.overdue': 'Overdue tasks', 'dash.next24': 'Tasks in next 24h',
+    'dash.byStage': 'Leads by stage', 'dash.byOwner': 'Team performance', 'dash.bySource': 'Lead sources',
+    'dash.count': 'Count', 'dash.value': 'Value', 'dash.wonCol': 'Won', 'dash.empty': 'No data yet',
+    'pipe.manageStages': 'Manage stages', 'pipe.nextTask': 'Next task', 'pipe.noTask': 'No task',
+    'stage.kind.open': 'Open', 'stage.kind.won': 'Won', 'stage.kind.lost': 'Lost',
+    'stage.deleteConfirm': 'Delete this stage?', 'stage.newName': 'New stage name', 'stage.up': 'Move up', 'stage.down': 'Move down',
+    'lead.source': 'Source', 'lead.expectedClose': 'Expected close date', 'lead.lostReason': 'Lost reason',
+    'lead.activity': 'Activity', 'lead.addActivity': 'Log activity', 'lead.tasks': 'Tasks & meetings', 'lead.details': 'Details',
+    'lead.created': 'Created', 'leads.allStages': 'All stages', 'leads.allOwners': 'All users', 'leads.allSources': 'All sources',
+    'leads.export': 'Export to Excel', 'leads.empty': 'No matching leads', 'leads.count': 'leads',
+    'src.manual': 'Manual entry', 'src.whatsapp': 'WhatsApp', 'src.facebook': 'Facebook', 'src.instagram': 'Instagram',
+    'src.website': 'Website', 'src.referral': 'Referral', 'src.phone': 'Phone call', 'src.other': 'Other',
+    'act.note': 'Note', 'act.call': 'Call', 'act.meeting': 'Meeting', 'act.email': 'Email', 'act.whatsapp': 'WhatsApp',
+    'act.created': 'Lead created', 'act.stage_change': 'Stage changed', 'act.owner_change': 'Owner changed',
+    'task.new': 'New task', 'task.edit': 'Edit task', 'task.title': 'Title', 'task.type': 'Type', 'task.due': 'Due',
+    'task.duration': 'Duration (min)', 'task.assignee': 'Assigned to', 'task.notes': 'Notes', 'task.lead': 'Lead', 'task.noLead': 'No lead',
+    'task.type.task': 'Task', 'task.type.call': 'Call', 'task.type.meeting': 'Meeting', 'task.type.follow_up': 'Follow-up',
+    'task.done': 'Done', 'task.overdue': 'Overdue', 'task.today': 'Today', 'task.upcoming': 'Upcoming', 'task.completed': 'Completed',
+    'task.none': 'No tasks', 'task.list': 'List', 'task.calendar': 'Calendar', 'task.add': '+ Task / meeting',
+    'task.deleteConfirm': 'Delete this task?', 'task.everyone': 'Everyone', 'task.mine': 'My tasks', 'cal.today': 'Today',
+    'team.resetPassword': 'Reset password', 'team.resetPrompt': "New password for this user (at least 8 characters)", 'team.resetDone': 'User password changed',
     'err.generic': 'Something went wrong, please try again',
     'err.Invalid input': 'Please check your input (password must be at least 8 characters)',
     'err.Forbidden': 'You do not have permission for this action',
@@ -97,5 +156,15 @@ export const t = (key) => DICT[lang][key] ?? DICT.en[key] ?? key;
 export const errorText = (msg) => DICT[lang][`err.${msg}`] ?? (lang === 'en' && msg ? msg : DICT[lang]['err.generic']);
 export const roleLabel = (name) => DICT[lang][`role.${name}`] ?? name;
 export const money = (v) => Number(v || 0).toLocaleString('en-US');
-export const dateTime = (v) => new Date(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB');
+export const dateTime = (v) => new Date(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 export const dateOnly = (v) => new Date(v).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB');
+
+export const SOURCES = ['manual', 'whatsapp', 'facebook', 'instagram', 'website', 'referral', 'phone', 'other'];
+export const sourceLabel = (v) => DICT[lang][`src.${v}`] ?? v;
+export const locale = () => (lang === 'ar' ? 'ar-EG' : 'en-GB');
+// <input type="datetime-local"> works in local time; the API speaks ISO/UTC.
+const pad = (n) => String(n).padStart(2, '0');
+export const toLocalInput = (v) => { const d = new Date(v); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+export const fromLocalInput = (v) => new Date(v).toISOString();
+export const dayKey = (v) => { const d = new Date(v); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+export const timeOnly = (v) => new Date(v).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });

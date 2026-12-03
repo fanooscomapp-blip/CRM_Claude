@@ -1,0 +1,79 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, download } from '../lib/api.js';
+import { t, money, dateOnly, dateTime, SOURCES, sourceLabel } from '../lib/i18n.js';
+import LeadModal from './LeadModal.jsx';
+
+export default function LeadsPage({ user, can }) {
+  const [stages, setStages] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [leads, setLeads] = useState([]);
+  const [filters, setFilters] = useState({ q: '', stage_id: '', owner_id: '', source: '' });
+  const [editing, setEditing] = useState(null);
+  const [error, setError] = useState('');
+  const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
+
+  const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString();
+  const load = useCallback(async () => {
+    try {
+      const [p, u, l] = await Promise.all([api('/pipeline'), api('/users'), api('/leads' + (query ? `?${query}` : ''))]);
+      setStages(p.stages); setUsers(u); setLeads(l); setError('');
+    } catch (err) { setError(err.message); }
+  }, [query]);
+  useEffect(() => { const timer = setTimeout(load, 250); return () => clearTimeout(timer); }, [load]);
+
+  return (
+    <>
+      <div className="toolbar">
+        <input className="search" placeholder={t('pipe.search')} value={filters.q} onChange={set('q')} />
+        <select className="filter" value={filters.stage_id} onChange={set('stage_id')}>
+          <option value="">{t('leads.allStages')}</option>
+          {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+        {can('leads.view_all') && (
+          <select className="filter" value={filters.owner_id} onChange={set('owner_id')}>
+            <option value="">{t('leads.allOwners')}</option>
+            <option value="none">{t('pipe.unassigned')}</option>
+            {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        )}
+        <select className="filter" value={filters.source} onChange={set('source')}>
+          <option value="">{t('leads.allSources')}</option>
+          {SOURCES.map((s) => <option key={s} value={s}>{sourceLabel(s)}</option>)}
+        </select>
+        <div className="spacer" />
+        <span className="muted">{leads.length} {t('leads.count')}</span>
+        <button onClick={() => download('/leads/export.csv' + (query ? `?${query}` : ''), 'leads.csv').catch((e) => setError(e.message))}>{t('leads.export')}</button>
+        {can('leads.create') && <button className="primary" onClick={() => setEditing({})}>{t('pipe.addLead')}</button>}
+      </div>
+      {error && <div className="error">{error}</div>}
+      <div className="card table-wrap flush">
+        <table className="hover">
+          <thead><tr>
+            <th>{t('lead.name')}</th><th>{t('lead.phone')}</th><th>{t('lead.company')}</th><th>{t('lead.stage')}</th>
+            <th>{t('lead.owner')}</th><th>{t('lead.source')}</th><th>{t('lead.value')}</th><th>{t('pipe.nextTask')}</th><th>{t('lead.created')}</th>
+          </tr></thead>
+          <tbody>
+            {leads.map((l) => (
+              <tr key={l.id} onClick={() => setEditing(l)}>
+                <td><strong>{l.name}</strong></td>
+                <td dir="ltr">{l.phone}</td>
+                <td>{l.company}</td>
+                <td><span className={`badge stage-${l.stage_kind}`}>{l.stage_name}</span></td>
+                <td>{l.owner_name || t('pipe.unassigned')}</td>
+                <td>{sourceLabel(l.source)}</td>
+                <td>{Number(l.value) > 0 ? money(l.value) : ''}</td>
+                <td className={l.next_task_at && new Date(l.next_task_at) < Date.now() ? 'late-text' : ''}>{l.next_task_at ? dateTime(l.next_task_at) : ''}</td>
+                <td>{dateOnly(l.created_at)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {leads.length === 0 && <p className="muted pad">{t('leads.empty')}</p>}
+      </div>
+      {editing && (
+        <LeadModal lead={editing} stages={stages} users={users} user={user} can={can}
+          onClose={() => { setEditing(null); load(); }} onSaved={() => { setEditing(null); load(); }} />
+      )}
+    </>
+  );
+}
