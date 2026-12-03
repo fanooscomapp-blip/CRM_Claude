@@ -38,8 +38,7 @@ Tests (need a PostgreSQL in `DATABASE_URL`): `cd server && npm test`.
 First time, on the server as root:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/<owner>/<repo>/main/deploy/server-setup.sh
-REPO_URL=https://github.com/<owner>/<repo>.git bash server-setup.sh
+bash <(curl -fsSL https://raw.githubusercontent.com/fanooscomapp-blip/CRM_claude/main/deploy/server-setup.sh)
 ```
 
 Every update afterwards, from Windows PowerShell in the project folder:

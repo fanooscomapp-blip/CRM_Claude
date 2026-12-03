@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # One-time setup on a Linux server (Ubuntu). Run as root:
-#   REPO_URL=https://github.com/<owner>/<repo>.git bash server-setup.sh
+#   bash <(curl -fsSL https://raw.githubusercontent.com/fanooscomapp-blip/CRM_claude/main/deploy/server-setup.sh)
 set -euo pipefail
-REPO_URL="${REPO_URL:?Set REPO_URL to the GitHub repository URL}"
+REPO_URL="${REPO_URL:-https://github.com/fanooscomapp-blip/CRM_claude.git}"
 APP_DIR="${APP_DIR:-/opt/sales-crm}"
 
 command -v docker >/dev/null || curl -fsSL https://get.docker.com | sh
