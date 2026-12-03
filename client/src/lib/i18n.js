@@ -61,6 +61,26 @@ const DICT = {
     'err.Current password is incorrect': 'كلمة المرور الحالية غير صحيحة',
     'err.Reset link is invalid or expired': 'رابط الاستعادة غير صالح أو منتهي',
     'err.Unknown user or lead': 'الموظف أو العميل غير موجود',
+    'nav.contacts': 'جهات الاتصال', 'nav.signedInAs': 'الحساب',
+    'bell.title': 'التنبيهات', 'bell.empty': 'لا توجد تنبيهات', 'bell.lead_assigned': 'تم تخصيص عميل لك',
+    'bell.task_assigned': 'تم تكليفك بمهمة', 'bell.task_due': 'موعد مهمة',
+    'pipe.openDeals': 'صفقات مفتوحة', 'pipe.openValue': 'قيمة المفتوح', 'pipe.wonValue': 'قيمة المكسوب', 'pipe.noNextStep': 'بدون خطوة قادمة',
+    'pipe.allOwners': 'كل الموظفين', 'pipe.emptyColumn': 'اسحب صفقة إلى هنا', 'pipe.day': 'يوم', 'pipe.late': 'متأخرة', 'pipe.addHere': 'إضافة صفقة في هذه المرحلة',
+    'lead.title': 'عنوان الصفقة (اختياري)', 'lead.contact': 'جهة الاتصال', 'lead.deal': 'الصفقة',
+    'lead.otherDeals': 'لهذا العميل صفقات أخرى:', 'lead.reused': 'هذا الرقم مسجّل لجهة اتصال موجودة، وتمت إضافة الصفقة لها.',
+    'con.contacts': 'الأشخاص', 'con.companies': 'الشركات', 'con.add': '+ جهة اتصال', 'con.addCompany': '+ شركة', 'con.search': 'بحث بالاسم أو الهاتف أو الشركة',
+    'con.position': 'المسمى الوظيفي', 'con.notes': 'ملاحظات', 'con.deals': 'الصفقات', 'con.openValue': 'قيمة المفتوح', 'con.newDeal': '+ صفقة جديدة',
+    'con.new': 'جهة اتصال جديدة', 'con.noDeals': 'لا توجد صفقات بعد', 'con.empty': 'لا توجد جهات اتصال بعد. أضف أول جهة أو استورد ملفاً.',
+    'con.deleteConfirm': 'حذف جهة الاتصال؟', 'co.new': 'شركة جديدة', 'co.website': 'الموقع', 'co.address': 'العنوان', 'co.people': 'الأشخاص',
+    'co.empty': 'لا توجد شركات بعد', 'co.deleteConfirm': 'حذف الشركة؟ (جهات الاتصال تبقى)',
+    'imp.button': 'استيراد', 'imp.title': 'استيراد عملاء من ملف', 'imp.help': 'ارفع ملف CSV (من Excel: حفظ باسم ← CSV UTF-8). أول صف هو أسماء الأعمدة.',
+    'imp.template': 'تنزيل ملف نموذجي', 'imp.choose': 'اختر ملف', 'imp.column': 'عمود الملف', 'imp.ignore': '— تجاهل —', 'imp.rows': 'صف',
+    'imp.preview': 'معاينة أول الصفوف', 'imp.run': 'استيراد', 'imp.done': 'تم الاستيراد', 'imp.created': 'تمت إضافتهم', 'imp.skipped': 'تم تخطيهم',
+    'imp.reason.duplicate': 'الرقم لديه صفقة مفتوحة', 'imp.reason.missing_name': 'بدون اسم', 'imp.reason.plan_limit': 'تجاوز حد الباقة',
+    'imp.tooMany': 'الحد الأقصى 2000 صف في المرة الواحدة', 'imp.noName': 'حدد عمود الاسم أولاً', 'src.import': 'استيراد',
+    'err.Another contact already has this phone': 'هذا الرقم مسجّل لجهة اتصال أخرى',
+    "err.Delete this contact's deals first": 'احذف صفقات جهة الاتصال أولاً',
+    'err.Company name already exists': 'اسم الشركة موجود من قبل', 'err.Unknown contact': 'جهة الاتصال غير موجودة',
     'err.generic': 'حدث خطأ، حاول مرة أخرى',
     'err.Invalid email or password': 'البريد أو كلمة المرور غير صحيحة',
     'err.Email already registered': 'هذا البريد مسجّل من قبل',
@@ -134,6 +154,23 @@ const DICT = {
     'task.none': 'No tasks', 'task.list': 'List', 'task.calendar': 'Calendar', 'task.add': '+ Task / meeting',
     'task.deleteConfirm': 'Delete this task?', 'task.everyone': 'Everyone', 'task.mine': 'My tasks', 'cal.today': 'Today',
     'team.resetPassword': 'Reset password', 'team.resetPrompt': "New password for this user (at least 8 characters)", 'team.resetDone': 'User password changed',
+    'nav.contacts': 'Contacts', 'nav.signedInAs': 'Account',
+    'bell.title': 'Notifications', 'bell.empty': 'No notifications', 'bell.lead_assigned': 'Lead assigned to you',
+    'bell.task_assigned': 'Task assigned to you', 'bell.task_due': 'Task due',
+    'pipe.openDeals': 'Open deals', 'pipe.openValue': 'Open value', 'pipe.wonValue': 'Won value', 'pipe.noNextStep': 'No next step',
+    'pipe.allOwners': 'All users', 'pipe.emptyColumn': 'Drag a deal here', 'pipe.day': 'd', 'pipe.late': 'Overdue', 'pipe.addHere': 'Add a deal to this stage',
+    'lead.title': 'Deal title (optional)', 'lead.contact': 'Contact', 'lead.deal': 'Deal',
+    'lead.otherDeals': 'This contact has other deals:', 'lead.reused': 'That number belongs to an existing contact; the deal was added to them.',
+    'con.contacts': 'People', 'con.companies': 'Companies', 'con.add': '+ Contact', 'con.addCompany': '+ Company', 'con.search': 'Search by name, phone or company',
+    'con.position': 'Job title', 'con.notes': 'Notes', 'con.deals': 'Deals', 'con.openValue': 'Open value', 'con.newDeal': '+ New deal',
+    'con.new': 'New contact', 'con.noDeals': 'No deals yet', 'con.empty': 'No contacts yet. Add the first one or import a file.',
+    'con.deleteConfirm': 'Delete this contact?', 'co.new': 'New company', 'co.website': 'Website', 'co.address': 'Address', 'co.people': 'People',
+    'co.empty': 'No companies yet', 'co.deleteConfirm': 'Delete this company? (its contacts stay)',
+    'imp.button': 'Import', 'imp.title': 'Import leads from a file', 'imp.help': 'Upload a CSV file (in Excel: Save as → CSV UTF-8). The first row holds the column names.',
+    'imp.template': 'Download a sample file', 'imp.choose': 'Choose file', 'imp.column': 'File column', 'imp.ignore': '— ignore —', 'imp.rows': 'rows',
+    'imp.preview': 'Preview of the first rows', 'imp.run': 'Import', 'imp.done': 'Import finished', 'imp.created': 'Added', 'imp.skipped': 'Skipped',
+    'imp.reason.duplicate': 'number already has an open deal', 'imp.reason.missing_name': 'no name', 'imp.reason.plan_limit': 'plan limit reached',
+    'imp.tooMany': 'At most 2000 rows per import', 'imp.noName': 'Choose the name column first', 'src.import': 'Import',
     'err.generic': 'Something went wrong, please try again',
     'err.Invalid input': 'Please check your input (password must be at least 8 characters)',
     'err.Forbidden': 'You do not have permission for this action',
@@ -156,15 +193,23 @@ export const t = (key) => DICT[lang][key] ?? DICT.en[key] ?? key;
 export const errorText = (msg) => DICT[lang][`err.${msg}`] ?? (lang === 'en' && msg ? msg : DICT[lang]['err.generic']);
 export const roleLabel = (name) => DICT[lang][`role.${name}`] ?? name;
 export const money = (v) => Number(v || 0).toLocaleString('en-US');
-export const dateTime = (v) => new Date(v).toLocaleString(lang === 'ar' ? 'ar-EG' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
-export const dateOnly = (v) => new Date(v).toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-GB');
+export const dateTime = (v) => new Date(v).toLocaleString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+export const dateOnly = (v) => new Date(v).toLocaleDateString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB');
 
-export const SOURCES = ['manual', 'whatsapp', 'facebook', 'instagram', 'website', 'referral', 'phone', 'other'];
+export const SOURCES = ['manual', 'whatsapp', 'facebook', 'instagram', 'website', 'referral', 'phone', 'import', 'other'];
 export const sourceLabel = (v) => DICT[lang][`src.${v}`] ?? v;
-export const locale = () => (lang === 'ar' ? 'ar-EG' : 'en-GB');
+export const locale = () => (lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB');
 // <input type="datetime-local"> works in local time; the API speaks ISO/UTC.
 const pad = (n) => String(n).padStart(2, '0');
 export const toLocalInput = (v) => { const d = new Date(v); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 export const fromLocalInput = (v) => new Date(v).toISOString();
 export const dayKey = (v) => { const d = new Date(v); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 export const timeOnly = (v) => new Date(v).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
+export const initials = (name) => (name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('\u200c').toUpperCase();
+export const relTime = (v) => {
+  const mins = Math.round((Date.now() - new Date(v).getTime()) / 60000);
+  const rtf = new Intl.RelativeTimeFormat(locale(), { numeric: 'auto' });
+  if (Math.abs(mins) < 60) return rtf.format(-mins, 'minute');
+  if (Math.abs(mins) < 1440) return rtf.format(-Math.round(mins / 60), 'hour');
+  return rtf.format(-Math.round(mins / 1440), 'day');
+};

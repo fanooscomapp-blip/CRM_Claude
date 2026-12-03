@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, download } from '../lib/api.js';
 import { t, money, dateOnly, dateTime, SOURCES, sourceLabel } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
+import ImportModal from './ImportModal.jsx';
 
 export default function LeadsPage({ user, can }) {
   const [stages, setStages] = useState([]);
@@ -9,6 +10,7 @@ export default function LeadsPage({ user, can }) {
   const [leads, setLeads] = useState([]);
   const [filters, setFilters] = useState({ q: '', stage_id: '', owner_id: '', source: '' });
   const [editing, setEditing] = useState(null);
+  const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
   const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
 
@@ -43,6 +45,7 @@ export default function LeadsPage({ user, can }) {
         <div className="spacer" />
         <span className="muted">{leads.length} {t('leads.count')}</span>
         <button onClick={() => download('/leads/export.csv' + (query ? `?${query}` : ''), 'leads.csv').catch((e) => setError(e.message))}>{t('leads.export')}</button>
+        {can('leads.create') && <button onClick={() => setImporting(true)}>{t('imp.button')}</button>}
         {can('leads.create') && <button className="primary" onClick={() => setEditing({})}>{t('pipe.addLead')}</button>}
       </div>
       {error && <div className="error">{error}</div>}
@@ -55,8 +58,8 @@ export default function LeadsPage({ user, can }) {
           <tbody>
             {leads.map((l) => (
               <tr key={l.id} onClick={() => setEditing(l)}>
-                <td><strong>{l.name}</strong></td>
-                <td dir="ltr">{l.phone}</td>
+                <td><strong>{l.name}</strong>{l.title !== l.name && <div className="muted">{l.title}</div>}</td>
+                <td dir="ltr" className="num">{l.phone}</td>
                 <td>{l.company}</td>
                 <td><span className={`badge stage-${l.stage_kind}`}>{l.stage_name}</span></td>
                 <td>{l.owner_name || t('pipe.unassigned')}</td>
@@ -70,6 +73,7 @@ export default function LeadsPage({ user, can }) {
         </table>
         {leads.length === 0 && <p className="muted pad">{t('leads.empty')}</p>}
       </div>
+      {importing && <ImportModal stages={stages} users={users} user={user} can={can} onClose={() => setImporting(false)} onDone={load} />}
       {editing && (
         <LeadModal lead={editing} stages={stages} users={users} user={user} can={can}
           onClose={() => { setEditing(null); load(); }} onSaved={() => { setEditing(null); load(); }} />

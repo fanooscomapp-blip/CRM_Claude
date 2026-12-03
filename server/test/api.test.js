@@ -300,3 +300,92 @@ test('password: change, forgot + reset by emailed single-use link', async () => 
   assert.equal((await api('POST', '/api/auth/reset', { body: { token: resetToken, password: 'Another1234' } })).status, 400); // single use
   assert.equal((await login(email)).status, 200);
 });
+
+test('contacts: a known phone reuses the person; one contact can have several deals', async () => {
+  const token = await signup('c1');
+  const a = await api('POST', '/api/leads', { token, body: { name: 'Mona Khaled', phone: '+20 100 555-1234', company: 'Acme', value: 100 } });
+  const b = await api('POST', '/api/leads', { token, body: { name: 'Mona K.', phone: '0020 1005551234', title: 'Second deal', value: 50 } });
+  assert.equal(a.body.contact_reused, false);
+  assert.equal(b.body.contact_reused, true);
+  assert.equal(a.body.contact_id, b.body.contact_id);
+  const contacts = (await api('GET', '/api/contacts', { token })).body;
+  assert.equal(contacts.length, 1);
+  assert.deepEqual([contacts[0].name, contacts[0].phone, contacts[0].company, contacts[0].deals, contacts[0].open_value], ['Mona Khaled', '+201005551234', 'Acme', 2, 150]);
+  const leads = (await api('GET', `/api/leads?contact_id=${a.body.contact_id}`, { token })).body;
+  assert.deepEqual(leads.map((l) => l.title).sort(), ['Mona Khaled', 'Second deal']);
+  assert.equal(leads[0].contact_deals, 2);
+  // editing the person from one deal shows on the other
+  await api('PATCH', `/api/leads/${a.body.id}`, { token, body: { name: 'Mona Khaled Ali', email: 'mona@example.com' } });
+  assert.equal((await api('GET', `/api/leads?contact_id=${a.body.contact_id}`, { token })).body.every((l) => l.name === 'Mona Khaled Ali'), true);
+  // a second contact cannot take the same phone; a contact with deals cannot be deleted
+  const other = await api('POST', '/api/contacts', { token, body: { name: 'Someone', phone: '+201005559999' } });
+  assert.equal(other.status, 201);
+  assert.equal((await api('PATCH', `/api/contacts/${other.body.id}`, { token, body: { phone: '+201005551234' } })).status, 409);
+  assert.equal((await api('GET', '/api/contacts', { token })).body.length, 2); // the failed edit did not break the request
+  assert.equal((await api('DELETE', `/api/contacts/${a.body.contact_id}`, { token })).status, 409);
+  assert.equal((await api('DELETE', `/api/contacts/${other.body.id}`, { token })).status, 204);
+  assert.equal((await api('GET', '/api/companies', { token })).body[0].name, 'Acme');
+  // other companies see none of it and cannot attach deals to this contact
+  const outsider = await signup('c2');
+  assert.equal((await api('GET', '/api/contacts', { token: outsider })).body.length, 0);
+  assert.equal((await api('GET', `/api/contacts/${a.body.contact_id}`, { token: outsider })).status, 404);
+  assert.equal((await api('POST', '/api/leads', { token: outsider, body: { contact_id: a.body.contact_id } })).status, 400);
+  assert.equal((await api('PATCH', `/api/contacts/${a.body.contact_id}`, { token: outsider, body: { name: 'x' } })).status, 404);
+});
+
+test('contacts are hidden from agents unless the deal is theirs', async () => {
+  const admin = await signup('c3');
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const email = `contact-agent-${uniq}@example.com`;
+  const agentUser = await api('POST', '/api/users', { token: admin, body: { name: 'Agent', email, password, role_id: role } });
+  const agent = (await login(email)).body.token;
+  const hidden = await api('POST', '/api/leads', { token: admin, body: { name: 'Hidden', phone: '+201111111111' } });
+  await api('POST', '/api/leads', { token: admin, body: { name: 'Given', phone: '+201222222222', owner_id: agentUser.body.id } });
+  assert.deepEqual((await api('GET', '/api/contacts', { token: agent })).body.map((c) => c.name), ['Given']);
+  assert.equal((await api('GET', `/api/contacts/${hidden.body.contact_id}`, { token: agent })).status, 404);
+  // the assignment produced a notification for the agent, and only for the agent
+  const n = (await api('GET', '/api/notifications', { token: agent })).body;
+  assert.deepEqual([n.unread, n.items[0].type, n.items[0].title], [1, 'lead_assigned', 'Given']);
+  assert.equal((await api('GET', '/api/notifications', { token: admin })).body.unread, 0);
+  await api('POST', '/api/notifications/read', { token: agent });
+  assert.equal((await api('GET', '/api/notifications', { token: agent })).body.unread, 0);
+});
+
+test('task reminders become notifications once', async () => {
+  const { sendDueReminders } = await import('../src/lib/reminders.js');
+  const token = await signup('n1');
+  const soon = new Date(Date.now() + 5 * 60e3).toISOString();
+  const later = new Date(Date.now() + 3 * 3600e3).toISOString();
+  const t1 = await api('POST', '/api/tasks', { token, body: { title: 'Soon', due_at: soon } });
+  await api('POST', '/api/tasks', { token, body: { title: 'Later', due_at: later } });
+  await sendDueReminders(); await sendDueReminders();
+  let n = (await api('GET', '/api/notifications', { token })).body;
+  assert.deepEqual(n.items.map((i) => [i.type, i.title]), [['task_due', 'Soon']]);
+  // moving the task re-arms its reminder
+  await api('PATCH', `/api/tasks/${t1.body.id}`, { token, body: { due_at: new Date(Date.now() + 10 * 60e3).toISOString() } });
+  await sendDueReminders();
+  n = (await api('GET', '/api/notifications', { token })).body;
+  assert.equal(n.items.length, 2);
+});
+
+test('import: creates contacts and deals, skips duplicates and bad rows, respects the plan', async () => {
+  const plan = await api('POST', '/api/platform/plans', { token: platformToken,
+    body: { name: `Import ${uniq}`, max_users: null, max_leads: 4, features: { whatsapp: false, meta: false } } });
+  const token = await signup('i1', plan.body.id);
+  await api('POST', '/api/leads', { token, body: { name: 'Existing', phone: '+201000000001' } });
+  const res = await api('POST', '/api/leads/import', { token, body: { rows: [
+    { name: 'Dup', phone: '01000000001'.replace(/^0/, '+20') },
+    { name: '', phone: '+201000000002' },
+    { name: 'Ali', phone: '+201000000003', company: 'Nile Co', value: '1,500 EGP' },
+    { name: 'Sara', phone: '+201000000004', email: 'sara@example.com' },
+    { name: 'Omar', phone: '+201000000005' },
+    { name: 'Over', phone: '+201000000006' },
+  ] } });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.created, 3);
+  assert.deepEqual(res.body.skipped.map((s) => s.reason), ['duplicate', 'missing_name', 'plan_limit']);
+  const leads = (await api('GET', '/api/leads', { token })).body;
+  assert.equal(leads.length, 4);
+  const ali = leads.find((l) => l.name === 'Ali');
+  assert.deepEqual([ali.company, Number(ali.value), ali.source], ['Nile Co', 1500, 'import']);
+});

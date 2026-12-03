@@ -13,6 +13,7 @@ import userRoutes from './routes/users.js';
 import crmRoutes from './routes/crm.js';
 import webhookRoutes from './routes/webhooks.js';
 import platformRoutes from './routes/platform.js';
+import contactRoutes from './routes/contacts.js';
 
 export function createApp() {
   const app = express();
@@ -20,13 +21,13 @@ export function createApp() {
   app.use(helmet());
   if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin.split(',') }));
   // rawBody is kept so webhook signatures can be verified against the exact bytes Meta sent.
-  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
+  app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, skip: (req) => req.path === '/me' }), authRoutes);
   app.use('/api/platform', requirePlatform, platformRoutes);
-  app.use('/api', requireAuth, userRoutes, crmRoutes);
+  app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');

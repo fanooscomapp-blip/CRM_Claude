@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
-import { assertLeadSlot } from '../lib/limits.js';
+import { assertLeadSlot, tenantPlan } from '../lib/limits.js';
+import { findOrCreateContact, updateContact, normalizePhone, notify } from '../lib/contacts.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -61,33 +62,39 @@ router.delete('/stages/:id', requirePermission('pipeline.manage'), async (req, r
   }
 });
 
-// ---- Leads ----
+// ---- Leads (deals) ----
+// A lead is a deal in the pipeline; the person lives in contacts (see routes/contacts.js).
 // Users without leads.view_all only ever see and touch leads assigned to them.
 const scope = (req) => (req.can('leads.view_all') ? null : req.user.id);
 
-const leadFields = z.object({
-  name: z.string().trim().min(1).max(160),
-  phone: z.string().trim().max(40).nullish(),
-  email: z.string().trim().max(160).nullish(),
-  company: z.string().trim().max(160).nullish(),
+const text = (max) => z.string().trim().max(max).nullish();
+const contactFields = { name: z.string().trim().min(1).max(160), phone: text(40), email: text(160), company: text(160) };
+const dealFields = {
+  title: text(160),
   source: z.string().trim().min(1).max(40).optional(),
   value: z.coerce.number().min(0).max(1e11).optional(),
   expected_close: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
-  lost_reason: z.string().trim().max(300).nullish(),
+  lost_reason: text(300),
   stage_id: uuid.optional(),
   owner_id: uuid.nullish(),
-});
+};
 
-const LEAD_COLS = `l.id, l.name, l.phone, l.email, l.company, l.source, l.value, l.stage_id, l.owner_id,
+// `name` / `phone` / `email` / `company` come from the linked contact; `title` is the deal's own name.
+const LEAD_COLS = `l.id, l.name AS title, l.contact_id, c.name, c.phone, c.email, c.company_id, co.name AS company,
+  l.source, l.value, l.stage_id, l.owner_id,
   to_char(l.expected_close, 'YYYY-MM-DD') AS expected_close, l.lost_reason,
-  l.created_at, l.updated_at, u.name AS owner_name, s.name AS stage_name, s.kind AS stage_kind,
-  (SELECT min(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.done_at IS NULL) AS next_task_at`;
+  l.created_at, l.updated_at, l.stage_changed_at, u.name AS owner_name, s.name AS stage_name, s.kind AS stage_kind,
+  (SELECT min(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.done_at IS NULL) AS next_task_at,
+  (SELECT count(*)::int FROM leads l2 WHERE l2.contact_id = l.contact_id) AS contact_deals`;
+const LEAD_FROM = `leads l JOIN stages s ON s.id = l.stage_id JOIN contacts c ON c.id = l.contact_id
+  LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = l.owner_id`;
 
 const leadFilters = z.object({
   q: z.string().trim().max(80).optional(),
   stage_id: uuid.optional(),
   owner_id: z.union([uuid, z.literal('none')]).optional(),
   source: z.string().trim().max(40).optional(),
+  contact_id: uuid.optional(),
 });
 
 const listLeads = (req, limit) => {
@@ -95,14 +102,16 @@ const listLeads = (req, limit) => {
   // A restricted user is always pinned to their own leads, whatever owner filter they send.
   const owner = scope(req) || (f.owner_id && f.owner_id !== 'none' ? f.owner_id : null);
   return req.db((q) => q(
-    `SELECT ${LEAD_COLS} FROM leads l JOIN stages s ON s.id = l.stage_id LEFT JOIN users u ON u.id = l.owner_id
+    `SELECT ${LEAD_COLS} FROM ${LEAD_FROM}
       WHERE ($1::uuid IS NULL OR l.owner_id = $1)
         AND ($2::boolean IS NOT TRUE OR l.owner_id IS NULL)
-        AND ($3::text IS NULL OR l.name ILIKE '%' || $3 || '%' OR l.phone ILIKE '%' || $3 || '%' OR l.company ILIKE '%' || $3 || '%' OR l.email ILIKE '%' || $3 || '%')
+        AND ($3::text IS NULL OR c.name ILIKE '%' || $3 || '%' OR c.phone ILIKE '%' || $3 || '%' OR co.name ILIKE '%' || $3 || '%'
+             OR c.email ILIKE '%' || $3 || '%' OR l.name ILIKE '%' || $3 || '%')
         AND ($4::uuid IS NULL OR l.stage_id = $4)
         AND ($5::text IS NULL OR l.source = $5)
+        AND ($6::uuid IS NULL OR l.contact_id = $6)
       ORDER BY l.updated_at DESC LIMIT ${Number(limit)}`,
-    [owner, !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null]));
+    [owner, !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null, f.contact_id || null]));
 };
 
 router.get('/leads', async (req, res) => res.json((await listLeads(req, 1000)).rows));
@@ -115,36 +124,56 @@ const csvCell = (v) => {
 };
 router.get('/leads/export.csv', async (req, res) => {
   const { rows } = await listLeads(req, 20000);
-  const cols = ['name', 'phone', 'email', 'company', 'source', 'value', 'stage_name', 'owner_name', 'expected_close', 'lost_reason', 'created_at'];
+  const cols = ['name', 'phone', 'email', 'company', 'title', 'source', 'value', 'stage_name', 'owner_name', 'expected_close', 'lost_reason', 'created_at'];
   const lines = [cols.join(',')];
   for (const r of rows) {
     lines.push(cols.map((c) => csvCell(c === 'created_at' ? r[c].toISOString().slice(0, 10) : r[c])).join(','));
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="leads.csv"');
-  res.send('\uFEFF' + lines.join('\r\n'));
+  res.send('﻿' + lines.join('\r\n'));
 });
 
 const logActivity = (q, req, leadId, type, body) => q(
   'INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,$4,$5)',
   [req.user.tenant_id, leadId, req.user.id, type, body]);
 
+const firstStageSql = `(SELECT s.id FROM stages s JOIN pipelines p ON p.id = s.pipeline_id WHERE p.is_default ORDER BY s.position LIMIT 1)`;
+
+// Insert one deal for a contact (shared by single create and import).
+const insertLead = async (q, req, contactId, contactName, d, owner) => {
+  const { rows } = await q(
+    `INSERT INTO leads (tenant_id, contact_id, name, source, value, expected_close, owner_id, stage_id)
+     VALUES ($1,$2,$3,COALESCE($4,'manual'),COALESCE($5,0),$6,$7,COALESCE($8, ${firstStageSql})) RETURNING id`,
+    [req.user.tenant_id, contactId, (d.title || '').trim() || contactName, d.source ?? null, d.value ?? null,
+      d.expected_close ?? null, owner, d.stage_id ?? null]);
+  await logActivity(q, req, rows[0].id, 'created', '');
+  if (owner && owner !== req.user.id) await notify(q, req.user.tenant_id, owner, 'lead_assigned', contactName, { leadId: rows[0].id });
+  return rows[0].id;
+};
+
+// Create a deal either for an existing contact (contact_id) or from contact details; a known phone
+// number reuses that contact instead of creating a duplicate person.
 router.post('/leads', requirePermission('leads.create'), async (req, res) => {
-  const body = leadFields.parse(req.body);
+  const body = z.object({ ...contactFields, name: contactFields.name.optional(), contact_id: uuid.optional(), ...dealFields }).parse(req.body);
+  if (!body.contact_id && !body.name) throw new HttpError(400, 'Invalid input');
   // Only people who may assign can hand a new lead to someone else.
   const owner = req.can('leads.assign') && body.owner_id !== undefined ? body.owner_id : req.user.id;
   try {
     const row = await req.db(async (q) => {
       await assertLeadSlot(q);
-      const { rows } = await q(
-        `INSERT INTO leads (tenant_id, name, phone, email, company, source, value, expected_close, owner_id, stage_id)
-         VALUES ($1,$2,$3,$4,$5,COALESCE($6,'manual'),COALESCE($7,0),$8,$9,
-           COALESCE($10, (SELECT s.id FROM stages s JOIN pipelines p ON p.id = s.pipeline_id WHERE p.is_default ORDER BY s.position LIMIT 1)))
-         RETURNING id`,
-        [req.user.tenant_id, body.name, body.phone ?? null, body.email ?? null, body.company ?? null,
-          body.source ?? null, body.value ?? null, body.expected_close ?? null, owner, body.stage_id ?? null]);
-      await logActivity(q, req, rows[0].id, 'created', '');
-      return rows[0];
+      let contact;
+      if (body.contact_id) {
+        const c = (await q('SELECT id, name FROM contacts WHERE id = $1', [body.contact_id])).rows[0];
+        if (!c) throw new HttpError(400, 'Unknown contact');
+        contact = { id: c.id, name: c.name, reused: true };
+      } else {
+        const r = await findOrCreateContact(q, req, body);
+        const name = r.reused ? (await q('SELECT name FROM contacts WHERE id = $1', [r.id])).rows[0].name : body.name;
+        contact = { ...r, name };
+      }
+      const id = await insertLead(q, req, contact.id, contact.name, body, owner);
+      return { id, contact_id: contact.id, contact_reused: contact.reused };
     });
     res.status(201).json(row);
   } catch (err) {
@@ -153,27 +182,74 @@ router.post('/leads', requirePermission('leads.create'), async (req, res) => {
   }
 });
 
+// Bulk import (the client parses the file and sends rows). Rows whose phone already has an open deal are skipped.
+router.post('/leads/import', requirePermission('leads.create'), async (req, res) => {
+  const body = z.object({
+    rows: z.array(z.object({
+      name: z.string().max(160).nullish(), phone: z.string().max(60).nullish(), email: z.string().max(160).nullish(),
+      company: z.string().max(160).nullish(), title: z.string().max(160).nullish(), source: z.string().max(40).nullish(),
+      value: z.union([z.string().max(40), z.number()]).nullish(),
+    })).min(1).max(2000),
+    stage_id: uuid.optional(),
+    owner_id: uuid.nullish(),
+  }).parse(req.body);
+  const owner = req.can('leads.assign') && body.owner_id !== undefined ? body.owner_id : req.user.id;
+  try {
+    const result = await req.db(async (q) => {
+      const plan = await tenantPlan(q);
+      let room = Infinity;
+      if (plan.max_leads != null) room = plan.max_leads - (await q('SELECT count(*)::int AS n FROM leads')).rows[0].n;
+      const out = { created: 0, skipped: [] };
+      for (const [i, r] of body.rows.entries()) {
+        const name = (r.name || '').trim();
+        const skip = (reason) => out.skipped.push({ row: i + 1, name, reason });
+        if (!name) { skip('missing_name'); continue; }
+        if (room <= 0) { skip('plan_limit'); continue; }
+        const phone = normalizePhone(r.phone);
+        if (phone) {
+          const dup = await q(
+            `SELECT 1 FROM leads l JOIN contacts c ON c.id = l.contact_id JOIN stages s ON s.id = l.stage_id
+              WHERE c.phone = $1 AND s.kind = 'open' LIMIT 1`, [phone]);
+          if (dup.rowCount) { skip('duplicate'); continue; }
+        }
+        const value = Number(String(r.value ?? '').replace(/[^0-9.]/g, '')) || 0;
+        const contact = await findOrCreateContact(q, req, { name, phone, email: r.email, company: r.company });
+        await insertLead(q, req, contact.id, name, { title: r.title, source: (r.source || '').trim() || 'import', value, stage_id: body.stage_id }, owner);
+        out.created += 1; room -= 1;
+      }
+      return out;
+    });
+    res.json(result);
+  } catch (err) {
+    if (err.code === '23503') throw new HttpError(400, 'Unknown stage or owner');
+    throw err;
+  }
+});
+
 router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const body = leadFields.partial().parse(req.body);
+  const body = z.object({ ...contactFields, ...dealFields }).partial().parse(req.body);
   if (body.owner_id !== undefined && !req.can('leads.assign')) throw new HttpError(403, 'Forbidden');
   const sets = []; const params = [id];
-  for (const [k, v] of Object.entries(body)) {
-    if (v === undefined) continue;
-    params.push(v); sets.push(`${k} = $${params.length}`);
-  }
-  if (!sets.length) throw new HttpError(400, 'Nothing to update');
+  const add = (col, v) => { params.push(v); sets.push(`${col} = $${params.length}`); };
+  for (const k of ['source', 'value', 'expected_close', 'lost_reason', 'stage_id', 'owner_id']) if (body[k] !== undefined) add(k, body[k]);
+  if (body.title !== undefined && (body.title || '').trim()) add('name', body.title.trim());
+  const contactEdit = {};
+  for (const k of ['name', 'phone', 'email', 'company']) if (body[k] !== undefined) contactEdit[k] = body[k];
+  if (!sets.length && !Object.keys(contactEdit).length) throw new HttpError(400, 'Nothing to update');
   try {
     await req.db(async (q) => {
       const cur = (await q(
-        `SELECT l.stage_id, l.owner_id, s.name AS stage_name, u.name AS owner_name
-           FROM leads l JOIN stages s ON s.id = l.stage_id LEFT JOIN users u ON u.id = l.owner_id
+        `SELECT l.stage_id, l.owner_id, l.contact_id, c.name AS contact_name, s.name AS stage_name, u.name AS owner_name
+           FROM leads l JOIN stages s ON s.id = l.stage_id JOIN contacts c ON c.id = l.contact_id LEFT JOIN users u ON u.id = l.owner_id
           WHERE l.id = $1 AND ($2::uuid IS NULL OR l.owner_id = $2) FOR UPDATE OF l`, [id, scope(req)])).rows[0];
       if (!cur) throw notFound();
       const stageChanged = body.stage_id !== undefined && body.stage_id !== cur.stage_id;
       const ownerChanged = body.owner_id !== undefined && (body.owner_id ?? null) !== cur.owner_id;
       if (stageChanged) sets.push('stage_changed_at = now()');
-      await q(`UPDATE leads SET ${sets.join(', ')}, updated_at = now() WHERE id = $1`, params);
+      sets.push('updated_at = now()');
+      await q(`UPDATE leads SET ${sets.join(', ')} WHERE id = $1`, params);
+      await updateContact(q, req, cur.contact_id, contactEdit);
       // Automatic history: who moved the lead between stages / reassigned it, and when.
       if (stageChanged) {
         const to = (await q('SELECT name FROM stages WHERE id = $1', [body.stage_id])).rows[0];
@@ -182,6 +258,9 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
       if (ownerChanged) {
         const to = body.owner_id ? (await q('SELECT name FROM users WHERE id = $1', [body.owner_id])).rows[0] : null;
         await logActivity(q, req, id, 'owner_change', `${cur.owner_name || '—'} → ${to?.name || '—'}`);
+        if (body.owner_id && body.owner_id !== req.user.id) {
+          await notify(q, req.user.tenant_id, body.owner_id, 'lead_assigned', body.name || cur.contact_name, { leadId: id });
+        }
       }
     });
     res.json({ id });
@@ -239,7 +318,7 @@ const taskFields = z.object({
 });
 
 const TASK_COLS = `t.id, t.type, t.title, t.notes, t.due_at, t.duration_min, t.done_at, t.lead_id, t.assigned_to,
-  l.name AS lead_name, u.name AS assignee_name`;
+  c.name AS lead_name, u.name AS assignee_name`;
 
 router.get('/tasks', async (req, res) => {
   const f = z.object({
@@ -251,7 +330,7 @@ router.get('/tasks', async (req, res) => {
   }).parse(req.query);
   const assignee = scope(req) || f.assigned_to || null;
   const { rows } = await req.db((q) => q(
-    `SELECT ${TASK_COLS} FROM tasks t LEFT JOIN leads l ON l.id = t.lead_id JOIN users u ON u.id = t.assigned_to
+    `SELECT ${TASK_COLS} FROM tasks t LEFT JOIN leads l ON l.id = t.lead_id LEFT JOIN contacts c ON c.id = l.contact_id JOIN users u ON u.id = t.assigned_to
       WHERE ($1::uuid IS NULL OR t.assigned_to = $1)
         AND ($2::timestamptz IS NULL OR t.due_at >= $2) AND ($3::timestamptz IS NULL OR t.due_at < $3)
         AND ($4::text = 'all' OR ($4 = 'open' AND t.done_at IS NULL) OR ($4 = 'done' AND t.done_at IS NOT NULL))
@@ -266,11 +345,15 @@ router.post('/tasks', async (req, res) => {
   try {
     const row = await req.db(async (q) => {
       if (body.lead_id) await visibleLead(q, req, body.lead_id);
-      return (await q(
+      const created = (await q(
         `INSERT INTO tasks (tenant_id, lead_id, assigned_to, created_by, type, title, notes, due_at, duration_min)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
         [req.user.tenant_id, body.lead_id ?? null, assignee, req.user.id, body.type, body.title, body.notes ?? null,
           body.due_at, body.duration_min ?? null])).rows[0];
+      if (assignee !== req.user.id) {
+        await notify(q, req.user.tenant_id, assignee, 'task_assigned', body.title, { taskId: created.id, leadId: body.lead_id ?? null, dueAt: body.due_at });
+      }
+      return created;
     });
     res.status(201).json(row);
   } catch (err) {
@@ -289,11 +372,17 @@ router.patch('/tasks/:id', async (req, res) => {
     if (body[k] !== undefined) add(`${k} = ?`, body[k]);
   }
   if (body.done !== undefined) sets.push(body.done ? 'done_at = COALESCE(done_at, now())' : 'done_at = NULL');
+  if (body.due_at !== undefined) sets.push('reminded_at = NULL'); // a moved task reminds again
   if (!sets.length) throw new HttpError(400, 'Nothing to update');
   try {
     const row = await req.db(async (q) => {
       if (body.lead_id) await visibleLead(q, req, body.lead_id);
-      return (await q(`UPDATE tasks SET ${sets.join(', ')} WHERE id = $1 AND ($2::uuid IS NULL OR assigned_to = $2) RETURNING id`, params)).rows[0];
+      const before = body.assigned_to ? (await q('SELECT assigned_to FROM tasks WHERE id = $1', [id])).rows[0] : null;
+      const updated = (await q(`UPDATE tasks SET ${sets.join(', ')} WHERE id = $1 AND ($2::uuid IS NULL OR assigned_to = $2) RETURNING id, title, due_at, lead_id`, params)).rows[0];
+      if (updated && before && body.assigned_to !== before.assigned_to && body.assigned_to !== req.user.id) {
+        await notify(q, req.user.tenant_id, body.assigned_to, 'task_assigned', updated.title, { taskId: id, leadId: updated.lead_id, dueAt: updated.due_at });
+      }
+      return updated;
     });
     if (!row) throw notFound();
     res.json(row);
@@ -308,6 +397,22 @@ router.delete('/tasks/:id', async (req, res) => {
   const r = await req.db((q) => q('DELETE FROM tasks WHERE id = $1 AND ($2::uuid IS NULL OR assigned_to = $2)', [id, scope(req)]));
   if (!r.rowCount) throw notFound();
   res.status(204).end();
+});
+
+// ---- Notifications (always personal) ----
+router.get('/notifications', async (req, res) => {
+  const data = await req.db(async (q) => ({
+    unread: (await q('SELECT count(*)::int AS n FROM notifications WHERE user_id = $1 AND read_at IS NULL', [req.user.id])).rows[0].n,
+    items: (await q(
+      `SELECT id, type, title, due_at, lead_id, task_id, read_at, created_at FROM notifications
+        WHERE user_id = $1 ORDER BY created_at DESC LIMIT 30`, [req.user.id])).rows,
+  }));
+  res.json(data);
+});
+
+router.post('/notifications/read', async (req, res) => {
+  await req.db((q) => q('UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL', [req.user.id]));
+  res.json({ ok: true });
 });
 
 // ---- Dashboard ----

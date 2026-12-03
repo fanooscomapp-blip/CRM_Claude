@@ -12,7 +12,10 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
     name: lead.name || '', phone: lead.phone || '', email: lead.email || '', company: lead.company || '',
     value: lead.value || 0, stage_id: lead.stage_id || stages[0]?.id, owner_id: lead.id ? (lead.owner_id || '') : user.id,
     source: lead.source || 'manual', expected_close: lead.expected_close || '', lost_reason: lead.lost_reason || '',
+    title: lead.title && lead.title !== lead.name ? lead.title : '',
   });
+  const [siblings, setSiblings] = useState([]);
+  const fixedContact = isNew && lead.contact_id; // "new deal" started from a contact
   const [activities, setActivities] = useState([]);
   const [tasks, setTasks] = useState([]);
   const [entry, setEntry] = useState({ type: 'note', body: '' });
@@ -26,6 +29,9 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
   const loadSide = () => Promise.all([
     api(`/leads/${lead.id}/activities`).then(setActivities),
     api(`/tasks?lead_id=${lead.id}`).then(setTasks),
+    lead.contact_deals > 1
+      ? api(`/leads?contact_id=${lead.contact_id}`).then((all) => setSiblings(all.filter((l) => l.id !== lead.id)))
+      : Promise.resolve(),
   ]).catch((err) => setError(err.message));
   useEffect(() => { if (!isNew) loadSide(); }, []);
 
@@ -33,8 +39,11 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
     e.preventDefault();
     const body = { ...form, value: Number(form.value) || 0, expected_close: form.expected_close || null, lost_reason: isLost ? (form.lost_reason || null) : null };
     if (can('leads.assign')) body.owner_id = form.owner_id || null; else delete body.owner_id;
+    if (fixedContact) { body.contact_id = lead.contact_id; for (const k of ['name', 'phone', 'email', 'company']) delete body[k]; }
+    if (!isNew && !body.title) body.title = form.name;
     try {
-      await api(isNew ? '/leads' : `/leads/${lead.id}`, { method: isNew ? 'POST' : 'PATCH', body });
+      const res = await api(isNew ? '/leads' : `/leads/${lead.id}`, { method: isNew ? 'POST' : 'PATCH', body });
+      if (isNew && res.contact_reused && !fixedContact) window.alert(t('lead.reused'));
       onSaved();
     } catch (err) { setError(err.message); }
   };
@@ -59,13 +68,20 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
           <form onSubmit={save}>
             <h2>{isNew ? t('lead.new') : lead.name}</h2>
             <fieldset disabled={!editable}>
-              <label>{t('lead.name')}<input value={form.name} onChange={set('name')} required /></label>
+              <div className="form-section">{t('lead.contact')}</div>
+              <label>{t('lead.name')}<input value={form.name} onChange={set('name')} required disabled={Boolean(fixedContact)} /></label>
+              {!fixedContact && (
+                <>
+                  <div className="row">
+                    <label>{t('lead.phone')}<input dir="ltr" value={form.phone} onChange={set('phone')} /></label>
+                    <label>{t('lead.email')}<input dir="ltr" value={form.email} onChange={set('email')} /></label>
+                  </div>
+                  <label>{t('lead.company')}<input value={form.company} onChange={set('company')} /></label>
+                </>
+              )}
+              <div className="form-section">{t('lead.deal')}</div>
               <div className="row">
-                <label>{t('lead.phone')}<input dir="ltr" value={form.phone} onChange={set('phone')} /></label>
-                <label>{t('lead.email')}<input dir="ltr" value={form.email} onChange={set('email')} /></label>
-              </div>
-              <div className="row">
-                <label>{t('lead.company')}<input value={form.company} onChange={set('company')} /></label>
+                <label>{t('lead.title')}<input value={form.title} onChange={set('title')} /></label>
                 <label>{t('lead.value')}<input type="number" min="0" dir="ltr" value={form.value} onChange={set('value')} /></label>
               </div>
               <div className="row">
@@ -102,6 +118,11 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
 
           {!isNew && (
             <div className="lead-side">
+              {siblings.length > 0 && (
+                <div className="siblings">
+                  {t('lead.otherDeals')} {siblings.map((d) => <span key={d.id} className={`badge stage-${d.stage_kind}`}>{d.title} · {d.stage_name}</span>)}
+                </div>
+              )}
               <div className="side-head">
                 <h3>{t('lead.tasks')}</h3>
                 <button type="button" onClick={() => setTaskEditing({})}>{t('task.add')}</button>

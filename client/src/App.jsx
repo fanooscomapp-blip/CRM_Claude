@@ -1,22 +1,25 @@
 import { useEffect, useState } from 'react';
 import { api, getToken, setToken } from './lib/api.js';
-import { t, getLang, setLang, roleLabel } from './lib/i18n.js';
+import { t, getLang, setLang, roleLabel, initials } from './lib/i18n.js';
+import Icon from './lib/icons.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import PipelinePage from './pages/PipelinePage.jsx';
 import LeadsPage from './pages/LeadsPage.jsx';
+import ContactsPage from './pages/ContactsPage.jsx';
 import TasksPage from './pages/TasksPage.jsx';
 import TeamPage from './pages/TeamPage.jsx';
 import PlatformPage from './pages/PlatformPage.jsx';
 import ChangePasswordModal from './pages/ChangePasswordModal.jsx';
+import NotificationsBell from './pages/NotificationsBell.jsx';
 
-const TABS = ['dashboard', 'pipeline', 'leads', 'tasks', 'team'];
+const TABS = ['dashboard', 'pipeline', 'leads', 'contacts', 'tasks', 'team'];
 const resetTokenFromUrl = () => new URLSearchParams(window.location.search).get('reset');
 
 export default function App() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(Boolean(getToken()) && !resetTokenFromUrl());
-  const [tab, setTab] = useState('dashboard');
+  const [tab, setTab] = useState('pipeline');
   const [lang, setLangState] = useState(getLang());
   const [changingPassword, setChangingPassword] = useState(false);
   const [resetToken, setResetToken] = useState(resetTokenFromUrl());
@@ -42,26 +45,40 @@ export default function App() {
     dashboard: <DashboardPage user={user} can={can} goTo={setTab} />,
     pipeline: <PipelinePage user={user} can={can} />,
     leads: <LeadsPage user={user} can={can} />,
+    contacts: <ContactsPage user={user} can={can} />,
     tasks: <TasksPage user={user} can={can} />,
     team: <TeamPage user={user} can={can} />,
   };
   return (
     <div className="shell" key={lang}>
-      <header className="topbar">
+      <aside className="sidebar">
         <div className="brand">{user.platform ? t('plat.title') : user.tenant.name}</div>
         <nav>
           {!user.platform && TABS.map((k) => (
-            <button key={k} className={tab === k ? 'tab active' : 'tab'} onClick={() => setTab(k)}>{t(`nav.${k}`)}</button>
+            <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => setTab(k)}>
+              <Icon name={k} /><span>{t(`nav.${k}`)}</span>
+            </button>
           ))}
         </nav>
-        <div className="who">
-          <span>{user.name}{user.platform ? '' : ` · ${roleLabel(user.role)}`}</span>
-          {!user.platform && <button className="link" onClick={() => setChangingPassword(true)}>{t('acct.changePassword')}</button>}
-          {langButton}
-          <button className="link" onClick={logout}>{t('app.logout')}</button>
+        <div className="side-foot">
+          <div className="me">
+            <span className="avatar">{initials(user.name)}</span>
+            <span className="me-text"><strong>{user.name}</strong><small>{user.platform ? user.email : roleLabel(user.role)}</small></span>
+          </div>
+          <div className="side-links">
+            {!user.platform && <button className="link" onClick={() => setChangingPassword(true)}>{t('acct.changePassword')}</button>}
+            {langButton}
+            <button className="link" onClick={logout}>{t('app.logout')}</button>
+          </div>
         </div>
-      </header>
-      <main>{user.platform ? <PlatformPage /> : pages[tab]}</main>
+      </aside>
+      <div className="main">
+        <header className="pagebar">
+          <h1>{user.platform ? t('plat.title') : t(`nav.${tab}`)}</h1>
+          {!user.platform && <NotificationsBell goTo={setTab} />}
+        </header>
+        <main>{user.platform ? <PlatformPage /> : pages[tab]}</main>
+      </div>
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
     </div>
   );

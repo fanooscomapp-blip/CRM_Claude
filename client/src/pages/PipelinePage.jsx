@@ -1,75 +1,132 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t, money, dateTime } from '../lib/i18n.js';
+import { t, money, dateTime, sourceLabel, initials } from '../lib/i18n.js';
+import Icon from '../lib/icons.jsx';
 import LeadModal from './LeadModal.jsx';
 import StagesModal from './StagesModal.jsx';
+
+// Open stages walk through a graded palette; won and lost keep fixed colours.
+const STAGE_HUES = ['#56708F', '#3D7F96', '#2B8C8C', '#3A9477', '#6B9645', '#A08A2C', '#B0722E'];
+const stageColor = (stage, openIndex) => (stage.kind === 'won' ? '#1E7A46' : stage.kind === 'lost' ? '#B3372B' : STAGE_HUES[openIndex % STAGE_HUES.length]);
+const daysIn = (v) => Math.max(0, Math.floor((Date.now() - new Date(v).getTime()) / 86400000));
 
 export default function PipelinePage({ user, can }) {
   const [stages, setStages] = useState([]);
   const [leads, setLeads] = useState([]);
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
-  const [editing, setEditing] = useState(null); // lead object, or {} for a new one
+  const [owner, setOwner] = useState('');
+  const [editing, setEditing] = useState(null); // lead object, or { stage_id } for a new one
   const [managing, setManaging] = useState(false);
   const [dragId, setDragId] = useState(null);
+  const [overStage, setOverStage] = useState(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
+    const p = new URLSearchParams();
+    if (search) p.set('q', search);
+    if (owner) p.set('owner_id', owner);
     try {
-      const [p, l, u] = await Promise.all([
-        api('/pipeline'), api('/leads' + (search ? `?q=${encodeURIComponent(search)}` : '')), api('/users'),
-      ]);
-      setStages(p.stages); setLeads(l); setUsers(u); setError('');
+      const [pl, l, u] = await Promise.all([api('/pipeline'), api(`/leads?${p}`), api('/users')]);
+      setStages(pl.stages); setLeads(l); setUsers(u); setError('');
     } catch (err) { setError(err.message); }
-  }, [search]);
+  }, [search, owner]);
   useEffect(() => { const timer = setTimeout(load, search ? 300 : 0); return () => clearTimeout(timer); }, [load, search]);
 
   const moveTo = async (stageId) => {
     const lead = leads.find((l) => l.id === dragId);
-    setDragId(null);
+    setDragId(null); setOverStage(null);
     if (!lead || lead.stage_id === stageId) return;
-    setLeads(leads.map((l) => (l.id === lead.id ? { ...l, stage_id: stageId } : l)));
+    setLeads(leads.map((l) => (l.id === lead.id ? { ...l, stage_id: stageId, stage_changed_at: new Date().toISOString() } : l)));
     try { await api(`/leads/${lead.id}`, { method: 'PATCH', body: { stage_id: stageId } }); }
     catch (err) { setError(err.message); load(); }
   };
 
+  const kindOf = Object.fromEntries(stages.map((s) => [s.id, s.kind]));
+  const sum = (list) => list.reduce((n, l) => n + Number(l.value), 0);
+  const open = leads.filter((l) => kindOf[l.stage_id] === 'open');
+  const won = leads.filter((l) => kindOf[l.stage_id] === 'won');
+  const noStep = open.filter((l) => !l.next_task_at).length;
   const now = Date.now();
+  let openIndex = -1;
+
   return (
     <>
       <div className="toolbar">
         <input className="search" placeholder={t('pipe.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
+        {can('leads.view_all') && (
+          <select className="filter" value={owner} onChange={(e) => setOwner(e.target.value)}>
+            <option value="">{t('pipe.allOwners')}</option>
+            {users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        )}
+        <div className="pipe-stats">
+          <span><b>{open.length}</b> {t('pipe.openDeals')}</span>
+          <span><b>{money(sum(open))}</b> {t('pipe.openValue')}</span>
+          <span className="good"><b>{money(sum(won))}</b> {t('pipe.wonValue')}</span>
+          {noStep > 0 && <span className="warn"><b>{noStep}</b> {t('pipe.noNextStep')}</span>}
+        </div>
         <div className="spacer" />
         {can('pipeline.manage') && <button onClick={() => setManaging(true)}>{t('pipe.manageStages')}</button>}
         {can('leads.create') && <button className="primary" onClick={() => setEditing({})}>{t('pipe.addLead')}</button>}
       </div>
       {error && <div className="error">{error}</div>}
+
       <div className="board">
         {stages.map((stage) => {
+          if (stage.kind === 'open') openIndex += 1;
+          const color = stageColor(stage, openIndex);
           const items = leads.filter((l) => l.stage_id === stage.id);
           return (
-            <section key={stage.id} className={`column kind-${stage.kind}`}
-              onDragOver={(e) => can('leads.edit') && e.preventDefault()} onDrop={() => moveTo(stage.id)}>
-              <header>
-                <strong>{stage.name}</strong>
-                <span className="muted">{items.length} · {money(items.reduce((s, l) => s + Number(l.value), 0))}</span>
+            <section key={stage.id} className={`column ${overStage === stage.id ? 'over' : ''}`} style={{ '--stage': color }}
+              onDragOver={(e) => { if (can('leads.edit') && dragId) { e.preventDefault(); setOverStage(stage.id); } }}
+              onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOverStage(null); }}
+              onDrop={() => moveTo(stage.id)}>
+              <header className="stage-head">
+                <span className="stage-name">{stage.name}</span>
+                <span className="stage-count">{items.length}</span>
               </header>
-              {items.map((lead) => (
-                <article key={lead.id} className="lead" draggable={can('leads.edit')}
-                  onDragStart={() => setDragId(lead.id)} onClick={() => setEditing(lead)}>
-                  <div className="lead-name">{lead.name}</div>
-                  {lead.company && <div className="muted">{lead.company}</div>}
-                  {lead.phone && <div className="muted" dir="ltr">{lead.phone}</div>}
-                  {stage.kind === 'open' && (
-                    <div className={`next-task ${!lead.next_task_at ? 'none' : new Date(lead.next_task_at) < now ? 'late' : ''}`}>
-                      {lead.next_task_at ? dateTime(lead.next_task_at) : t('pipe.noTask')}
-                    </div>
-                  )}
-                  <div className="lead-foot">
-                    <span>{lead.owner_name || t('pipe.unassigned')}</span>
-                    {Number(lead.value) > 0 && <span>{money(lead.value)}</span>}
-                  </div>
-                </article>
-              ))}
+              <div className="stage-sub">
+                <span>{money(sum(items))}</span>
+                {can('leads.create') && (
+                  <button className="add-here" title={t('pipe.addHere')} aria-label={t('pipe.addHere')} onClick={() => setEditing({ stage_id: stage.id })}>
+                    <Icon name="plus" size={15} />
+                  </button>
+                )}
+              </div>
+              <div className="cards">
+                {items.length === 0 && <div className="empty-col">{t('pipe.emptyColumn')}</div>}
+                {items.map((lead) => {
+                  const state = stage.kind !== 'open' ? 'closed' : !lead.next_task_at ? 'none' : new Date(lead.next_task_at) < now ? 'late' : 'ok';
+                  const sub = [lead.title !== lead.name ? lead.title : null, lead.company].filter(Boolean).join(' · ');
+                  return (
+                    <article key={lead.id} className={`deal state-${state} ${dragId === lead.id ? 'dragging' : ''}`} draggable={can('leads.edit')}
+                      onDragStart={() => setDragId(lead.id)} onDragEnd={() => { setDragId(null); setOverStage(null); }} onClick={() => setEditing(lead)}>
+                      <div className="deal-top">
+                        <span className="deal-name">{lead.name}</span>
+                        {Number(lead.value) > 0 && <span className="deal-value">{money(lead.value)}</span>}
+                      </div>
+                      {sub && <div className="deal-sub">{sub}</div>}
+                      {state !== 'closed' && (
+                        <div className="deal-step">
+                          <Icon name="clock" size={14} />
+                          <span>{state === 'none' ? t('pipe.noNextStep') : `${state === 'late' ? `${t('pipe.late')} · ` : ''}${dateTime(lead.next_task_at)}`}</span>
+                        </div>
+                      )}
+                      <div className="deal-foot">
+                        <span className="owner">
+                          <span className={`avatar small ${lead.owner_name ? '' : 'empty'}`}>{lead.owner_name ? initials(lead.owner_name) : '–'}</span>
+                          {lead.owner_name || t('pipe.unassigned')}
+                        </span>
+                        <span className="deal-meta">
+                          <span className="chip">{sourceLabel(lead.source)}</span>
+                          {daysIn(lead.stage_changed_at) > 0 && <span className="age" title={dateTime(lead.stage_changed_at)}>{daysIn(lead.stage_changed_at)} {t('pipe.day')}</span>}
+                        </span>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
             </section>
           );
         })}
