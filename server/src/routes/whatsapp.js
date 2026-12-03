@@ -92,6 +92,7 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
     phone_number_id: z.string().regex(/^\d{5,25}$/).optional(),
     business_id: z.string().regex(/^\d{5,25}$/).optional(),
     coexistence: z.boolean().default(false),
+    page_url: z.string().url().max(500).optional(), // where the sign-in window was opened from
   }).parse(req.body);
   const meta = await getMeta();
   if (!meta.appId || !meta.appSecret) throw new HttpError(400, 'The Meta app is not configured');
@@ -101,7 +102,28 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
   });
 
   // 1. Swap the short-lived code for this business's own access token.
-  const exchanged = await graph(`oauth/access_token?client_id=${encodeURIComponent(meta.appId)}&client_secret=${encodeURIComponent(meta.appSecret)}&code=${encodeURIComponent(b.code)}`, { token: '' });
+  // A code issued through Meta's JavaScript SDK is tied to a redirect address the SDK chose and does not report.
+  // Meta's guide shows the exchange without one, but in practice it is sometimes refused (error 100 / 36008),
+  // so the usual forms are tried in turn. Only that specific refusal moves on to the next form.
+  const candidates = [undefined, ''];
+  if (b.page_url) {
+    const u = new URL(b.page_url);
+    for (const c of [`${u.origin}${u.pathname}`, `${u.origin}/`, u.origin]) if (!candidates.includes(c)) candidates.push(c);
+  }
+  let exchanged = null; let lastError = null;
+  for (const redirect of candidates) {
+    const qs = new URLSearchParams({ client_id: meta.appId, client_secret: meta.appSecret, code: b.code });
+    if (redirect !== undefined) qs.set('redirect_uri', redirect);
+    try {
+      exchanged = await graph(`oauth/access_token?${qs}`, { token: '' });
+      console.log(`whatsapp signup: code accepted with redirect_uri ${redirect === undefined ? '(none)' : JSON.stringify(redirect)}`);
+      break;
+    } catch (err) {
+      lastError = err;
+      if (Number(err.graph?.error_subcode) !== 36008) break;
+    }
+  }
+  if (!exchanged) throw lastError;
   const token = exchanged.access_token;
   if (!token) throw new HttpError(400, 'WhatsApp: no access token was returned');
 

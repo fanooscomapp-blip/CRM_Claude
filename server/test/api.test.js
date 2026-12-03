@@ -21,6 +21,8 @@ const graphStub = http.createServer((req, res) => {
     graphCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: raw ? JSON.parse(raw) : null });
     res.setHeader('content-type', 'application/json');
     if (graphFail || req.headers.authorization === 'Bearer bad-token-0000000000000000') { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: graphFail || 'Invalid OAuth access token' } })); }
+    // "strict" codes are only accepted with the page address as redirect_uri, like Meta's 36008 behaviour
+    if (req.url.startsWith('/oauth/access_token') && req.url.includes('code=strict') && !req.url.includes('redirect_uri=https%3A%2F%2Fcrm.test%2F')) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'Error validating verification code. Please make sure your redirect_uri is identical', code: 100, error_subcode: 36008 } })); }
     if (req.url.startsWith('/oauth/access_token')) { if (!req.url.includes('client_secret=meta-secret') || req.url.includes('code=bad')) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'This authorization code has expired' } })); } return res.end(JSON.stringify({ access_token: 'business-token-abcdefghijklmnop' })); }
     if (req.url.startsWith('/debug_token')) return res.end(JSON.stringify({ data: { granular_scopes: [{ scope: 'whatsapp_business_management', target_ids: ['7700000001'] }] } }));
     if (req.url.includes('/phone_numbers')) return res.end(JSON.stringify({ data: [{ id: '4400110011', display_phone_number: '+20 100 000 0000' }] }));
@@ -850,6 +852,17 @@ test('embedded signup: coexistence connects the app number, syncs contacts and h
   assert.deepEqual([again.status, again.body.mode], [200, 'coexistence']);
   const dbg = graphCalls.slice(before).find((c) => c.url.startsWith('/debug_token'));
   assert.equal(dbg.auth, 'Bearer 1652411409955755|meta-secret');
+
+  // a code that Meta only accepts with the page address is retried with the usual redirect_uri forms
+  const b4 = graphCalls.length;
+  const strict = await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'strict-code-123456', waba_id: '7700000001', page_url: 'https://crm.test/' } });
+  assert.equal(strict.status, 200);
+  const tries = graphCalls.slice(b4).filter((c) => c.url.startsWith('/oauth/access_token')).map((c) => new URL(`http://x${c.url}`).searchParams.get('redirect_uri'));
+  assert.deepEqual(tries, [null, '', 'https://crm.test/']);
+  // any other refusal (e.g. an expired code) stops at the first attempt
+  const b5 = graphCalls.length;
+  await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'bad-code-0000', waba_id: '7700000001', page_url: 'https://crm.test/' } });
+  assert.equal(graphCalls.slice(b5).filter((c) => c.url.startsWith('/oauth/access_token')).length, 1);
 
   // contacts from the phone app
   await hook('smb_app_state_sync', { state_sync: [{ type: 'contact', action: 'add', contact: { full_name: 'Hany Saad', phone_number: '201500000001' } }, { type: 'contact', action: 'add', contact: { phone_number: '201500000002' } }] });

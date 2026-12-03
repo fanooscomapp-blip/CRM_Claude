@@ -37,7 +37,9 @@ export async function graph(path, { token, method = 'GET', body } = {}) {
   if (!res.ok) {
     // Keep Meta's own reason in the log (never the token: only the path before the query string).
     console.warn(`graph ${method} ${path.split('?')[0]} -> ${res.status}: ${JSON.stringify(data?.error || data).slice(0, 400)}`);
-    throw new HttpError(400, `WhatsApp: ${data?.error?.message || `request failed (${res.status})`}`.slice(0, 300));
+    const failure = new HttpError(400, `WhatsApp: ${data?.error?.message || `request failed (${res.status})`}`.slice(0, 300));
+    failure.graph = data?.error || null; // lets callers react to a specific Meta error code
+    throw failure;
   }
   return data;
 }

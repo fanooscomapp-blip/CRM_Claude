@@ -41,7 +41,7 @@ function WhatsAppCard({ can }) {
       setMsg({ ok: true, text: t('es.waiting') });
       const result = await runEmbeddedSignup(signup, (status) => { if (status === 'finishing') setMsg({ ok: true, text: t('es.connecting') }); });
       setMsg({ ok: true, text: t('es.connecting') });
-      const r = await api('/whatsapp/embedded-signup', { method: 'POST', body: result });
+      const r = await api('/whatsapp/embedded-signup', { method: 'POST', body: { ...result, page_url: window.location.origin + window.location.pathname } });
       setMsg(r.sync_error ? { ok: false, text: `${t('es.syncWarn')} ${r.sync_error}` } : null);
       await load();
     } catch (err) {
