@@ -13,5 +13,5 @@ if ($LASTEXITCODE -ne 0) { throw "git push failed" }
 
 if (-not (Test-Path .deploy-host)) { throw "Create .deploy-host containing e.g. root@1.2.3.4" }
 $server = (Get-Content .deploy-host -TotalCount 1).Trim()
-ssh $server "bash /opt/sales-crm/deploy/update.sh"
+ssh -t $server "sudo bash /opt/sales-crm/deploy/update.sh"
 if ($LASTEXITCODE -ne 0) { throw "Server update failed" }

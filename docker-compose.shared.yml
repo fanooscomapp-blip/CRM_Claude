@@ -1,0 +1,17 @@
+# Shared-server override: another app's reverse proxy already owns ports 80/443 on this machine.
+# The CRM keeps its own containers, database, volumes and backups; the only shared piece is the
+# Docker network "edge", through which that proxy reaches the CRM as  crm-app:4100.
+# Enabled by COMPOSE_FILE=docker-compose.yml:docker-compose.shared.yml in .env (deploy/server-setup.sh sets it).
+services:
+  app:
+    environment:
+      CORS_ORIGIN: https://${DOMAIN:?Set DOMAIN in .env}
+    networks:
+      default:
+      edge:
+        aliases: [crm-app]
+
+networks:
+  edge:
+    external: true
+    name: edge
