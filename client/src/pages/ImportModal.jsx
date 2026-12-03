@@ -6,10 +6,11 @@ import { parseCsv, guessMapping, IMPORT_FIELDS } from '../lib/csv.js';
 const FIELD_LABEL = { name: 'lead.name', phone: 'lead.phone', email: 'lead.email', company: 'lead.company', value: 'lead.value', source: 'lead.source', title: 'lead.deal' };
 const SAMPLE = '﻿name,phone,email,company,value,source\r\nAhmed Samir,+201001234567,ahmed@example.com,Nile Trading,15000,facebook\r\n';
 
-export default function ImportModal({ stages, users, user, can, onClose, onDone }) {
+export default function ImportModal({ pipelines, users, user, can, onClose, onDone }) {
+  const stageOptions = pipelines.flatMap((p) => p.stages.map((s) => ({ id: s.id, name: pipelines.length > 1 ? `${p.name} · ${s.name}` : s.name })));
   const [rows, setRows] = useState(null); // parsed file, first row = headers
   const [mapping, setMapping] = useState({});
-  const [stageId, setStageId] = useState(stages[0]?.id || '');
+  const [stageId, setStageId] = useState((pipelines.find((p) => p.is_default) || pipelines[0])?.stages[0]?.id || '');
   const [ownerId, setOwnerId] = useState(user.id);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
@@ -73,7 +74,7 @@ export default function ImportModal({ stages, users, user, can, onClose, onDone 
                     </label>
                   ))}
                   <label>{t('lead.stage')}
-                    <select value={stageId} onChange={(e) => setStageId(e.target.value)}>{stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+                    <select value={stageId} onChange={(e) => setStageId(e.target.value)}>{stageOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
                   </label>
                   {can('leads.assign') && (
                     <label>{t('lead.owner')}

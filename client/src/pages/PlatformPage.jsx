@@ -28,6 +28,51 @@ function PlanRow({ plan, onSave, isNew }) {
   );
 }
 
+function SmtpCard() {
+  const [f, setF] = useState({ host: '', port: 587, user: '', from: '', password: '' });
+  const [hasPassword, setHasPassword] = useState(false);
+  const [testTo, setTestTo] = useState('');
+  const [msg, setMsg] = useState(null); // { ok, text }
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const load = () => api('/platform/settings/smtp').then((v) => { setF({ host: v.host, port: v.port, user: v.user, from: v.from, password: '' }); setHasPassword(v.has_password); }).catch((e) => setMsg({ ok: false, text: e.message }));
+  useEffect(() => { load(); }, []);
+
+  const save = async (e) => {
+    e.preventDefault();
+    const body = { host: f.host, port: Number(f.port), user: f.user, from: f.from };
+    if (f.password) body.password = f.password;
+    try { await api('/platform/settings/smtp', { method: 'PUT', body }); setMsg({ ok: true, text: t('smtp.saved') }); load(); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  const test = async () => {
+    try { await api('/platform/settings/smtp/test', { method: 'POST', body: { to: testTo } }); setMsg({ ok: true, text: t('smtp.testOk') }); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <section className="card">
+      <h2>{t('smtp.title')}</h2>
+      <p className="muted">{t('smtp.help')}</p>
+      <form onSubmit={save}>
+        <div className="row">
+          <label>{t('smtp.host')}<input dir="ltr" value={f.host} onChange={set('host')} placeholder="smtp.example.com" required /></label>
+          <label className="narrow-field">{t('smtp.port')}<input dir="ltr" type="number" value={f.port} onChange={set('port')} required /></label>
+        </div>
+        <div className="row">
+          <label>{t('smtp.user')}<input dir="ltr" value={f.user} onChange={set('user')} autoComplete="off" /></label>
+          <label>{t('smtp.password')}<input dir="ltr" type="password" value={f.password} onChange={set('password')} autoComplete="new-password" placeholder={hasPassword ? t('smtp.keep') : ''} /></label>
+        </div>
+        <label>{t('smtp.from')}<input dir="ltr" value={f.from} onChange={set('from')} /></label>
+        <div className="actions"><button className="primary">{t('common.save')}</button></div>
+      </form>
+      <div className="row spaced-top">
+        <label>{t('smtp.testTo')}<input dir="ltr" type="email" value={testTo} onChange={(e) => setTestTo(e.target.value)} /></label>
+        <button type="button" onClick={test} disabled={!testTo}>{t('smtp.test')}</button>
+      </div>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
 export default function PlatformPage() {
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
@@ -92,6 +137,8 @@ export default function PlatformPage() {
             onSave={(f) => run(async () => { await api('/platform/plans', { method: 'POST', body: toBody(f) }); setNewKey(newKey + 1); })} />
         </div>
       </section>
+
+      <SmtpCard />
     </div>
   );
 }

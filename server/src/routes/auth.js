@@ -7,7 +7,7 @@ import { HttpError } from '../lib/errors.js';
 import { DEFAULT_ROLES, defaultStages, defaultPipelineName } from '../lib/permissions.js';
 import { requireAnySession, requireAuth, signToken, signPlatformToken } from '../middleware/auth.js';
 import { config } from '../lib/config.js';
-import { sendMail } from '../lib/mailer.js';
+import { issueLink, sha256 } from '../lib/tokens.js';
 
 const router = Router();
 
@@ -92,7 +92,6 @@ router.get('/me', requireAnySession, (req, res) =>
   res.json(req.admin ? { platform: true, name: req.admin.name, email: req.admin.email } : publicUser(req.user)));
 
 const newPassword = z.string().min(8).max(200);
-const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
 
 router.post('/change-password', requireAuth, async (req, res) => {
   const body = z.object({ current: z.string(), password: newPassword }).parse(req.body);
@@ -108,16 +107,7 @@ router.post('/forgot', async (req, res) => {
   const { rows } = await systemQuery(
     `SELECT u.id, u.email FROM users u JOIN tenants t ON t.id = u.tenant_id
       WHERE lower(u.email) = $1 AND u.is_active AND t.status = 'active'`, [body.email]);
-  if (rows[0]) {
-    const token = crypto.randomBytes(32).toString('hex');
-    await systemQuery(`INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES ($1, $2, now() + interval '1 hour')`,
-      [rows[0].id, sha256(token)]);
-    const link = `${config.publicUrl || `${req.protocol}://${req.get('host')}`}/?reset=${token}`;
-    const mail = body.lang === 'en'
-      ? { subject: 'Reset your password', text: `Use this link to choose a new password (valid for one hour):\n\n${link}\n\nIf you did not ask for this, ignore this email.` }
-      : { subject: 'إعادة تعيين كلمة المرور', text: `استخدم هذا الرابط لاختيار كلمة مرور جديدة (صالح لمدة ساعة):\n\n${link}\n\nإذا لم تطلب ذلك، تجاهل هذه الرسالة.` };
-    await sendMail({ to: rows[0].email, ...mail }).catch((err) => console.error('reset email failed:', err.message));
-  }
+  if (rows[0]) await issueLink(req, { userId: rows[0].id, email: rows[0].email, kind: 'reset', lang: body.lang });
   res.json({ ok: true });
 });
 
@@ -127,7 +117,7 @@ router.post('/reset', async (req, res) => {
     `UPDATE password_resets SET used_at = now()
       WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id`, [sha256(body.token)]);
   if (!rows[0]) throw new HttpError(400, 'Reset link is invalid or expired');
-  await systemQuery('UPDATE users SET password_hash = $2 WHERE id = $1', [rows[0].user_id, await bcrypt.hash(body.password, 10)]);
+  await systemQuery('UPDATE users SET password_hash = $2, invite_pending = false WHERE id = $1', [rows[0].user_id, await bcrypt.hash(body.password, 10)]);
   await systemQuery('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [rows[0].user_id]);
   res.json({ ok: true });
 });

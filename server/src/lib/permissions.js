@@ -8,6 +8,7 @@ export const PERMISSIONS = [
   'users.manage',
   'roles.manage',
   'integrations.manage',
+  'settings.manage',   // custom fields and other company-wide settings
 ];
 
 export const DEFAULT_ROLES = [

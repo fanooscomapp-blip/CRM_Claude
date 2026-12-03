@@ -11,7 +11,8 @@ const stageColor = (stage, openIndex) => (stage.kind === 'won' ? '#1E7A46' : sta
 const daysIn = (v) => Math.max(0, Math.floor((Date.now() - new Date(v).getTime()) / 86400000));
 
 export default function PipelinePage({ user, can }) {
-  const [stages, setStages] = useState([]);
+  const [pipelines, setPipelines] = useState([]);
+  const [pipelineId, setPipelineId] = useState(null);
   const [leads, setLeads] = useState([]);
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
@@ -23,14 +24,18 @@ export default function PipelinePage({ user, can }) {
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
-    const p = new URLSearchParams();
-    if (search) p.set('q', search);
-    if (owner) p.set('owner_id', owner);
     try {
-      const [pl, l, u] = await Promise.all([api('/pipeline'), api(`/leads?${p}`), api('/users')]);
-      setStages(pl.stages); setLeads(l); setUsers(u); setError('');
+      const pls = await api('/pipelines');
+      const pid = pls.some((x) => x.id === pipelineId) ? pipelineId : pls[0]?.id;
+      const p = new URLSearchParams({ pipeline_id: pid });
+      if (search) p.set('q', search);
+      if (owner) p.set('owner_id', owner);
+      const [l, u] = await Promise.all([api(`/leads?${p}`), api('/users')]);
+      setPipelines(pls); if (pid !== pipelineId) setPipelineId(pid); setLeads(l); setUsers(u); setError('');
     } catch (err) { setError(err.message); }
-  }, [search, owner]);
+  }, [search, owner, pipelineId]);
+  const pipeline = pipelines.find((x) => x.id === pipelineId) || pipelines[0];
+  const stages = pipeline?.stages || [];
   useEffect(() => { const timer = setTimeout(load, search ? 300 : 0); return () => clearTimeout(timer); }, [load, search]);
 
   const moveTo = async (stageId) => {
@@ -53,6 +58,11 @@ export default function PipelinePage({ user, can }) {
   return (
     <>
       <div className="toolbar">
+        {pipelines.length > 1 && (
+          <select className="filter pipeline-pick" value={pipeline?.id || ''} onChange={(e) => setPipelineId(e.target.value)} aria-label={t('lead.pipeline')}>
+            {pipelines.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+          </select>
+        )}
         <input className="search" placeholder={t('pipe.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
         {can('leads.view_all') && (
           <select className="filter" value={owner} onChange={(e) => setOwner(e.target.value)}>
@@ -132,10 +142,10 @@ export default function PipelinePage({ user, can }) {
         })}
       </div>
       {editing && (
-        <LeadModal lead={editing} stages={stages} users={users} user={user} can={can}
+        <LeadModal lead={editing} pipelines={pipelines} pipelineId={pipeline?.id} users={users} user={user} can={can}
           onClose={() => { setEditing(null); load(); }} onSaved={() => { setEditing(null); load(); }} />
       )}
-      {managing && <StagesModal stages={stages} onClose={() => setManaging(false)} onChanged={load} />}
+      {managing && pipeline && <StagesModal pipeline={pipeline} canDelete={pipelines.length > 1} onClose={() => setManaging(false)} onChanged={load} onSelect={setPipelineId} />}
     </>
   );
 }

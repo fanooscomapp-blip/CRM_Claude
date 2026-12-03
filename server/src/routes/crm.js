@@ -4,14 +4,18 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
 import { assertLeadSlot, tenantPlan } from '../lib/limits.js';
 import { findOrCreateContact, updateContact, normalizePhone, notify } from '../lib/contacts.js';
+import { sanitizeCustom } from '../lib/custom.js';
 
 const router = Router();
 const uuid = z.string().uuid();
 
 // ---- Pipeline ----
+// One pipeline with its stages: ?id=... or the default one.
 router.get('/pipeline', async (req, res) => {
+  const id = uuid.optional().parse(req.query.id);
   const data = await req.db(async (q) => {
-    const pipeline = (await q('SELECT id, name FROM pipelines WHERE is_default ORDER BY created_at LIMIT 1')).rows[0];
+    const pipeline = (await q('SELECT id, name FROM pipelines WHERE ($1::uuid IS NULL AND is_default) OR id = $1 ORDER BY created_at LIMIT 1', [id || null])).rows[0];
+    if (!pipeline) throw notFound();
     const stages = (await q('SELECT id, name, position, kind FROM stages WHERE pipeline_id = $1 ORDER BY position', [pipeline.id])).rows;
     return { ...pipeline, stages };
   });
@@ -19,12 +23,13 @@ router.get('/pipeline', async (req, res) => {
 });
 
 router.post('/stages', requirePermission('pipeline.manage'), async (req, res) => {
-  const body = z.object({ name: z.string().trim().min(1).max(60), kind: z.enum(['open', 'won', 'lost']).default('open') }).parse(req.body);
+  const body = z.object({ name: z.string().trim().min(1).max(60), kind: z.enum(['open', 'won', 'lost']).default('open'), pipeline_id: uuid.optional() }).parse(req.body);
   const { rows } = await req.db((q) => q(
     `INSERT INTO stages (tenant_id, pipeline_id, name, kind, position)
      SELECT $1, p.id, $2, $3, COALESCE((SELECT max(position) + 1 FROM stages s WHERE s.pipeline_id = p.id), 0)
-       FROM pipelines p WHERE p.is_default LIMIT 1
-     RETURNING id, name, position, kind`, [req.user.tenant_id, body.name, body.kind]));
+       FROM pipelines p WHERE ($4::uuid IS NULL AND p.is_default) OR p.id = $4 LIMIT 1
+     RETURNING id, name, position, kind`, [req.user.tenant_id, body.name, body.kind, body.pipeline_id || null]));
+  if (!rows[0]) throw notFound();
   res.status(201).json(rows[0]);
 });
 
@@ -76,12 +81,14 @@ const dealFields = {
   expected_close: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
   lost_reason: text(300),
   stage_id: uuid.optional(),
+  pipeline_id: uuid.optional(),
   owner_id: uuid.nullish(),
+  custom: z.record(z.string(), z.any()).optional(),
 };
 
 // `name` / `phone` / `email` / `company` come from the linked contact; `title` is the deal's own name.
 const LEAD_COLS = `l.id, l.name AS title, l.contact_id, c.name, c.phone, c.email, c.company_id, co.name AS company,
-  l.source, l.value, l.stage_id, l.owner_id,
+  l.source, l.value, l.stage_id, s.pipeline_id, l.owner_id, l.custom, c.custom AS contact_custom,
   to_char(l.expected_close, 'YYYY-MM-DD') AS expected_close, l.lost_reason,
   l.created_at, l.updated_at, l.stage_changed_at, u.name AS owner_name, s.name AS stage_name, s.kind AS stage_kind,
   (SELECT min(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.done_at IS NULL) AS next_task_at,
@@ -95,6 +102,7 @@ const leadFilters = z.object({
   owner_id: z.union([uuid, z.literal('none')]).optional(),
   source: z.string().trim().max(40).optional(),
   contact_id: uuid.optional(),
+  pipeline_id: uuid.optional(),
 });
 
 const listLeads = (req, limit) => {
@@ -110,8 +118,9 @@ const listLeads = (req, limit) => {
         AND ($4::uuid IS NULL OR l.stage_id = $4)
         AND ($5::text IS NULL OR l.source = $5)
         AND ($6::uuid IS NULL OR l.contact_id = $6)
+        AND ($7::uuid IS NULL OR s.pipeline_id = $7)
       ORDER BY l.updated_at DESC LIMIT ${Number(limit)}`,
-    [owner, !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null, f.contact_id || null]));
+    [owner, !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null, f.contact_id || null, f.pipeline_id || null]));
 };
 
 router.get('/leads', async (req, res) => res.json((await listLeads(req, 1000)).rows));
@@ -138,15 +147,19 @@ const logActivity = (q, req, leadId, type, body) => q(
   'INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,$4,$5)',
   [req.user.tenant_id, leadId, req.user.id, type, body]);
 
-const firstStageSql = `(SELECT s.id FROM stages s JOIN pipelines p ON p.id = s.pipeline_id WHERE p.is_default ORDER BY s.position LIMIT 1)`;
+// First stage of the given pipeline, or of the default pipeline when none is given.
+const firstStageSql = (n) => `(SELECT s.id FROM stages s JOIN pipelines p ON p.id = s.pipeline_id
+  WHERE ($${n}::uuid IS NULL AND p.is_default) OR p.id = $${n} ORDER BY s.position LIMIT 1)`;
 
 // Insert one deal for a contact (shared by single create and import).
 const insertLead = async (q, req, contactId, contactName, d, owner) => {
+  const custom = (await sanitizeCustom(q, 'lead', d.custom)) || {};
   const { rows } = await q(
-    `INSERT INTO leads (tenant_id, contact_id, name, source, value, expected_close, owner_id, stage_id)
-     VALUES ($1,$2,$3,COALESCE($4,'manual'),COALESCE($5,0),$6,$7,COALESCE($8, ${firstStageSql})) RETURNING id`,
+    `INSERT INTO leads (tenant_id, contact_id, name, source, value, expected_close, owner_id, custom, stage_id)
+     VALUES ($1,$2,$3,COALESCE($4,'manual'),COALESCE($5,0),$6,$7,$8,COALESCE($9, ${firstStageSql(10)})) RETURNING id`,
     [req.user.tenant_id, contactId, (d.title || '').trim() || contactName, d.source ?? null, d.value ?? null,
-      d.expected_close ?? null, owner, d.stage_id ?? null]);
+      d.expected_close ?? null, owner, JSON.stringify(custom), d.stage_id ?? null, d.pipeline_id ?? null]);
+  if (!rows[0]) throw new HttpError(400, 'Unknown stage or owner');
   await logActivity(q, req, rows[0].id, 'created', '');
   if (owner && owner !== req.user.id) await notify(q, req.user.tenant_id, owner, 'lead_assigned', contactName, { leadId: rows[0].id });
   return rows[0].id;
@@ -177,7 +190,7 @@ router.post('/leads', requirePermission('leads.create'), async (req, res) => {
     });
     res.status(201).json(row);
   } catch (err) {
-    if (err.code === '23503') throw new HttpError(400, 'Unknown stage or owner');
+    if (err.code === '23503' || err.code === '23502') throw new HttpError(400, 'Unknown stage or owner');
     throw err;
   }
 });
@@ -221,7 +234,7 @@ router.post('/leads/import', requirePermission('leads.create'), async (req, res)
     });
     res.json(result);
   } catch (err) {
-    if (err.code === '23503') throw new HttpError(400, 'Unknown stage or owner');
+    if (err.code === '23503' || err.code === '23502') throw new HttpError(400, 'Unknown stage or owner');
     throw err;
   }
 });
@@ -236,7 +249,7 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
   if (body.title !== undefined && (body.title || '').trim()) add('name', body.title.trim());
   const contactEdit = {};
   for (const k of ['name', 'phone', 'email', 'company']) if (body[k] !== undefined) contactEdit[k] = body[k];
-  if (!sets.length && !Object.keys(contactEdit).length) throw new HttpError(400, 'Nothing to update');
+  if (!sets.length && !Object.keys(contactEdit).length && !body.custom) throw new HttpError(400, 'Nothing to update');
   try {
     await req.db(async (q) => {
       const cur = (await q(
@@ -247,8 +260,10 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
       const stageChanged = body.stage_id !== undefined && body.stage_id !== cur.stage_id;
       const ownerChanged = body.owner_id !== undefined && (body.owner_id ?? null) !== cur.owner_id;
       if (stageChanged) sets.push('stage_changed_at = now()');
+      const custom = await sanitizeCustom(q, 'lead', body.custom);
+      if (custom) add('custom', JSON.stringify(custom));
       sets.push('updated_at = now()');
-      await q(`UPDATE leads SET ${sets.join(', ')} WHERE id = $1`, params);
+      await q(`UPDATE leads SET ${sets.join(', ').replace(/custom = (\$\d+)/, 'custom = custom || $1::jsonb')} WHERE id = $1`, params);
       await updateContact(q, req, cur.contact_id, contactEdit);
       // Automatic history: who moved the lead between stages / reassigned it, and when.
       if (stageChanged) {
@@ -265,7 +280,7 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
     });
     res.json({ id });
   } catch (err) {
-    if (err.code === '23503') throw new HttpError(400, 'Unknown stage or owner');
+    if (err.code === '23503' || err.code === '23502') throw new HttpError(400, 'Unknown stage or owner');
     throw err;
   }
 });
@@ -418,12 +433,13 @@ router.post('/notifications/read', async (req, res) => {
 // ---- Dashboard ----
 router.get('/dashboard', async (req, res) => {
   const me = scope(req);
+  const pipelineId = uuid.optional().parse(req.query.pipeline_id) || null;
   const data = await req.db(async (q) => {
     const byStage = (await q(
       `SELECT s.id, s.name, s.kind, count(l.id)::int AS count, COALESCE(sum(l.value), 0)::float AS value
-         FROM stages s JOIN pipelines p ON p.id = s.pipeline_id AND p.is_default
+         FROM stages s JOIN pipelines p ON p.id = s.pipeline_id AND (($2::uuid IS NULL AND p.is_default) OR p.id = $2)
          LEFT JOIN leads l ON l.stage_id = s.id AND ($1::uuid IS NULL OR l.owner_id = $1)
-        GROUP BY s.id ORDER BY s.position`, [me])).rows;
+        GROUP BY s.id ORDER BY s.position`, [me, pipelineId])).rows;
     const byOwner = (await q(
       `SELECT COALESCE(u.name, '') AS name, count(*)::int AS count,
               count(*) FILTER (WHERE s.kind = 'won')::int AS won,

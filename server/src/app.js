@@ -14,6 +14,7 @@ import crmRoutes from './routes/crm.js';
 import webhookRoutes from './routes/webhooks.js';
 import platformRoutes from './routes/platform.js';
 import contactRoutes from './routes/contacts.js';
+import settingsRoutes from './routes/settings.js';
 
 export function createApp() {
   const app = express();
@@ -27,7 +28,7 @@ export function createApp() {
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, skip: (req) => req.path === '/me' }), authRoutes);
   app.use('/api/platform', requirePlatform, platformRoutes);
-  app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes);
+  app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes, settingsRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');

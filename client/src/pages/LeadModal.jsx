@@ -2,12 +2,18 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, dateTime, SOURCES, sourceLabel } from '../lib/i18n.js';
 import TaskModal from './TaskModal.jsx';
+import CustomFields from './CustomFields.jsx';
 
 const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email', 'whatsapp'];
 const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change'];
 
-export default function LeadModal({ lead, stages, users, user, can, onClose, onSaved }) {
+export default function LeadModal({ lead, pipelines, pipelineId, users, user, can, onClose, onSaved }) {
   const isNew = !lead.id;
+  // An existing deal stays in its pipeline; a new one can pick a pipeline when there are several.
+  const [pipeId, setPipeId] = useState(lead.pipeline_id || pipelineId || pipelines.find((p) => p.is_default)?.id || pipelines[0]?.id);
+  const stages = pipelines.find((p) => p.id === pipeId)?.stages || [];
+  const [fields, setFields] = useState([]);
+  const [custom, setCustom] = useState(lead.custom || {});
   const [form, setForm] = useState({
     name: lead.name || '', phone: lead.phone || '', email: lead.email || '', company: lead.company || '',
     value: lead.value || 0, stage_id: lead.stage_id || stages[0]?.id, owner_id: lead.id ? (lead.owner_id || '') : user.id,
@@ -33,11 +39,11 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
       ? api(`/leads?contact_id=${lead.contact_id}`).then((all) => setSiblings(all.filter((l) => l.id !== lead.id)))
       : Promise.resolve(),
   ]).catch((err) => setError(err.message));
-  useEffect(() => { if (!isNew) loadSide(); }, []);
+  useEffect(() => { if (!isNew) loadSide(); api('/custom-fields').then((all) => setFields(all.filter((f) => f.entity === 'lead'))).catch(() => {}); }, []);
 
   const save = async (e) => {
     e.preventDefault();
-    const body = { ...form, value: Number(form.value) || 0, expected_close: form.expected_close || null, lost_reason: isLost ? (form.lost_reason || null) : null };
+    const body = { ...form, custom, value: Number(form.value) || 0, expected_close: form.expected_close || null, lost_reason: isLost ? (form.lost_reason || null) : null };
     if (can('leads.assign')) body.owner_id = form.owner_id || null; else delete body.owner_id;
     if (fixedContact) { body.contact_id = lead.contact_id; for (const k of ['name', 'phone', 'email', 'company']) delete body[k]; }
     if (!isNew && !body.title) body.title = form.name;
@@ -84,6 +90,13 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
                 <label>{t('lead.title')}<input value={form.title} onChange={set('title')} /></label>
                 <label>{t('lead.value')}<input type="number" min="0" dir="ltr" value={form.value} onChange={set('value')} /></label>
               </div>
+              {isNew && pipelines.length > 1 && (
+                <label>{t('lead.pipeline')}
+                  <select value={pipeId} onChange={(e) => { setPipeId(e.target.value); setForm({ ...form, stage_id: pipelines.find((p) => p.id === e.target.value)?.stages[0]?.id }); }}>
+                    {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </label>
+              )}
               <div className="row">
                 <label>{t('lead.stage')}
                   <select value={form.stage_id} onChange={set('stage_id')}>
@@ -106,6 +119,7 @@ export default function LeadModal({ lead, stages, users, user, can, onClose, onS
                 <label>{t('lead.expectedClose')}<input type="date" dir="ltr" value={form.expected_close} onChange={set('expected_close')} /></label>
               </div>
               {isLost && <label>{t('lead.lostReason')}<input value={form.lost_reason} onChange={set('lost_reason')} /></label>}
+              <CustomFields fields={fields} values={custom} onChange={setCustom} />
             </fieldset>
             {error && <div className="error">{error}</div>}
             <div className="actions">

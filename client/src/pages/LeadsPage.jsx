@@ -5,7 +5,7 @@ import LeadModal from './LeadModal.jsx';
 import ImportModal from './ImportModal.jsx';
 
 export default function LeadsPage({ user, can }) {
-  const [stages, setStages] = useState([]);
+  const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [leads, setLeads] = useState([]);
   const [filters, setFilters] = useState({ q: '', stage_id: '', owner_id: '', source: '' });
@@ -17,8 +17,8 @@ export default function LeadsPage({ user, can }) {
   const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString();
   const load = useCallback(async () => {
     try {
-      const [p, u, l] = await Promise.all([api('/pipeline'), api('/users'), api('/leads' + (query ? `?${query}` : ''))]);
-      setStages(p.stages); setUsers(u); setLeads(l); setError('');
+      const [p, u, l] = await Promise.all([api('/pipelines'), api('/users'), api('/leads' + (query ? `?${query}` : ''))]);
+      setPipelines(p); setUsers(u); setLeads(l); setError('');
     } catch (err) { setError(err.message); }
   }, [query]);
   useEffect(() => { const timer = setTimeout(load, 250); return () => clearTimeout(timer); }, [load]);
@@ -29,7 +29,7 @@ export default function LeadsPage({ user, can }) {
         <input className="search" placeholder={t('pipe.search')} value={filters.q} onChange={set('q')} />
         <select className="filter" value={filters.stage_id} onChange={set('stage_id')}>
           <option value="">{t('leads.allStages')}</option>
-          {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          {pipelines.flatMap((p) => p.stages.map((s) => <option key={s.id} value={s.id}>{pipelines.length > 1 ? `${p.name} · ` : ''}{s.name}</option>))}
         </select>
         {can('leads.view_all') && (
           <select className="filter" value={filters.owner_id} onChange={set('owner_id')}>
@@ -73,9 +73,9 @@ export default function LeadsPage({ user, can }) {
         </table>
         {leads.length === 0 && <p className="muted pad">{t('leads.empty')}</p>}
       </div>
-      {importing && <ImportModal stages={stages} users={users} user={user} can={can} onClose={() => setImporting(false)} onDone={load} />}
+      {importing && <ImportModal pipelines={pipelines} users={users} user={user} can={can} onClose={() => setImporting(false)} onDone={load} />}
       {editing && (
-        <LeadModal lead={editing} stages={stages} users={users} user={user} can={can}
+        <LeadModal lead={editing} pipelines={pipelines} users={users} user={user} can={can}
           onClose={() => { setEditing(null); load(); }} onSaved={() => { setEditing(null); load(); }} />
       )}
     </>

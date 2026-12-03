@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { pool, systemQuery } from '../db/index.js';
 import { HttpError, notFound } from '../lib/errors.js';
+import { encrypt } from '../lib/crypto.js';
+import { sendMail } from '../lib/mailer.js';
 
 // Platform (super admin) API: approve/suspend companies, assign plans, manage plans.
 // Every route here is behind requirePlatform and deliberately works across tenants.
@@ -81,5 +83,42 @@ const savePlan = async (id, body) => {
 
 router.post('/plans', async (req, res) => res.status(201).json(await savePlan(null, planSchema.parse(req.body))));
 router.patch('/plans/:id', async (req, res) => res.json(await savePlan(uuid.parse(req.params.id), planSchema.parse(req.body))));
+
+// ---- Email (SMTP) used for invitations and password reset links ----
+router.get('/settings/smtp', async (_req, res) => {
+  const v = (await systemQuery("SELECT value FROM platform_settings WHERE key = 'smtp'")).rows[0]?.value || {};
+  res.json({ host: v.host || '', port: v.port || 587, user: v.user || '', from: v.from || '', has_password: Boolean(v.pass_enc) });
+});
+
+router.put('/settings/smtp', async (req, res) => {
+  const b = z.object({
+    host: z.string().trim().max(200), port: z.coerce.number().int().min(1).max(65535).default(587),
+    user: z.string().trim().max(200).default(''), from: z.string().trim().max(200).default(''),
+    password: z.string().max(500).optional(), // omitted = keep the stored one
+  }).parse(req.body);
+  const cur = (await systemQuery("SELECT value FROM platform_settings WHERE key = 'smtp'")).rows[0]?.value || {};
+  let passEnc = cur.pass_enc || null;
+  if (b.password !== undefined) {
+    try { passEnc = b.password ? encrypt(b.password) : null; }
+    catch { throw new HttpError(400, 'ENCRYPTION_KEY is not set on the server'); }
+  }
+  const value = { host: b.host, port: b.port, user: b.user, from: b.from, pass_enc: passEnc };
+  await systemQuery(
+    `INSERT INTO platform_settings (key, value) VALUES ('smtp', $1)
+     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(value)]);
+  res.json({ ok: true });
+});
+
+router.post('/settings/smtp/test', async (req, res) => {
+  const { to } = z.object({ to: z.string().trim().email() }).parse(req.body);
+  try {
+    const sent = await sendMail({ to, subject: 'CRM email test', text: 'Email settings are working.' });
+    if (!sent) throw new HttpError(400, 'Email is not configured');
+    res.json({ ok: true });
+  } catch (err) {
+    if (err.status) throw err;
+    throw new HttpError(400, `Email failed: ${String(err.message).slice(0, 200)}`);
+  }
+});
 
 export default router;

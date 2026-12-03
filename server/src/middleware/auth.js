@@ -3,6 +3,7 @@ import { config } from '../lib/config.js';
 import { HttpError } from '../lib/errors.js';
 import { withTenant, systemQuery } from '../db/index.js';
 import { tenantPlan } from '../lib/limits.js';
+import { PERMISSIONS } from '../lib/permissions.js';
 
 export const signToken = (user) =>
   jwt.sign({ sub: user.id, tid: user.tenant_id }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
@@ -23,11 +24,13 @@ export async function requireAuth(req, _res, next) {
   if (claims.pa || !claims.tid) throw new HttpError(401, 'Unauthorized');
   const user = await withTenant(claims.tid, async (q) => {
     const { rows } = await q(
-      `SELECT u.id, u.tenant_id, u.name, u.email, u.is_active, r.id AS role_id, r.name AS role_name, r.permissions,
+      `SELECT u.id, u.tenant_id, u.name, u.email, u.is_active, r.id AS role_id, r.name AS role_name, r.permissions, r.is_system,
               t.name AS tenant_name, t.status AS tenant_status
          FROM users u JOIN roles r ON r.id = u.role_id JOIN tenants t ON t.id = u.tenant_id
         WHERE u.id = $1`, [claims.sub]);
     if (rows[0]) rows[0].plan = await tenantPlan(q);
+    // The built-in Admin role always holds every permission, including ones added in later versions.
+    if (rows[0]?.is_system) rows[0].permissions = PERMISSIONS;
     return rows[0];
   });
   if (!user || !user.is_active || user.tenant_status !== 'active') throw new HttpError(401, 'Unauthorized');

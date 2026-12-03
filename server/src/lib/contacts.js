@@ -1,4 +1,5 @@
 import { HttpError } from './errors.js';
+import { sanitizeCustom } from './custom.js';
 
 // Phones are stored as digits with an optional leading + so the same number always matches.
 export function normalizePhone(v) {
@@ -42,6 +43,8 @@ export async function updateContact(q, req, id, fields) {
   if (fields.position !== undefined) add('position', (fields.position || '').trim() || null);
   if (fields.notes !== undefined) add('notes', (fields.notes || '').trim() || null);
   if (fields.company !== undefined) add('company_id', await findOrCreateCompany(q, req, fields.company));
+  const custom = await sanitizeCustom(q, 'contact', fields.custom);
+  if (custom) { params.push(JSON.stringify(custom)); sets.push(`custom = custom || $${params.length}::jsonb`); }
   if (!sets.length) return;
   try {
     await q('SAVEPOINT contact_edit');

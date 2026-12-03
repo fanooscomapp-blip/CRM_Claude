@@ -3,7 +3,7 @@ import { api } from '../lib/api.js';
 import { t, getLang } from '../lib/i18n.js';
 
 // modes: login | register | pending | forgot | forgotSent | reset | resetDone
-export default function AuthPage({ onAuth, langButton, resetToken, onResetDone }) {
+export default function AuthPage({ onAuth, langButton, resetToken, isInvite, onResetDone }) {
   const [mode, setMode] = useState(resetToken ? 'reset' : 'login');
   const [form, setForm] = useState({ company: '', name: '', email: '', password: '' });
   const [error, setError] = useState('');
@@ -32,7 +32,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, onResetDone }
   };
 
   const backToLogin = () => { if (resetToken) onResetDone(); go('login'); };
-  const message = { pending: ['auth.pendingTitle', 'auth.pendingBody'], forgotSent: ['auth.forgotTitle', 'auth.forgotSent'], resetDone: ['auth.resetTitle', 'auth.resetDone'] }[mode];
+  const message = { pending: ['auth.pendingTitle', 'auth.pendingBody'], forgotSent: ['auth.forgotTitle', 'auth.forgotSent'], resetDone: isInvite ? ['auth.inviteTitle', 'auth.inviteDone'] : ['auth.resetTitle', 'auth.resetDone'] }[mode];
   if (message) {
     return (
       <div className="center">
@@ -45,7 +45,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, onResetDone }
     );
   }
 
-  const title = { login: 'auth.login', register: 'auth.register', forgot: 'auth.forgotTitle', reset: 'auth.resetTitle' }[mode];
+  const title = { login: 'auth.login', register: 'auth.register', forgot: 'auth.forgotTitle', reset: isInvite ? 'auth.inviteTitle' : 'auth.resetTitle' }[mode];
   const action = { login: 'auth.signIn', register: 'auth.create', forgot: 'auth.sendLink', reset: 'common.save' }[mode];
   return (
     <div className="center">

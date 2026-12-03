@@ -1,26 +1,32 @@
 import nodemailer from 'nodemailer';
 import { config } from './config.js';
+import { systemQuery } from '../db/index.js';
+import { decrypt } from './crypto.js';
 
-// SMTP_HOST=test keeps messages in memory (used by the automated tests).
+// Email settings come from the super admin's screen (stored in the database, password encrypted);
+// SMTP_* environment variables are only a fallback. SMTP_HOST=test keeps mail in memory for tests.
 export const outbox = [];
-export const mailConfigured = () => Boolean(config.smtp.host);
 
-let transport;
-const getTransport = () => {
-  if (!transport) {
-    transport = config.smtp.host === 'test'
-      ? nodemailer.createTransport({ jsonTransport: true })
-      : nodemailer.createTransport({
-        host: config.smtp.host, port: config.smtp.port, secure: config.smtp.port === 465,
-        auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.pass } : undefined,
-      });
+export async function getSmtp() {
+  const { rows } = await systemQuery("SELECT value FROM platform_settings WHERE key = 'smtp'");
+  const s = rows[0]?.value;
+  if (s?.host) {
+    return { host: s.host, port: Number(s.port) || 587, user: s.user || '', pass: s.pass_enc ? decrypt(s.pass_enc) : '', from: s.from || s.user };
   }
-  return transport;
-};
+  return config.smtp.host ? config.smtp : null;
+}
+
+export const mailConfigured = async () => Boolean(await getSmtp());
 
 export async function sendMail({ to, subject, text }) {
-  if (!mailConfigured()) { console.warn('Email not sent: SMTP is not configured (set SMTP_HOST etc. in .env)'); return false; }
-  await getTransport().sendMail({ from: config.smtp.from, to, subject, text });
-  if (config.smtp.host === 'test') outbox.push({ to, subject, text });
+  const smtp = await getSmtp();
+  if (!smtp) return false;
+  if (smtp.host === 'test') { outbox.push({ to, subject, text }); return true; }
+  const transport = nodemailer.createTransport({
+    host: smtp.host, port: smtp.port, secure: smtp.port === 465,
+    auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined,
+    connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000,
+  });
+  await transport.sendMail({ from: smtp.from, to, subject, text });
   return true;
 }

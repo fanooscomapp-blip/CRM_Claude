@@ -184,3 +184,8 @@ table.hover tbody tr { cursor:pointer; } table.hover tbody tr:hover { background
   .cal-day { min-height:72px; } .column { flex-basis:250px; }
 }
 @media (prefers-reduced-motion:no-preference) { .deal, button { transition:box-shadow .12s, border-color .12s, background-color .12s; } }
+.custom-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0 10px; align-items:end; } .custom-grid .check { margin-bottom:14px; }
+.ok-note { background:var(--good-soft); color:var(--good); border-radius:8px; padding:8px 12px; margin:8px 0; }
+.narrow-field { flex:0 0 110px; }
+.pipeline-pick { font-weight:600; border-color:var(--petrol); }
+.stage-row .badge { align-self:center; }

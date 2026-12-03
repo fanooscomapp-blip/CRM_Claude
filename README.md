@@ -11,6 +11,8 @@ leads, users, roles, pipeline and integrations; isolation is enforced by Postgre
 - Leads: kanban pipeline, table view with filters and Excel (CSV) export, sources, expected close, lost reason
 - Stage management (rename, reorder, won/lost type, delete), activity timeline (notes, calls, meetings + automatic history)
 - Contacts and companies as their own records (one person, many deals; a phone number identifies a contact), CSV import with duplicate detection
+- Team invitations by email (the user chooses their own password); SMTP configured by the super admin in the UI
+- Custom fields on deals and contacts; multiple pipelines
 - In-app notifications: lead assigned, task assigned, task due reminders
 - Tasks and meetings with a calendar, dashboard, password change / reset by email (needs SMTP_* in .env)
 - "Own leads only" visibility for agents (`leads.view_all` permission)
@@ -19,7 +21,7 @@ leads, users, roles, pipeline and integrations; isolation is enforced by Postgre
 
 ## Roadmap
 
-2. Custom fields, multiple pipelines, products and quotes, automation
+2. Products and quotes, automation
 3. WhatsApp: Embedded Signup incl. Business-app coexistence, shared inbox, templates, 24h window
 3. Meta Lead Ads, Messenger, Instagram DM
 4. Tasks/reminders, reports and dashboards

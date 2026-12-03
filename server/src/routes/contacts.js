@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
 import { findOrCreateCompany, normalizePhone, updateContact } from '../lib/contacts.js';
+import { sanitizeCustom } from '../lib/custom.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -14,7 +15,7 @@ const VISIBLE = `($1::uuid IS NULL OR c.created_by = $1 OR EXISTS (SELECT 1 FROM
 
 const contactSchema = z.object({
   name: z.string().trim().min(1).max(160), phone: text(40), email: text(160), company: text(160),
-  position: text(120), notes: text(2000),
+  position: text(120), notes: text(2000), custom: z.record(z.string(), z.any()).optional(),
 });
 
 router.get('/contacts', async (req, res) => {
@@ -35,7 +36,7 @@ router.get('/contacts', async (req, res) => {
 router.get('/contacts/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
   const { rows } = await req.db((q) => q(
-    `SELECT c.id, c.name, c.phone, c.email, c.position, c.notes, c.company_id, co.name AS company, c.created_at
+    `SELECT c.id, c.name, c.phone, c.email, c.position, c.notes, c.custom, c.company_id, co.name AS company, c.created_at
        FROM contacts c LEFT JOIN companies co ON co.id = c.company_id WHERE c.id = $2 AND ${VISIBLE}`, [scope(req), id]));
   if (!rows[0]) throw notFound();
   res.json(rows[0]);
@@ -47,10 +48,10 @@ router.post('/contacts', requirePermission('leads.create'), async (req, res) => 
     const row = await req.db(async (q) => {
       const companyId = await findOrCreateCompany(q, req, body.company);
       return (await q(
-        `INSERT INTO contacts (tenant_id, name, phone, email, position, notes, company_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        `INSERT INTO contacts (tenant_id, name, phone, email, position, notes, company_id, created_by, custom)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
         [req.user.tenant_id, body.name, normalizePhone(body.phone), body.email || null, body.position || null,
-          body.notes || null, companyId, req.user.id])).rows[0];
+          body.notes || null, companyId, req.user.id, JSON.stringify((await sanitizeCustom(q, 'contact', body.custom)) || {})])).rows[0];
     });
     res.status(201).json(row);
   } catch (err) {

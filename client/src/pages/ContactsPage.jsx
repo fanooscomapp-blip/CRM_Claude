@@ -2,13 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, money, initials } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
+import CustomFields from './CustomFields.jsx';
 
-function ContactModal({ contact, stages, users, user, can, onClose, onChanged }) {
+function ContactModal({ contact, pipelines, users, user, can, onClose, onChanged }) {
   const isNew = !contact.id;
   const [form, setForm] = useState({
     name: contact.name || '', phone: contact.phone || '', email: contact.email || '', company: contact.company || '',
     position: contact.position || '', notes: contact.notes || '',
   });
+  const [fields, setFields] = useState([]);
+  const [custom, setCustom] = useState({});
   const [deals, setDeals] = useState([]);
   const [dealEditing, setDealEditing] = useState(null);
   const [error, setError] = useState('');
@@ -17,14 +20,15 @@ function ContactModal({ contact, stages, users, user, can, onClose, onChanged })
 
   const loadDeals = () => api(`/leads?contact_id=${contact.id}`).then(setDeals).catch((e) => setError(e.message));
   useEffect(() => {
+    api('/custom-fields').then((all) => setFields(all.filter((f) => f.entity === 'contact'))).catch(() => {});
     if (isNew) return;
     loadDeals();
-    api(`/contacts/${contact.id}`).then((c) => setForm((f) => ({ ...f, notes: c.notes || '' }))).catch(() => {});
+    api(`/contacts/${contact.id}`).then((c) => { setForm((f) => ({ ...f, notes: c.notes || '' })); setCustom(c.custom || {}); }).catch(() => {});
   }, []);
 
   const save = async (e) => {
     e.preventDefault();
-    try { await api(isNew ? '/contacts' : `/contacts/${contact.id}`, { method: isNew ? 'POST' : 'PATCH', body: form }); onChanged(); onClose(); }
+    try { await api(isNew ? '/contacts' : `/contacts/${contact.id}`, { method: isNew ? 'POST' : 'PATCH', body: { ...form, custom } }); onChanged(); onClose(); }
     catch (err) { setError(err.message); }
   };
   const remove = async () => {
@@ -49,6 +53,7 @@ function ContactModal({ contact, stages, users, user, can, onClose, onChanged })
                 <label>{t('con.position')}<input value={form.position} onChange={set('position')} /></label>
               </div>
               <label>{t('con.notes')}<textarea rows="3" value={form.notes} onChange={set('notes')} /></label>
+              <CustomFields fields={fields} values={custom} onChange={setCustom} />
             </fieldset>
             {error && <div className="error">{error}</div>}
             <div className="actions">
@@ -80,7 +85,7 @@ function ContactModal({ contact, stages, users, user, can, onClose, onChanged })
       </div>
       {dealEditing && (
         <div onClick={(e) => e.stopPropagation()}>
-          <LeadModal lead={dealEditing} stages={stages} users={users} user={user} can={can}
+          <LeadModal lead={dealEditing} pipelines={pipelines} users={users} user={user} can={can}
             onClose={() => { setDealEditing(null); loadDeals(); }} onSaved={() => { setDealEditing(null); loadDeals(); onChanged(); }} />
         </div>
       )}
@@ -133,15 +138,15 @@ export default function ContactsPage({ user, can }) {
   const [view, setView] = useState('contacts');
   const [search, setSearch] = useState('');
   const [rows, setRows] = useState([]);
-  const [stages, setStages] = useState([]);
+  const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     try {
-      const [list, p, u] = await Promise.all([api(`/${view}${search ? `?q=${encodeURIComponent(search)}` : ''}`), api('/pipeline'), api('/users')]);
-      setRows(list); setStages(p.stages); setUsers(u); setError('');
+      const [list, p, u] = await Promise.all([api(`/${view}${search ? `?q=${encodeURIComponent(search)}` : ''}`), api('/pipelines'), api('/users')]);
+      setRows(list); setPipelines(p); setUsers(u); setError('');
     } catch (err) { setError(err.message); }
   }, [view, search]);
   useEffect(() => { setRows([]); }, [view]);
@@ -188,7 +193,7 @@ export default function ContactsPage({ user, can }) {
         )}
         {rows.length === 0 && <p className="muted pad">{view === 'contacts' ? t('con.empty') : t('co.empty')}</p>}
       </div>
-      {editing && view === 'contacts' && <ContactModal contact={editing} stages={stages} users={users} user={user} can={can} onClose={() => setEditing(null)} onChanged={load} />}
+      {editing && view === 'contacts' && <ContactModal contact={editing} pipelines={pipelines} users={users} user={user} can={can} onClose={() => setEditing(null)} onChanged={load} />}
       {editing && view === 'companies' && <CompanyModal company={editing} can={can} onClose={() => setEditing(null)} onChanged={load} />}
     </>
   );

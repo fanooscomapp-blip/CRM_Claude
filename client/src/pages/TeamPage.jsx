@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t, roleLabel } from '../lib/i18n.js';
+import { t, roleLabel, getLang } from '../lib/i18n.js';
 
 export default function TeamPage({ user, can }) {
   const [users, setUsers] = useState([]);
   const [roles, setRoles] = useState([]);
   const [allPermissions, setAllPermissions] = useState([]);
-  const [form, setForm] = useState({ name: '', email: '', password: '', role_id: '' });
+  const [form, setForm] = useState({ name: '', email: '', role_id: '' });
+  const [inviteLink, setInviteLink] = useState(null);
+  const [notice, setNotice] = useState('');
+  const defaultRole = () => (roles.find((r) => r.name === 'Sales Agent') || roles[roles.length - 1])?.id || '';
   const [newRole, setNewRole] = useState('');
   const [error, setError] = useState('');
   const [resetting, setResetting] = useState(null);
@@ -23,13 +26,16 @@ export default function TeamPage({ user, can }) {
 
   const run = async (fn) => { try { setError(''); await fn(); await load(); } catch (err) { setError(err.message); } };
 
+  const afterInvite = (res) => { if (res.invite_sent) { setNotice(t('team.inviteSent')); } else if (res.invite_link) { setInviteLink(res.invite_link); } };
   const addUser = (e) => {
     e.preventDefault();
+    setNotice('');
     run(async () => {
-      await api('/users', { method: 'POST', body: { ...form, role_id: form.role_id || roles[roles.length - 1]?.id } });
-      setForm({ name: '', email: '', password: '', role_id: '' });
+      afterInvite(await api('/users', { method: 'POST', body: { ...form, role_id: form.role_id || defaultRole(), lang: getLang() } }));
+      setForm({ name: '', email: '', role_id: '' });
     });
   };
+  const resend = (u) => { setNotice(''); run(async () => afterInvite(await api(`/users/${u.id}/invite`, { method: 'POST', body: { lang: getLang() } }))); };
 
   const togglePermission = (role, perm) => {
     const permissions = role.permissions.includes(perm) ? role.permissions.filter((p) => p !== perm) : [...role.permissions, perm];
@@ -51,7 +57,7 @@ export default function TeamPage({ user, can }) {
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
-                <td>{u.name}</td>
+                <td>{u.name} {u.invite_pending && <span className="badge pending">{t('team.invited')}</span>}</td>
                 <td dir="ltr">{u.email}</td>
                 <td>
                   {can('users.manage') && u.id !== user.id ? (
@@ -66,7 +72,9 @@ export default function TeamPage({ user, can }) {
                       <button onClick={() => run(() => api(`/users/${u.id}`, { method: 'PATCH', body: { is_active: !u.is_active } }))}>
                         {u.is_active ? t('team.deactivate') : t('team.activate')}
                       </button>
-                      <button onClick={() => setResetting(u)}>{t('team.resetPassword')}</button>
+                      {u.invite_pending
+                        ? <button onClick={() => resend(u)}>{t('team.resend')}</button>
+                        : <button onClick={() => setResetting(u)}>{t('team.resetPassword')}</button>}
                     </div>
                   ) : (u.is_active ? t('team.active') : t('team.inactive'))}
                 </td>
@@ -75,15 +83,18 @@ export default function TeamPage({ user, can }) {
           </tbody>
         </table>
         {can('users.manage') && (
-          <form className="row add" onSubmit={addUser}>
-            <input placeholder={t('team.name')} value={form.name} onChange={set('name')} required />
-            <input placeholder={t('team.email')} type="email" dir="ltr" value={form.email} onChange={set('email')} required />
-            <input placeholder={t('team.passwordHint')} type="password" dir="ltr" value={form.password} onChange={set('password')} required minLength={8} />
-            <select value={form.role_id || roles[roles.length - 1]?.id || ''} onChange={set('role_id')}>
-              {roles.map((r) => <option key={r.id} value={r.id}>{roleLabel(r.name)}</option>)}
-            </select>
-            <button className="primary">{t('team.addUser')}</button>
-          </form>
+          <>
+            <form className="row add" onSubmit={addUser}>
+              <input placeholder={t('team.name')} value={form.name} onChange={set('name')} required />
+              <input placeholder={t('team.email')} type="email" dir="ltr" value={form.email} onChange={set('email')} required />
+              <select value={form.role_id || defaultRole()} onChange={set('role_id')}>
+                {roles.map((r) => <option key={r.id} value={r.id}>{roleLabel(r.name)}</option>)}
+              </select>
+              <button className="primary">{t('team.invite')}</button>
+            </form>
+            <p className="muted spaced-top">{t('team.inviteHelp')}</p>
+            {notice && <p className="ok-note">{notice}</p>}
+          </>
         )}
       </section>
 
@@ -110,6 +121,19 @@ export default function TeamPage({ user, can }) {
           </form>
         )}
       </section>
+      {inviteLink && (
+        <div className="overlay" onClick={() => setInviteLink(null)}>
+          <div className="card modal" onClick={(e) => e.stopPropagation()}>
+            <h2>{t('team.inviteLinkTitle')}</h2>
+            <p>{t('team.inviteLinkBody')}</p>
+            <input readOnly dir="ltr" value={inviteLink} onFocus={(e) => e.target.select()} />
+            <div className="actions">
+              <button className="primary" onClick={() => navigator.clipboard?.writeText(inviteLink).then(() => setNotice(t('team.copied')))}>{t('team.copy')}</button>
+              <button onClick={() => setInviteLink(null)}>{t('common.close')}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {resetting && (
         <div className="overlay" onClick={() => setResetting(null)}>
           <form className="card modal small" onClick={(e) => e.stopPropagation()}

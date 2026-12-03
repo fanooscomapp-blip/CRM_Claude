@@ -7,6 +7,7 @@ process.env.JWT_SECRET ||= 'test-secret';
 process.env.META_APP_SECRET = 'meta-secret';
 process.env.META_WEBHOOK_VERIFY_TOKEN = 'verify-me';
 process.env.SMTP_HOST = 'test';
+process.env.ENCRYPTION_KEY = 'ab'.repeat(32);
 process.env.PUBLIC_URL = 'https://crm.test';
 
 const { migrate } = await import('../src/db/migrate.js');
@@ -388,4 +389,99 @@ test('import: creates contacts and deals, skips duplicates and bad rows, respect
   assert.equal(leads.length, 4);
   const ali = leads.find((l) => l.name === 'Ali');
   assert.deepEqual([ali.company, Number(ali.value), ali.source], ['Nile Co', 1500, 'import']);
+});
+
+test('invitation: the user is emailed a link and chooses their own password', async () => {
+  const { outbox } = await import('../src/lib/mailer.js');
+  const admin = await signup('v1');
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles[2].id;
+  const email = `invitee-${uniq}@example.com`;
+  const created = await api('POST', '/api/users', { token: admin, body: { name: 'Invitee', email, role_id: role, lang: 'en' } });
+  assert.equal(created.status, 201);
+  assert.deepEqual([created.body.invite_pending, created.body.invite_sent, created.body.invite_link], [true, true, undefined]);
+  const mail = outbox.at(-1);
+  assert.equal(mail.to, email);
+  assert.match(mail.subject, /Company v1/);
+  const first = mail.text.match(/\?invite=([0-9a-f]+)/)[1];
+  // resending issues a fresh link and retires the old one
+  assert.equal((await api('POST', `/api/users/${created.body.id}/invite`, { token: admin, body: { lang: 'en' } })).body.invite_sent, true);
+  const second = outbox.at(-1).text.match(/\?invite=([0-9a-f]+)/)[1];
+  assert.equal((await api('POST', '/api/auth/reset', { body: { token: first, password } })).status, 400);
+  assert.equal((await login(email)).status, 401); // no usable password yet
+  assert.equal((await api('POST', '/api/auth/reset', { body: { token: second, password } })).status, 200);
+  assert.equal((await login(email)).status, 200);
+  const listed = (await api('GET', '/api/users', { token: admin })).body.find((u) => u.email === email);
+  assert.equal(listed.invite_pending, false);
+  assert.equal((await api('POST', `/api/users/${created.body.id}/invite`, { token: admin })).status, 404); // already active
+  // another company cannot resend or see this user
+  const other = await signup('v2');
+  assert.equal((await api('POST', `/api/users/${created.body.id}/invite`, { token: other })).status, 404);
+});
+
+test('email settings: only the platform admin; the password is never returned', async () => {
+  const token = await signup('m1');
+  assert.equal((await api('GET', '/api/platform/settings/smtp', { token })).status, 403);
+  assert.equal((await api('PUT', '/api/platform/settings/smtp', { token, body: { host: 'evil' } })).status, 403);
+  const put = await api('PUT', '/api/platform/settings/smtp', { token: platformToken, body: { host: 'test', port: 587, user: 'u@example.com', from: 'CRM <u@example.com>', password: 's3cret' } });
+  assert.equal(put.status, 200);
+  const got = (await api('GET', '/api/platform/settings/smtp', { token: platformToken })).body;
+  assert.deepEqual([got.host, got.has_password, got.password, got.pass_enc], ['test', true, undefined, undefined]);
+  const stored = (await pool.query("SELECT value FROM platform_settings WHERE key = 'smtp'")).rows[0].value;
+  assert.ok(stored.pass_enc && !JSON.stringify(stored).includes('s3cret')); // encrypted at rest
+  assert.equal((await api('POST', '/api/platform/settings/smtp/test', { token: platformToken, body: { to: 'x@example.com' } })).status, 200);
+  await pool.query("DELETE FROM platform_settings WHERE key = 'smtp'");
+});
+
+test('custom fields: defined per company, validated, kept on deals and contacts', async () => {
+  const token = await signup('k1');
+  const mk = (b) => api('POST', '/api/custom-fields', { token, body: b });
+  const budget = (await mk({ entity: 'lead', label: 'Budget', type: 'number' })).body.id;
+  const size = (await mk({ entity: 'lead', label: 'Size', type: 'select', options: ['S', 'M'] })).body.id;
+  const vip = (await mk({ entity: 'contact', label: 'VIP', type: 'checkbox' })).body.id;
+  const lead = await api('POST', '/api/leads', { token, body: { name: 'Custom', custom: { [budget]: '5000', [size]: 'XL', [vip]: true, bogus: 1 } } });
+  let row = (await api('GET', '/api/leads', { token })).body.find((l) => l.id === lead.body.id);
+  assert.deepEqual(row.custom, { [budget]: 5000, [size]: null }); // bad option nulled, unknown and wrong-entity keys dropped
+  await api('PATCH', `/api/leads/${lead.body.id}`, { token, body: { custom: { [size]: 'M' } } });
+  row = (await api('GET', '/api/leads', { token })).body.find((l) => l.id === lead.body.id);
+  assert.deepEqual(row.custom, { [budget]: 5000, [size]: 'M' }); // merge, not replace
+  await api('PATCH', `/api/contacts/${lead.body.contact_id}`, { token, body: { custom: { [vip]: true } } });
+  assert.deepEqual((await api('GET', `/api/contacts/${lead.body.contact_id}`, { token })).body.custom, { [vip]: true });
+  // agents cannot manage fields; other companies neither see nor can use these fields
+  const role = (await api('GET', '/api/roles', { token })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const email = `cf-agent-${uniq}@example.com`;
+  await api('POST', '/api/users', { token, body: { name: 'Agent', email, password, role_id: role } });
+  const agent = (await login(email)).body.token;
+  assert.equal((await mk.call(null, { entity: 'lead', label: 'x', type: 'text' })).status, 201);
+  assert.equal((await api('POST', '/api/custom-fields', { token: agent, body: { entity: 'lead', label: 'y', type: 'text' } })).status, 403);
+  const other = await signup('k2');
+  assert.equal((await api('GET', '/api/custom-fields', { token: other })).body.length, 0);
+  assert.equal((await api('DELETE', `/api/custom-fields/${budget}`, { token: other })).status, 404);
+  const foreign = await api('POST', '/api/leads', { token: other, body: { name: 'F', custom: { [budget]: 9 } } });
+  assert.deepEqual((await api('GET', '/api/leads', { token: other })).body.find((l) => l.id === foreign.body.id).custom, {});
+});
+
+test('multiple pipelines: separate stages and deals; default cannot be deleted', async () => {
+  const token = await signup('g1');
+  const created = await api('POST', '/api/pipelines', { token, body: { name: 'Renewals', lang: 'en' } });
+  assert.equal(created.status, 201);
+  let all = (await api('GET', '/api/pipelines', { token })).body;
+  assert.deepEqual(all.map((p) => [p.name, p.is_default, p.stages.length]), [['المبيعات', true, 6], ['Renewals', false, 6]]);
+  const renewals = all[1];
+  const inSecond = await api('POST', '/api/leads', { token, body: { name: 'Renewal deal', pipeline_id: renewals.id } });
+  const inDefault = await api('POST', '/api/leads', { token, body: { name: 'New deal' } });
+  assert.equal(inSecond.status, 201);
+  const second = (await api('GET', `/api/leads?pipeline_id=${renewals.id}`, { token })).body;
+  assert.deepEqual(second.map((l) => [l.name, l.stage_name]), [['Renewal deal', 'New']]);
+  assert.equal((await api('GET', `/api/leads?pipeline_id=${all[0].id}`, { token })).body[0].id, inDefault.body.id);
+  assert.equal((await api('GET', `/api/pipeline?id=${renewals.id}`, { token })).body.stages[0].name, 'New');
+  assert.equal((await api('POST', '/api/stages', { token, body: { name: 'Extra', pipeline_id: renewals.id } })).status, 201);
+  assert.equal((await api('DELETE', `/api/pipelines/${all[0].id}`, { token })).status, 409);   // default
+  assert.equal((await api('DELETE', `/api/pipelines/${renewals.id}`, { token })).status, 409); // has deals
+  await api('DELETE', `/api/leads/${inSecond.body.id}`, { token });
+  assert.equal((await api('DELETE', `/api/pipelines/${renewals.id}`, { token })).status, 204);
+  // another company cannot create deals in, read, or delete this company's pipeline
+  const other = await signup('g2');
+  assert.equal((await api('POST', '/api/leads', { token: other, body: { name: 'x', pipeline_id: all[0].id } })).status, 400);
+  assert.equal((await api('GET', `/api/pipeline?id=${all[0].id}`, { token: other })).status, 404);
+  assert.equal((await api('DELETE', `/api/pipelines/${all[0].id}`, { token: other })).status, 404);
 });
