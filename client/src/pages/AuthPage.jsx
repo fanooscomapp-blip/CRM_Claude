@@ -68,6 +68,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, onR
         {mode === 'login' && <button type="button" className="link" onClick={() => go('forgot')}>{t('auth.forgot')}</button>}
         {mode === 'login' && <button type="button" className="link" onClick={() => go('register')}>{t('auth.toRegister')}</button>}
         {mode !== 'login' && <button type="button" className="link" onClick={backToLogin}>{mode === 'register' ? t('auth.toLogin') : t('auth.back')}</button>}
+        <p className="legal-links"><a href="/privacy">{getLang() === 'ar' ? 'سياسة الخصوصية' : 'Privacy Policy'}</a> · <a href="/terms">{getLang() === 'ar' ? 'شروط الخدمة' : 'Terms of Service'}</a></p>
       </form>
     </div>
   );

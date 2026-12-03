@@ -14,6 +14,7 @@ import SettingsPage from './pages/SettingsPage.jsx';
 import PlatformPage from './pages/PlatformPage.jsx';
 import ChangePasswordModal from './pages/ChangePasswordModal.jsx';
 import NotificationsBell from './pages/NotificationsBell.jsx';
+import LegalPage from './pages/LegalPage.jsx';
 
 const TABS = ['dashboard', 'pipeline', 'inbox', 'leads', 'contacts', 'tasks', 'team', 'settings'];
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
@@ -35,6 +36,8 @@ export default function App() {
   const langButton = <button type="button" className="link" onClick={toggleLang}>{t('app.lang')}</button>;
   const clearReset = () => { window.history.replaceState(null, '', window.location.pathname); setResetToken(null); };
 
+  const legal = { '/privacy': 'privacy', '/terms': 'terms' }[window.location.pathname.replace(/\/$/, '')];
+  if (legal) return <LegalPage key={lang} kind={legal} langButton={langButton} />;
   if (loading) return <div className="center muted">{t('app.loading')}</div>;
   if (!user || resetToken) {
     return (

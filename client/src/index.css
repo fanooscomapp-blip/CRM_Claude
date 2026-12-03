@@ -227,3 +227,11 @@ table.hover tbody tr { cursor:pointer; } table.hover tbody tr:hover { background
   .inbox.has-active .conv-list { display:none; } .inbox:not(.has-active) .thread-col { display:none; }
   .back { display:block; } .thread { height:calc(100vh - 210px); }
 }
+
+/* Public legal pages */
+.legal { max-width:760px; margin:0 auto; padding:20px 16px 48px; }
+.legal-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+.legal-brand { font-weight:700; font-size:18px; color:var(--petrol); text-decoration:none; }
+.legal-head nav { display:flex; gap:14px; align-items:center; } .legal a { color:var(--brand); }
+.legal article h2 { margin-top:22px; font-size:16px; } .legal article p { line-height:1.75; max-width:68ch; }
+.legal-links { text-align:center; font-size:12.5px; margin:12px 0 0; } .legal-links a { color:var(--muted); }
