@@ -1,8 +1,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api } from '../lib/api.js';
+import { api, blobUrl } from '../lib/api.js';
 import { t, initials, relTime, timeOnly, dateOnly, dayKey } from '../lib/i18n.js';
 
 const paramCount = (body) => new Set([...(body || '').matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1])).size;
+
+// Loads an attachment through the authenticated API and shows it according to its kind.
+function Media({ message }) {
+  const [url, setUrl] = useState(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let made; let cancelled = false;
+    blobUrl(`/messages/${message.id}/media`).then((u) => { made = u; if (!cancelled) setUrl(u); }).catch(() => { if (!cancelled) setFailed(true); });
+    return () => { cancelled = true; if (made) URL.revokeObjectURL(made); };
+  }, [message.id]);
+  const label = t(`wa.media.${message.type}`);
+  if (failed) return <div className="media-note">{label} · {t('wa.mediaFailed')}</div>;
+  if (!url) return <div className="media-note">{label} · {t('wa.mediaLoading')}</div>;
+  if (message.type === 'image' || message.type === 'sticker') return <a href={url} target="_blank" rel="noreferrer"><img className="media-img" src={url} alt={label} /></a>;
+  if (message.type === 'audio') return <audio className="media-audio" controls src={url} />;
+  if (message.type === 'video') return <video className="media-img" controls src={url} />;
+  return <a className="media-file" href={url} download={message.media_name || 'file'}>{message.media_name || label} · {t('wa.download')}</a>;
+}
 
 function Thread({ conv, users, can, onChanged }) {
   const [data, setData] = useState(null);
@@ -57,7 +75,8 @@ function Thread({ conv, users, can, onChanged }) {
             <div key={m.id} className="bubble-wrap">
               {showDay && <div className="day-sep">{dateOnly(m.created_at)}</div>}
               <div className={`bubble ${m.direction} ${m.status === 'failed' ? 'failed' : ''}`}>
-                <div className="bubble-body">{m.body || `[${m.type}]`}</div>
+                {m.has_media && <Media message={m} />}
+                {(m.body || !m.has_media) && <div className="bubble-body">{m.body || `[${m.type}]`}</div>}
                 <div className="bubble-meta">
                   {m.direction === 'out' && <span>{m.source === 'app' ? t('wa.fromApp') : m.sent_by_name}</span>}
                   <span dir="ltr">{timeOnly(m.created_at)}</span>
@@ -124,11 +143,11 @@ function StartModal({ onClose, onStarted }) {
   );
 }
 
-export default function InboxPage({ can, goTo }) {
+export default function InboxPage({ can, goTo, openId, onOpened }) {
   const [status, setStatus] = useState(null);
   const [convs, setConvs] = useState([]);
   const [users, setUsers] = useState([]);
-  const [activeId, setActiveId] = useState(null);
+  const [activeId, setActiveId] = useState(openId || null);
   const [search, setSearch] = useState('');
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
@@ -136,6 +155,9 @@ export default function InboxPage({ can, goTo }) {
   const load = useCallback(() => api(`/conversations${search ? `?q=${encodeURIComponent(search)}` : ''}`).then(setConvs).catch((e) => setError(e.message)), [search]);
   useEffect(() => { api('/whatsapp/connection').then(setStatus).catch((e) => setError(e.message)); api('/users').then(setUsers).catch(() => {}); }, []);
   useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); const id = setInterval(load, 10000); return () => { clearTimeout(timer); clearInterval(id); }; }, [load, search]);
+
+  // Arriving from a deal or contact screen: open that conversation once.
+  useEffect(() => { if (openId) { setActiveId(openId); onOpened?.(); } }, [openId]);
 
   if (status && !status.connected) {
     return (

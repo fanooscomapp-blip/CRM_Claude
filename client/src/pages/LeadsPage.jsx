@@ -4,7 +4,7 @@ import { t, money, dateOnly, dateTime, SOURCES, sourceLabel } from '../lib/i18n.
 import LeadModal from './LeadModal.jsx';
 import ImportModal from './ImportModal.jsx';
 
-export default function LeadsPage({ user, can }) {
+export default function LeadsPage({ user, can, openChat }) {
   const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [leads, setLeads] = useState([]);
@@ -75,7 +75,7 @@ export default function LeadsPage({ user, can }) {
       </div>
       {importing && <ImportModal pipelines={pipelines} users={users} user={user} can={can} onClose={() => setImporting(false)} onDone={load} />}
       {editing && (
-        <LeadModal lead={editing} pipelines={pipelines} users={users} user={user} can={can}
+        <LeadModal lead={editing} pipelines={pipelines} users={users} user={user} can={can} openChat={openChat}
           onClose={() => { setEditing(null); load(); }} onSaved={() => { setEditing(null); load(); }} />
       )}
     </>

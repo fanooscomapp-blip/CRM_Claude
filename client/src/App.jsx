@@ -28,6 +28,9 @@ export default function App() {
   const [lang, setLangState] = useState(getLang());
   const [changingPassword, setChangingPassword] = useState(false);
   const [resetToken, setResetToken] = useState(resetTokenFromUrl());
+  const [chatId, setChatId] = useState(null);
+  // Open (or start) the WhatsApp conversation with a contact from anywhere in the app.
+  const openChat = async (contactId) => { const r = await api('/conversations', { method: 'POST', body: { contact_id: contactId } }); setChatId(r.id); setTab('inbox'); };
 
   const loadMe = () => api('/auth/me').then(setUser).catch(() => setToken(null)).finally(() => setLoading(false));
   useEffect(() => { if (getToken() && !resetToken) loadMe(); }, []);
@@ -50,10 +53,10 @@ export default function App() {
   const logout = () => { setToken(null); setUser(null); };
   const pages = {
     dashboard: <DashboardPage user={user} can={can} goTo={setTab} />,
-    pipeline: <PipelinePage user={user} can={can} />,
-    inbox: <InboxPage user={user} can={can} goTo={setTab} />,
-    leads: <LeadsPage user={user} can={can} />,
-    contacts: <ContactsPage user={user} can={can} />,
+    pipeline: <PipelinePage user={user} can={can} openChat={openChat} />,
+    inbox: <InboxPage user={user} can={can} goTo={setTab} openId={chatId} onOpened={() => setChatId(null)} />,
+    leads: <LeadsPage user={user} can={can} openChat={openChat} />,
+    contacts: <ContactsPage user={user} can={can} openChat={openChat} />,
     tasks: <TasksPage user={user} can={can} />,
     team: <TeamPage user={user} can={can} />,
     settings: <SettingsPage user={user} can={can} />,

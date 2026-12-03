@@ -20,6 +20,8 @@ const graphStub = http.createServer((req, res) => {
     graphCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, body: raw ? JSON.parse(raw) : null });
     res.setHeader('content-type', 'application/json');
     if (graphFail || req.headers.authorization === 'Bearer bad-token-0000000000000000') { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: graphFail || 'Invalid OAuth access token' } })); }
+    if (req.url === '/media-file') { res.setHeader('content-type', 'image/jpeg'); return res.end(Buffer.from('JPEGDATA')); }
+    if (req.url === '/MEDIA123' || req.url === '/MEDIA999') return res.end(JSON.stringify({ url: `http://127.0.0.1:${graphStub.address().port}/media-file`, mime_type: req.url === '/MEDIA999' ? 'text/html' : 'image/jpeg' }));
     if (req.url.includes('message_templates') && req.method === 'GET') return res.end(JSON.stringify({ data: [{ name: 'hello_world', language: 'en_US', status: 'APPROVED', category: 'UTILITY', components: [{ type: 'BODY', text: 'Hello {{1}}' }] }] }));
     if (req.url.includes('message_templates')) return res.end(JSON.stringify({ id: 'tpl1', status: 'PENDING' }));
     if (req.url.endsWith('/messages')) return res.end(JSON.stringify({ messages: [{ id: `wamid.out.${graphCalls.length}` }] }));
@@ -27,6 +29,7 @@ const graphStub = http.createServer((req, res) => {
   });
 }).listen(0);
 process.env.META_GRAPH_BASE = `http://127.0.0.1:${graphStub.address().port}`;
+process.env.MEDIA_DIR = (await import('node:fs')).mkdtempSync('/tmp/crm-media-');
 
 const { migrate } = await import('../src/db/migrate.js');
 const { createApp } = await import('../src/app.js');
@@ -581,6 +584,23 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   const failed = await api('POST', `/api/conversations/${id}/messages`, { token, body: { template: { name: 'hello_world', language: 'en_US' } } });
   graphFail = null;
   assert.match(failed.body.error, /not in allowed list/);
+
+  // an image is downloaded and served only to those who can see the conversation; risky types are forced to download
+  const { processWebhook } = await import('../src/lib/whatsapp.js');
+  const media = (waId, mediaId, mime) => hook({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId }, contacts: [{ wa_id: '201005550001', profile: { name: 'Customer One' } }],
+    messages: [{ id: waId, from: '201005550001', timestamp: String(Math.floor(Date.now() / 1000)), type: mime === 'text/html' ? 'document' : 'image',
+      [mime === 'text/html' ? 'document' : 'image']: { id: mediaId, mime_type: mime, caption: 'صورة المنتج', filename: mime === 'text/html' ? 'page.html' : undefined } }] } }] }] });
+  await media('wamid.in.img', 'MEDIA123', 'image/jpeg'); await processWebhook.pending;
+  await media('wamid.in.html', 'MEDIA999', 'text/html'); await processWebhook.pending;
+  const withMedia = (await api('GET', `/api/conversations/${id}/messages`, { token })).body.messages.filter((m) => m.has_media);
+  assert.deepEqual(withMedia.map((m) => [m.type, m.body, m.media_mime]), [['image', 'صورة المنتج', 'image/jpeg'], ['document', 'صورة المنتج', 'text/html']]);
+  const fetchMedia = (mid, tok) => fetch(`${base}/api/messages/${mid}/media`, { headers: { authorization: `Bearer ${tok}` } });
+  const img = await fetchMedia(withMedia[0].id, token);
+  assert.deepEqual([img.status, img.headers.get('content-type'), await img.text()], [200, 'image/jpeg', 'JPEGDATA']);
+  const html = await fetchMedia(withMedia[1].id, token);
+  assert.deepEqual([html.headers.get('content-type'), html.headers.get('content-disposition').startsWith('attachment')], ['application/octet-stream', true]);
+  assert.equal((await fetchMedia(withMedia[0].id, other)).status, 404);
+  assert.equal((await fetch(`${base}/api/messages/${withMedia[0].id}/media`)).status, 401);
 
   // the other company sees nothing, cannot read or write this thread; an unknown number's webhook is ignored
   assert.equal((await api('GET', '/api/conversations', { token: other })).body.length, 0);

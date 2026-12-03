@@ -43,7 +43,7 @@ export function messageText(m) {
     case 'button': return m.button?.text || '';
     case 'interactive': return m.interactive?.button_reply?.title || m.interactive?.list_reply?.title || '';
     case 'image': case 'video': case 'document': case 'audio': case 'sticker':
-      return m[m.type]?.caption || m[m.type]?.filename || '';
+      return m[m.type]?.caption || '';
     case 'location': return [m.location?.name, m.location?.address].filter(Boolean).join(' - ');
     default: return '';
   }
@@ -81,21 +81,29 @@ async function ensureLead(q, tenantId, contact) {
   if (lead) await q("INSERT INTO activities (tenant_id, lead_id, type, body) VALUES ($1,$2,'created','WhatsApp')", [tenantId, lead.id]);
 }
 
+const MEDIA_TYPES = ['image', 'video', 'audio', 'document', 'sticker'];
+const mediaOf = (m) => (MEDIA_TYPES.includes(m.type) && m[m.type]?.id
+  ? { id: String(m[m.type].id), mime: (m[m.type].mime_type || '').split(';')[0] || null, name: (m[m.type].filename || '').slice(0, 200) || null }
+  : null);
+
+// Returns the new message id, or null when Meta re-delivered a message we already have.
 async function storeMessage(q, tenantId, conversationId, m) {
   const r = await q(
-    `INSERT INTO messages (tenant_id, conversation_id, direction, source, wa_id, type, body, status, created_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,
+    `INSERT INTO messages (tenant_id, conversation_id, direction, source, wa_id, type, body, status, media_id, media_mime, media_name, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$10,$11,$12,
        -- Meta's timestamps are whole seconds: for live messages use arrival time so threads keep their order;
        -- keep Meta's time only for messages that are genuinely old (delayed delivery, history).
        CASE WHEN to_timestamp($9::double precision) < now() - interval '1 minute' THEN to_timestamp($9::double precision) ELSE now() END)
      ON CONFLICT (tenant_id, wa_id) WHERE wa_id IS NOT NULL DO NOTHING RETURNING id`,
-    [tenantId, conversationId, m.direction, m.source, m.waId, m.type, m.body, m.status, m.timestamp || null]);
-  return r.rowCount > 0; // false = Meta re-delivered a message we already have
+    [tenantId, conversationId, m.direction, m.source, m.waId, m.type, m.body, m.status, m.timestamp || null,
+      m.media?.id || null, m.media?.mime || null, m.media?.name || null]);
+  return r.rows[0]?.id || null;
 }
 
 // Handle one webhook payload from Meta. Each number is looked up in our own table to find its tenant;
 // nothing in the payload can pick the tenant.
 export async function processWebhook(payload) {
+  const toDownload = [];
   for (const entry of payload?.entry || []) {
     for (const change of entry.changes || []) {
       const value = change.value || {};
@@ -113,8 +121,9 @@ export async function processWebhook(payload) {
           const contact = await contactForPhone(q, conn.tenant_id, phone, names[m.from]);
           const convId = await conversationFor(q, conn.tenant_id, conn.id, contact.id);
           const body = messageText(m);
-          const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'in', source: 'customer', waId: m.id, type: m.type, body, status: 'received', timestamp: m.timestamp });
+          const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'in', source: 'customer', waId: m.id, type: m.type, body, status: 'received', timestamp: m.timestamp, media: mediaOf(m) });
           if (!isNew) continue;
+          if (mediaOf(m)) toDownload.push([conn.tenant_id, isNew]);
           await q(`UPDATE conversations SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, unread = unread + 1 WHERE id = $1`,
             [convId, (body || `[${m.type}]`).slice(0, 120)]);
           await ensureLead(q, conn.tenant_id, contact);
@@ -130,7 +139,8 @@ export async function processWebhook(payload) {
           const contact = await contactForPhone(q, conn.tenant_id, phone, null);
           const convId = await conversationFor(q, conn.tenant_id, conn.id, contact.id);
           const body = messageText(m);
-          const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'out', source: 'app', waId: m.id, type: m.type, body, status: 'sent', timestamp: m.timestamp });
+          const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'out', source: 'app', waId: m.id, type: m.type, body, status: 'sent', timestamp: m.timestamp, media: mediaOf(m) });
+          if (isNew && mediaOf(m)) toDownload.push([conn.tenant_id, isNew]);
           if (isNew) await q('UPDATE conversations SET last_message_at = now(), last_preview = $2 WHERE id = $1', [convId, (body || `[${m.type}]`).slice(0, 120)]);
         }
         // Delivery receipts for messages we sent.
@@ -143,5 +153,11 @@ export async function processWebhook(payload) {
         }
       });
     }
+  }
+  // Fetch attachments after the transaction has committed; the webhook answer does not wait for them.
+  if (toDownload.length) {
+    const { downloadMedia } = await import('./media.js');
+    processWebhook.pending = Promise.allSettled(toDownload.map(([tenantId, id]) =>
+      downloadMedia(tenantId, id).catch((err) => console.warn('whatsapp media download failed:', err.message))));
   }
 }

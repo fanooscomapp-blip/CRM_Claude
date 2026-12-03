@@ -10,7 +10,7 @@ const STAGE_HUES = ['#56708F', '#3D7F96', '#2B8C8C', '#3A9477', '#6B9645', '#A08
 const stageColor = (stage, openIndex) => (stage.kind === 'won' ? '#1E7A46' : stage.kind === 'lost' ? '#B3372B' : STAGE_HUES[openIndex % STAGE_HUES.length]);
 const daysIn = (v) => Math.max(0, Math.floor((Date.now() - new Date(v).getTime()) / 86400000));
 
-export default function PipelinePage({ user, can }) {
+export default function PipelinePage({ user, can, openChat }) {
   const [pipelines, setPipelines] = useState([]);
   const [pipelineId, setPipelineId] = useState(null);
   const [leads, setLeads] = useState([]);
@@ -142,7 +142,7 @@ export default function PipelinePage({ user, can }) {
         })}
       </div>
       {editing && (
-        <LeadModal lead={editing} pipelines={pipelines} pipelineId={pipeline?.id} users={users} user={user} can={can}
+        <LeadModal lead={editing} pipelines={pipelines} pipelineId={pipeline?.id} users={users} user={user} can={can} openChat={openChat}
           onClose={() => { setEditing(null); load(); }} onSaved={() => { setEditing(null); load(); }} />
       )}
       {managing && pipeline && <StagesModal pipeline={pipeline} canDelete={pipelines.length > 1} onClose={() => setManaging(false)} onChanged={load} onSelect={setPipelineId} />}

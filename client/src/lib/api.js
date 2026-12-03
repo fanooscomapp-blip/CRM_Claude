@@ -29,3 +29,10 @@ export async function download(path, filename) {
   a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
 }
+
+// Fetches a protected file (e.g. a WhatsApp attachment) and returns a temporary object URL for it.
+export async function blobUrl(path) {
+  const res = await fetch('/api' + path, { headers: { authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new Error(errorText(''));
+  return URL.createObjectURL(await res.blob());
+}

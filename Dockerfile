@@ -14,6 +14,8 @@ COPY server/package*.json ./
 RUN npm ci --omit=dev
 COPY server/ ./
 COPY --from=client-build /app/client/dist ./public
+# WhatsApp attachments are stored here (a named volume in docker-compose).
+RUN mkdir -p /data/media && chown -R node:node /data
 USER node
 EXPOSE 4100
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 CMD wget -qO- http://localhost:4100/api/health || exit 1

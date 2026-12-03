@@ -5,6 +5,9 @@ import { requirePermission } from '../middleware/auth.js';
 import { encrypt, decrypt } from '../lib/crypto.js';
 import { graph, conversationFor } from '../lib/whatsapp.js';
 import { tenantPlan } from '../lib/limits.js';
+import path from 'node:path';
+import fs from 'node:fs';
+import { downloadMedia, MEDIA_DIR } from '../lib/media.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -131,7 +134,8 @@ router.get('/conversations/:id/messages', async (req, res) => {
   const data = await req.db(async (q) => {
     const cv = await visibleConversation(q, req, id);
     const messages = (await q(
-      `SELECT m.id, m.direction, m.source, m.type, m.body, m.status, m.error, m.created_at, u.name AS sent_by_name
+      `SELECT m.id, m.direction, m.source, m.type, m.body, m.status, m.error, m.created_at, u.name AS sent_by_name,
+              (m.media_id IS NOT NULL) AS has_media, m.media_mime, m.media_name
          FROM messages m LEFT JOIN users u ON u.id = m.sent_by WHERE m.conversation_id = $1 ORDER BY m.created_at DESC LIMIT 300`, [id])).rows.reverse();
     await q('UPDATE conversations SET unread = 0 WHERE id = $1 AND unread > 0', [id]);
     const deals = (await q(
@@ -189,6 +193,30 @@ router.post('/conversations/:id/messages', requirePermission('leads.edit'), asyn
     return m;
   });
   res.status(201).json(row);
+});
+
+// An attachment of a message. Only people who can see the conversation get it.
+// Types a browser could execute (HTML, SVG...) are always sent as a download, never rendered.
+const INLINE = /^(image\/(jpeg|png|webp|gif)|audio\/[\w.+-]+|video\/(mp4|3gpp)|application\/pdf)$/;
+router.get('/messages/:id/media', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const m = await req.db(async (q) => (await q(
+    `SELECT m.id, m.media_path, m.media_mime, m.media_name FROM messages m JOIN conversations cv ON cv.id = m.conversation_id
+      WHERE m.id = $2 AND m.media_id IS NOT NULL AND ${VISIBLE}`, [scope(req), id])).rows[0]);
+  if (!m) throw notFound();
+  let rel = m.media_path;
+  if (!rel) {
+    try { rel = await downloadMedia(req.user.tenant_id, id); }
+    catch (err) { throw new HttpError(502, `WhatsApp: ${err.message}`.slice(0, 200)); }
+  }
+  const file = path.join(MEDIA_DIR, rel || '');
+  // The stored path always starts with this company's id; anything else is refused.
+  if (!rel || !rel.startsWith(`${req.user.tenant_id}${path.sep}`) || !fs.existsSync(file)) throw notFound();
+  const mime = INLINE.test(m.media_mime || '') ? m.media_mime : 'application/octet-stream';
+  res.setHeader('Content-Type', mime);
+  res.setHeader('Content-Disposition', `${mime === 'application/octet-stream' ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(m.media_name || 'file')}`);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  fs.createReadStream(file).pipe(res);
 });
 
 export default router;

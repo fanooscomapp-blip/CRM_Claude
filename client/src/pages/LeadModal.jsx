@@ -7,7 +7,7 @@ import CustomFields from './CustomFields.jsx';
 const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email', 'whatsapp'];
 const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change'];
 
-export default function LeadModal({ lead, pipelines, pipelineId, users, user, can, onClose, onSaved }) {
+export default function LeadModal({ lead, pipelines, pipelineId, users, user, can, openChat, onClose, onSaved }) {
   const isNew = !lead.id;
   // An existing deal stays in its pipeline; a new one can pick a pipeline when there are several.
   const [pipeId, setPipeId] = useState(lead.pipeline_id || pipelineId || pipelines.find((p) => p.is_default)?.id || pipelines[0]?.id);
@@ -125,6 +125,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
             <div className="actions">
               {editable && <button className="primary">{t('common.save')}</button>}
               <button type="button" onClick={onClose}>{t('common.close')}</button>
+              {!isNew && lead.phone && openChat && <button type="button" className="wa-button" onClick={() => openChat(lead.contact_id).catch((err) => setError(err.message))}>{t('wa.openChat')}</button>}
               <div className="spacer" />
               {!isNew && can('leads.delete') && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
             </div>

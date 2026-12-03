@@ -4,7 +4,7 @@ import { t, money, initials } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
 import CustomFields from './CustomFields.jsx';
 
-function ContactModal({ contact, pipelines, users, user, can, onClose, onChanged }) {
+function ContactModal({ contact, pipelines, users, user, can, openChat, onClose, onChanged }) {
   const isNew = !contact.id;
   const [form, setForm] = useState({
     name: contact.name || '', phone: contact.phone || '', email: contact.email || '', company: contact.company || '',
@@ -59,6 +59,7 @@ function ContactModal({ contact, pipelines, users, user, can, onClose, onChanged
             <div className="actions">
               {editable && <button className="primary">{t('common.save')}</button>}
               <button type="button" onClick={onClose}>{t('common.close')}</button>
+              {!isNew && contact.phone && <button type="button" className="wa-button" onClick={() => openChat(contact.id).catch((err) => setError(err.message))}>{t('wa.openChat')}</button>}
               <div className="spacer" />
               {!isNew && can('leads.delete') && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
             </div>
@@ -85,7 +86,7 @@ function ContactModal({ contact, pipelines, users, user, can, onClose, onChanged
       </div>
       {dealEditing && (
         <div onClick={(e) => e.stopPropagation()}>
-          <LeadModal lead={dealEditing} pipelines={pipelines} users={users} user={user} can={can}
+          <LeadModal lead={dealEditing} pipelines={pipelines} users={users} user={user} can={can} openChat={openChat}
             onClose={() => { setDealEditing(null); loadDeals(); }} onSaved={() => { setDealEditing(null); loadDeals(); onChanged(); }} />
         </div>
       )}
@@ -134,7 +135,7 @@ function CompanyModal({ company, can, onClose, onChanged }) {
   );
 }
 
-export default function ContactsPage({ user, can }) {
+export default function ContactsPage({ user, can, openChat }) {
   const [view, setView] = useState('contacts');
   const [search, setSearch] = useState('');
   const [rows, setRows] = useState([]);
@@ -193,7 +194,7 @@ export default function ContactsPage({ user, can }) {
         )}
         {rows.length === 0 && <p className="muted pad">{view === 'contacts' ? t('con.empty') : t('co.empty')}</p>}
       </div>
-      {editing && view === 'contacts' && <ContactModal contact={editing} pipelines={pipelines} users={users} user={user} can={can} onClose={() => setEditing(null)} onChanged={load} />}
+      {editing && view === 'contacts' && <ContactModal contact={editing} pipelines={pipelines} users={users} user={user} can={can} openChat={openChat} onClose={() => setEditing(null)} onChanged={load} />}
       {editing && view === 'companies' && <CompanyModal company={editing} can={can} onClose={() => setEditing(null)} onChanged={load} />}
     </>
   );

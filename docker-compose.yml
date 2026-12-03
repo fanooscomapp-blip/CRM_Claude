@@ -37,6 +37,8 @@ services:
       META_APP_ID: ${META_APP_ID:-}
       META_APP_SECRET: ${META_APP_SECRET:-}
       META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
+    volumes:
+      - media_data:/data
     ports:
       # Local only. In production Caddy (or your existing reverse proxy) fronts it.
       - "127.0.0.1:${APP_PORT:-4100}:4100"
@@ -60,3 +62,4 @@ services:
 
 volumes:
   db_data:
+  media_data:
