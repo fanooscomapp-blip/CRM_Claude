@@ -102,7 +102,7 @@ export async function processWebhook(payload) {
       const phoneNumberId = value.metadata?.phone_number_id;
       if (!phoneNumberId) continue;
       const conn = (await systemQuery('SELECT id, tenant_id FROM whatsapp_connections WHERE phone_number_id = $1', [String(phoneNumberId)])).rows[0];
-      if (!conn) continue;
+      if (!conn) { console.warn(`meta webhook: phone_number_id ${phoneNumberId} is not connected to any company`); continue; }
       const names = Object.fromEntries((value.contacts || []).map((c) => [c.wa_id, c.profile?.name]));
 
       await withTenant(conn.tenant_id, async (q) => {

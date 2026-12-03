@@ -17,16 +17,18 @@ router.get('/meta', async (req, res) => {
 
 router.post('/meta', async (req, res) => {
   const { appSecret } = await getMeta();
-  if (!appSecret) return res.sendStatus(503);
+  if (!appSecret) { console.warn('meta webhook rejected: no App Secret is configured (super admin > Meta app)'); return res.sendStatus(503); }
   const expected = 'sha256=' + crypto.createHmac('sha256', appSecret).update(req.rawBody || '').digest('hex');
   const given = String(req.headers['x-hub-signature-256'] || '');
   if (given.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) {
+    console.warn(`meta webhook rejected: signature does not match the configured App Secret (${given ? 'signature present' : 'no signature header'})`);
     return res.sendStatus(401);
   }
   // Store first, then process: a processing error never loses the event, and Meta is not made to retry.
   const { rows } = await systemQuery('INSERT INTO webhook_events (provider, payload) VALUES ($1,$2) RETURNING id', ['meta', JSON.stringify(req.body)]);
   try {
     await processWebhook(req.body);
+    console.log(`meta webhook processed: event ${rows[0].id}, field ${req.body?.entry?.[0]?.changes?.[0]?.field || '?'}`);
     await systemQuery('UPDATE webhook_events SET processed_at = now() WHERE id = $1', [rows[0].id]);
   } catch (err) {
     console.error('webhook processing failed:', err.message);
