@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
 import { defaultStages } from '../lib/permissions.js';
+import { getDistribution } from '../lib/distribution.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -92,6 +93,30 @@ router.delete('/pipelines/:id', requirePermission('pipeline.manage'), async (req
     await q('DELETE FROM pipelines WHERE id = $1', [id]);
   });
   res.status(204).end();
+});
+
+// ---- Lead distribution ----
+router.get('/settings/distribution', async (req, res) => res.json(await req.db(getDistribution)));
+
+router.put('/settings/distribution', requirePermission('settings.manage'), async (req, res) => {
+  const b = z.object({
+    mode: z.enum(['manual', 'auto']),
+    method: z.enum(['round_robin', 'least_open']).default('round_robin'),
+    pool: z.array(uuid).max(500).default([]),
+    by_source: z.record(z.string().max(40), z.array(uuid).max(500)).default({}),
+  }).parse(req.body);
+  const saved = await req.db(async (q) => {
+    // Keep only ids that are real users of this company.
+    const known = new Set((await q('SELECT id FROM users')).rows.map((r) => r.id));
+    const clean = (ids) => [...new Set(ids)].filter((id) => known.has(id));
+    const value = { mode: b.mode, method: b.method, pool: clean(b.pool),
+      by_source: Object.fromEntries(Object.entries(b.by_source).map(([k, v]) => [k, clean(v)]).filter(([, v]) => v.length)) };
+    await q(
+      `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'distribution', $2)
+       ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(value)]);
+    return value;
+  });
+  res.json(saved);
 });
 
 export default router;

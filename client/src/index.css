@@ -242,3 +242,6 @@ table.hover tbody tr { cursor:pointer; } table.hover tbody tr:hover { background
 .wa-button { color:#1E7A46; border-color:#B9DEC8; } .wa-button:hover { background:var(--good-soft); }
 .tree-row { display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--line-soft); }
 .role label { margin-bottom:12px; }
+.check-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:2px 12px; margin-bottom:8px; }
+.source-rule { border:1px solid var(--line); border-radius:var(--radius); padding:10px 12px; margin-bottom:10px; }
+input[type=radio] { width:16px; height:16px; accent-color:var(--brand); box-shadow:none; }

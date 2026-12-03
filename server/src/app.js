@@ -32,7 +32,7 @@ export function createApp() {
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use('/api/webhooks', webhookRoutes);
-  app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, skip: (req) => req.path === '/me' }), authRoutes);
+  app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: Number(process.env.AUTH_RATE_LIMIT || 100), skip: (req) => req.path === '/me' }), authRoutes);
   app.use('/api/platform', requirePlatform, platformRoutes);
   app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes, settingsRoutes, whatsappRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));

@@ -7,6 +7,7 @@ process.env.JWT_SECRET ||= 'test-secret';
 process.env.META_APP_SECRET = 'meta-secret';
 process.env.META_WEBHOOK_VERIFY_TOKEN = 'verify-me';
 process.env.SMTP_HOST = 'test';
+process.env.AUTH_RATE_LIMIT = '100000'; // the suite signs in far more often than a real client
 process.env.ENCRYPTION_KEY = 'ab'.repeat(32);
 process.env.PUBLIC_URL = 'https://crm.test';
 
@@ -684,4 +685,78 @@ test('hierarchy: a team leader sees and assigns only within their own reporting 
   const tl = roles.find((r) => r.name === 'Team Leader');
   await api('PATCH', `/api/roles/${tl.id}`, { token: admin, body: { name: tl.name, permissions: tl.permissions, scope: 'all' } });
   assert.equal((await names(leadA.token)).length, 4);
+});
+
+test('distribution: manual by default; automatic round-robin skips unavailable people and those on leave', async () => {
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const phoneId = `66${Date.now()}`;
+  let n = 0;
+  const inbound = (from) => { const raw = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId },
+    contacts: [{ wa_id: from, profile: { name: `C${from.slice(-2)}` } }], messages: [{ id: `wamid.d.${phoneId}.${++n}`, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: 'hi' } }] } }] }] });
+    return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+
+  const admin = await signup('z1');
+  await api('PUT', '/api/whatsapp/connection', { token: admin, body: { phone_number_id: phoneId, waba_id: '555555', access_token: 'good-token-000000000000000000' } });
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const mk = async (name) => {
+    const email = `${name.toLowerCase()}-d-${uniq}@example.com`;
+    const u = await api('POST', '/api/users', { token: admin, body: { name, email, password, role_id: role } });
+    return { id: u.body.id, token: (await login(email)).body.token };
+  };
+  const a = await mk('Aya'); const b = await mk('Bilal'); const c = await mk('Carim');
+  const owners = async () => Object.fromEntries((await api('GET', '/api/leads', { token: admin })).body.map((l) => [l.name, l.owner_name]));
+
+  // manual: nothing is assigned
+  assert.equal((await api('GET', '/api/settings/distribution', { token: admin })).body.mode, 'manual');
+  await inbound('201200000001');
+  assert.deepEqual(await owners(), { C01: null });
+
+  // automatic, pool of the three agents: strict turns
+  const put = await api('PUT', '/api/settings/distribution', { token: admin, body: { mode: 'auto', method: 'round_robin', pool: [a.id, b.id, c.id, '00000000-0000-4000-8000-000000000000'] } });
+  assert.deepEqual([put.status, put.body.pool.length], [200, 3]); // the unknown id was dropped
+  for (const p of ['02', '03', '04', '05']) await inbound(`2012000000${p}`);
+  let o = await owners();
+  assert.deepEqual([o.C02, o.C03, o.C04, o.C05], ['Aya', 'Bilal', 'Carim', 'Aya']);
+  // the lead owner also got the conversation and a notification, and can see it
+  { const r = await api('GET', '/api/conversations', { token: b.token }); assert.equal(r.body.length, 1, JSON.stringify(r)); }
+  assert.equal((await api('GET', '/api/notifications', { token: b.token })).body.items[0].type, 'lead_assigned');
+
+  // Bilal switches himself off; Carim is on leave today -> everything goes to Aya
+  assert.equal((await api('PATCH', `/api/users/${b.id}/availability`, { token: b.token, body: { is_available: false } })).status, 200);
+  const today = new Date().toISOString().slice(0, 10);
+  const leave = await api('POST', `/api/users/${c.id}/leaves`, { token: admin, body: { starts_on: today, ends_on: today, note: 'Annual leave' } });
+  assert.equal(leave.status, 201);
+  await inbound('201200000006'); await inbound('201200000007');
+  o = await owners();
+  assert.deepEqual([o.C06, o.C07], ['Aya', 'Aya']);
+  const listed = (await api('GET', '/api/users', { token: admin })).body;
+  assert.deepEqual(listed.filter((u) => !u.available_now).map((u) => u.name).sort(), ['Bilal', 'Carim']);
+  assert.equal(listed.find((u) => u.name === 'Carim').on_leave, true);
+  // leave removed -> Carim is next (he has waited longest)
+  assert.equal((await api('DELETE', `/api/leaves/${leave.body.id}`, { token: admin })).status, 204);
+  await inbound('201200000008');
+  assert.equal((await owners()).C08, 'Carim');
+  // nobody available -> stays unassigned
+  for (const u of [a, c]) await api('PATCH', `/api/users/${u.id}/availability`, { token: admin, body: { is_available: false } });
+  await inbound('201200000009');
+  assert.equal((await owners()).C09, null);
+
+  // a separate pool for a source, and "fewest open deals"
+  for (const u of [a, b, c]) await api('PATCH', `/api/users/${u.id}/availability`, { token: admin, body: { is_available: true } });
+  await api('PUT', '/api/settings/distribution', { token: admin, body: { mode: 'auto', method: 'least_open', pool: [a.id, b.id, c.id], by_source: { whatsapp: [b.id] } } });
+  await inbound('201200000010');
+  assert.equal((await owners()).C10, 'Bilal');
+  const imp = await api('POST', '/api/leads/import', { token: admin, body: { owner_id: 'auto', rows: [{ name: 'Imp1', phone: '+201300000001' }, { name: 'Imp2', phone: '+201300000002' }] } });
+  assert.equal(imp.body.created, 2);
+  o = await owners();
+  assert.ok(o.Imp1 && o.Imp2 && o.Imp1 !== 'Aya'); // Aya holds the most open deals, so she is last in line
+
+  // permissions: an agent cannot change the settings or someone else's availability; other companies are untouched
+  assert.equal((await api('PUT', '/api/settings/distribution', { token: a.token, body: { mode: 'manual' } })).status, 403);
+  assert.equal((await api('PATCH', `/api/users/${b.id}/availability`, { token: a.token, body: { is_available: false } })).status, 403);
+  assert.equal((await api('POST', `/api/users/${b.id}/leaves`, { token: a.token, body: { starts_on: today, ends_on: today } })).status, 403);
+  const other = await signup('z2');
+  assert.equal((await api('GET', '/api/settings/distribution', { token: other })).body.mode, 'manual');
+  assert.equal((await api('PATCH', `/api/users/${a.id}/availability`, { token: other, body: { is_available: false } })).status, 404);
+  assert.equal((await api('POST', `/api/users/${a.id}/leaves`, { token: other, body: { starts_on: today, ends_on: today } })).status, 404);
 });

@@ -7,6 +7,7 @@ import { requirePermission } from '../middleware/auth.js';
 import { assertUserSlot } from '../lib/limits.js';
 import crypto from 'node:crypto';
 import { issueLink } from '../lib/tokens.js';
+import { AVAILABLE_SQL } from '../lib/distribution.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -14,7 +15,9 @@ const uuid = z.string().uuid();
 // Anyone signed in can list teammates (needed for assigning leads).
 router.get('/users', async (req, res) => {
   const { rows } = await req.db((q) => q(
-    `SELECT u.id, u.name, u.email, u.is_active, u.invite_pending, u.role_id, r.name AS role, u.manager_id, m.name AS manager_name
+    `SELECT u.id, u.name, u.email, u.is_active, u.invite_pending, u.role_id, r.name AS role, u.manager_id, m.name AS manager_name,
+            u.is_available, (${AVAILABLE_SQL}) AS available_now,
+            EXISTS (SELECT 1 FROM user_leaves lv WHERE lv.user_id = u.id AND CURRENT_DATE BETWEEN lv.starts_on AND lv.ends_on) AS on_leave
        FROM users u JOIN roles r ON r.id = u.role_id LEFT JOIN users m ON m.id = u.manager_id ORDER BY u.created_at`));
   // assignable: may the current user hand work to this person (everyone, or only their own team)?
   res.json(rows.map((u) => ({ ...u, assignable: !req.scopeIds || req.scopeIds.includes(u.id) })));
@@ -111,6 +114,56 @@ router.patch('/users/:id', requirePermission('users.manage'), async (req, res) =
     if (err.code === '23503') throw new HttpError(400, 'Unknown role or manager');
     throw err;
   }
+});
+
+// Availability can be changed by the person themselves, by whoever manages users,
+// or by a manager for the people in their team.
+const canSetAvailability = (req, userId) =>
+  userId === req.user.id || req.can('users.manage') || (req.can('leads.assign') && (!req.scopeIds || req.scopeIds.includes(userId)));
+
+router.patch('/users/:id/availability', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const { is_available } = z.object({ is_available: z.boolean() }).parse(req.body);
+  if (!canSetAvailability(req, id)) throw new HttpError(403, 'Forbidden');
+  const { rows } = await req.db((q) => q('UPDATE users SET is_available = $2 WHERE id = $1 RETURNING id, is_available', [id, is_available]));
+  if (!rows[0]) throw notFound();
+  res.json(rows[0]);
+});
+
+router.get('/users/:id/leaves', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const { rows } = await req.db((q) => q(
+    `SELECT id, to_char(starts_on, 'YYYY-MM-DD') AS starts_on, to_char(ends_on, 'YYYY-MM-DD') AS ends_on, note
+       FROM user_leaves WHERE user_id = $1 AND ends_on >= CURRENT_DATE - 30 ORDER BY starts_on`, [id]));
+  res.json(rows);
+});
+
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+router.post('/users/:id/leaves', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object({ starts_on: day, ends_on: day, note: z.string().trim().max(200).nullish() }).parse(req.body);
+  if (b.ends_on < b.starts_on) throw new HttpError(400, 'The end date is before the start date');
+  if (!canSetAvailability(req, id)) throw new HttpError(403, 'Forbidden');
+  try {
+    const { rows } = await req.db((q) => q(
+      'INSERT INTO user_leaves (tenant_id, user_id, starts_on, ends_on, note) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+      [req.user.tenant_id, id, b.starts_on, b.ends_on, b.note || null]));
+    res.status(201).json(rows[0]);
+  } catch (err) {
+    if (err.code === '23503') throw notFound();
+    throw err;
+  }
+});
+
+router.delete('/leaves/:id', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  await req.db(async (q) => {
+    const lv = (await q('SELECT user_id FROM user_leaves WHERE id = $1', [id])).rows[0];
+    if (!lv) throw notFound();
+    if (!canSetAvailability(req, lv.user_id)) throw new HttpError(403, 'Forbidden');
+    await q('DELETE FROM user_leaves WHERE id = $1', [id]);
+  });
+  res.status(204).end();
 });
 
 router.get('/roles', async (req, res) => {

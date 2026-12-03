@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t } from '../lib/i18n.js';
+import { t, SOURCES, sourceLabel } from '../lib/i18n.js';
 
 const TYPES = ['text', 'number', 'date', 'select', 'checkbox'];
 const splitOptions = (v) => v.split(/[,،]/).map((o) => o.trim()).filter(Boolean);
@@ -76,6 +76,76 @@ function WhatsAppCard({ can }) {
   );
 }
 
+function UserChecks({ users, value, onChange, disabled }) {
+  const toggle = (id) => onChange(value.includes(id) ? value.filter((x) => x !== id) : [...value, id]);
+  return (
+    <div className="check-grid">
+      {users.filter((u) => u.is_active).map((u) => (
+        <label key={u.id} className="check"><input type="checkbox" disabled={disabled} checked={value.includes(u.id)} onChange={() => toggle(u.id)} />{u.name}</label>
+      ))}
+    </div>
+  );
+}
+
+function DistributionCard({ can }) {
+  const [cfg, setCfg] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [newSource, setNewSource] = useState('whatsapp');
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { Promise.all([api('/settings/distribution'), api('/users')]).then(([c, u]) => { setCfg(c); setUsers(u); }).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  if (!cfg) return null;
+  const edit = can('settings.manage');
+  const save = async (e) => {
+    e.preventDefault();
+    try { setCfg(await api('/settings/distribution', { method: 'PUT', body: cfg })); setMsg({ ok: true, text: t('dist.saved') }); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  const sources = Object.keys(cfg.by_source || {});
+  return (
+    <section className="card">
+      <h2>{t('dist.title')}</h2>
+      <p className="muted">{t('dist.help')}</p>
+      <form onSubmit={save}>
+        <fieldset disabled={!edit}>
+          {['manual', 'auto'].map((m) => (
+            <label key={m} className="check"><input type="radio" name="dist-mode" checked={cfg.mode === m} onChange={() => setCfg({ ...cfg, mode: m })} />{t(`dist.${m}`)}</label>
+          ))}
+          {cfg.mode === 'auto' && (
+            <>
+              <label className="spaced-top">{t('dist.method')}
+                <select value={cfg.method} onChange={(e) => setCfg({ ...cfg, method: e.target.value })}>
+                  <option value="round_robin">{t('dist.round_robin')}</option><option value="least_open">{t('dist.least_open')}</option>
+                </select>
+              </label>
+              <div className="form-section">{t('dist.pool')}</div>
+              <p className="muted">{t('dist.poolHelp')}</p>
+              <UserChecks users={users} value={cfg.pool} onChange={(pool) => setCfg({ ...cfg, pool })} />
+              <div className="form-section">{t('dist.bySource')}</div>
+              {sources.map((src) => (
+                <div key={src} className="source-rule">
+                  <div className="side-head"><strong>{sourceLabel(src)}</strong>
+                    <button type="button" className="danger" onClick={() => { const b = { ...cfg.by_source }; delete b[src]; setCfg({ ...cfg, by_source: b }); }}>{t('common.delete')}</button>
+                  </div>
+                  <UserChecks users={users} value={cfg.by_source[src]} onChange={(v) => setCfg({ ...cfg, by_source: { ...cfg.by_source, [src]: v } })} />
+                </div>
+              ))}
+              <div className="row">
+                <select className="filter" value={newSource} onChange={(e) => setNewSource(e.target.value)}>
+                  {SOURCES.filter((x) => !sources.includes(x)).map((x) => <option key={x} value={x}>{sourceLabel(x)}</option>)}
+                </select>
+                <button type="button" onClick={() => !sources.includes(newSource) && setCfg({ ...cfg, by_source: { ...cfg.by_source, [newSource]: [] } })}>{t('dist.addSource')}</button>
+              </div>
+              <p className="muted spaced-top">{t('dist.skipNote')}</p>
+            </>
+          )}
+        </fieldset>
+        {edit && <div className="actions"><button className="primary">{t('common.save')}</button></div>}
+      </form>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
 export default function SettingsPage({ can }) {
   const [fields, setFields] = useState([]);
   const [form, setForm] = useState({ entity: 'lead', label: '', type: 'text', options: '' });
@@ -98,6 +168,7 @@ export default function SettingsPage({ can }) {
     <div className="page">
       {error && <div className="error">{error}</div>}
       <WhatsAppCard can={can} />
+      {can('settings.manage') && <DistributionCard can={can} />}
       {can('settings.manage') && (
       <section className="card">
         <h2>{t('set.fields')}</h2>

@@ -2,6 +2,39 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, roleLabel, getLang, initials } from '../lib/i18n.js';
 
+function LeavesModal({ person, onClose }) {
+  const today = new Date().toISOString().slice(0, 10);
+  const [leaves, setLeaves] = useState([]);
+  const [f, setF] = useState({ starts_on: today, ends_on: today, note: '' });
+  const [error, setError] = useState('');
+  const load = () => api(`/users/${person.id}/leaves`).then(setLeaves).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, []);
+  const run = async (fn) => { try { setError(''); await fn(); await load(); } catch (err) { setError(err.message); } };
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="card modal" onClick={(e) => e.stopPropagation()}>
+        <h2>{t('avail.leaves')} · {person.name}</h2>
+        {error && <div className="error">{error}</div>}
+        {leaves.length === 0 && <p className="muted">{t('avail.noLeaves')}</p>}
+        {leaves.map((lv) => (
+          <div key={lv.id} className="task-line">
+            <span className="task-main"><span dir="ltr">{lv.starts_on} → {lv.ends_on}</span>{lv.note && <span className="muted">{lv.note}</span>}</span>
+            <button className="danger" onClick={() => run(() => api(`/leaves/${lv.id}`, { method: 'DELETE' }))}>{t('common.delete')}</button>
+          </div>
+        ))}
+        <form className="spaced-top" onSubmit={(e) => { e.preventDefault(); run(() => api(`/users/${person.id}/leaves`, { method: 'POST', body: f })); }}>
+          <div className="row">
+            <label>{t('avail.from')}<input type="date" dir="ltr" value={f.starts_on} onChange={(e) => setF({ ...f, starts_on: e.target.value, ends_on: e.target.value > f.ends_on ? e.target.value : f.ends_on })} required /></label>
+            <label>{t('avail.to')}<input type="date" dir="ltr" value={f.ends_on} min={f.starts_on} onChange={(e) => setF({ ...f, ends_on: e.target.value })} required /></label>
+          </div>
+          <label>{t('avail.note')}<input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
+          <div className="actions"><button className="primary">{t('avail.addLeave')}</button><button type="button" onClick={onClose}>{t('common.close')}</button></div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 // Indented view of who reports to whom (roots are people without a manager).
 function TeamTree({ users }) {
   const active = users.filter((u) => u.is_active);
@@ -29,6 +62,9 @@ export default function TeamPage({ user, can }) {
   const [newRole, setNewRole] = useState('');
   const [error, setError] = useState('');
   const [resetting, setResetting] = useState(null);
+  const [leavesFor, setLeavesFor] = useState(null);
+  // Same rule as the server: yourself, whoever manages users, or a manager for their own team.
+  const canAvail = (u) => u.id === user.id || can('users.manage') || (can('leads.assign') && u.assignable);
   const [newPassword, setNewPassword] = useState('');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 
@@ -69,7 +105,7 @@ export default function TeamPage({ user, can }) {
           </p>
         )}
         <table>
-          <thead><tr><th>{t('team.name')}</th><th>{t('team.email')}</th><th>{t('team.role')}</th><th>{t('team.manager')}</th><th>{t('team.status')}</th></tr></thead>
+          <thead><tr><th>{t('team.name')}</th><th>{t('team.email')}</th><th>{t('team.role')}</th><th>{t('team.manager')}</th><th>{t('avail.col')}</th><th>{t('team.status')}</th></tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
@@ -90,6 +126,21 @@ export default function TeamPage({ user, can }) {
                       {users.filter((m) => m.id !== u.id && m.is_active).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                     </select>
                   ) : (u.manager_name || t('team.noManager'))}
+                </td>
+                <td>
+                  <div className="cell-actions">
+                    <span className={`badge ${u.on_leave ? 'pending' : u.is_available ? 'active' : 'suspended'}`}>
+                      {u.on_leave ? t('avail.onLeave') : u.is_available ? t('avail.available') : t('avail.unavailable')}
+                    </span>
+                    {canAvail(u) && (
+                      <>
+                        <button onClick={() => run(() => api(`/users/${u.id}/availability`, { method: 'PATCH', body: { is_available: !u.is_available } }))}>
+                          {u.is_available ? t('avail.setOff') : t('avail.setOn')}
+                        </button>
+                        <button onClick={() => setLeavesFor(u)}>{t('avail.leaves')}</button>
+                      </>
+                    )}
+                  </div>
                 </td>
                 <td>
                   {can('users.manage') && u.id !== user.id ? (
@@ -162,6 +213,7 @@ export default function TeamPage({ user, can }) {
           </form>
         )}
       </section>
+      {leavesFor && <LeavesModal person={leavesFor} onClose={() => { setLeavesFor(null); load(); }} />}
       {inviteLink && (
         <div className="overlay" onClick={() => setInviteLink(null)}>
           <div className="card modal" onClick={(e) => e.stopPropagation()}>

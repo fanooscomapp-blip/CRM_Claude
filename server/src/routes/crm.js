@@ -5,6 +5,7 @@ import { requirePermission } from '../middleware/auth.js';
 import { assertLeadSlot, tenantPlan } from '../lib/limits.js';
 import { findOrCreateContact, updateContact, normalizePhone, notify } from '../lib/contacts.js';
 import { sanitizeCustom } from '../lib/custom.js';
+import { pickOwner } from '../lib/distribution.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -207,9 +208,10 @@ router.post('/leads/import', requirePermission('leads.create'), async (req, res)
       value: z.union([z.string().max(40), z.number()]).nullish(),
     })).min(1).max(2000),
     stage_id: uuid.optional(),
-    owner_id: uuid.nullish(),
+    owner_id: z.union([uuid, z.literal('auto')]).nullish(), // 'auto' = hand each row out by the distribution settings
   }).parse(req.body);
-  const owner = req.can('leads.assign') && body.owner_id !== undefined ? body.owner_id : req.user.id;
+  const auto = body.owner_id === 'auto' && req.can('leads.assign');
+  const owner = auto ? null : (req.can('leads.assign') && body.owner_id !== undefined && body.owner_id !== 'auto' ? body.owner_id : req.user.id);
   req.assertAssignable(owner);
   try {
     const result = await req.db(async (q) => {
@@ -231,7 +233,8 @@ router.post('/leads/import', requirePermission('leads.create'), async (req, res)
         }
         const value = Number(String(r.value ?? '').replace(/[^0-9.]/g, '')) || 0;
         const contact = await findOrCreateContact(q, req, { name, phone, email: r.email, company: r.company });
-        await insertLead(q, req, contact.id, name, { title: r.title, source: (r.source || '').trim() || 'import', value, stage_id: body.stage_id }, owner);
+        const source = (r.source || '').trim() || 'import';
+        await insertLead(q, req, contact.id, name, { title: r.title, source, value, stage_id: body.stage_id }, auto ? await pickOwner(q, source) : owner);
         out.created += 1; room -= 1;
       }
       return out;

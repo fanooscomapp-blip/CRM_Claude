@@ -79,6 +79,7 @@ export default function ImportModal({ pipelines, users, user, can, onClose, onDo
                   {can('leads.assign') && (
                     <label>{t('lead.owner')}
                       <select value={ownerId} onChange={(e) => setOwnerId(e.target.value)}>
+                        <option value="auto">{t('imp.autoOwner')}</option>
                         <option value="">{t('pipe.unassigned')}</option>
                         {users.filter((u) => u.is_active && u.assignable).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                       </select>

@@ -3,6 +3,7 @@ import { config } from './config.js';
 import { decrypt } from './crypto.js';
 import { HttpError } from './errors.js';
 import { normalizePhone } from './contacts.js';
+import { pickOwner } from './distribution.js';
 
 // Meta app settings: the super admin's screen first (secret encrypted in the database), then .env.
 export async function getMeta() {
@@ -69,16 +70,23 @@ async function conversationFor(q, tenantId, connectionId, contactId) {
 export { conversationFor };
 
 // A first message from someone with no open deal becomes a new lead (source: whatsapp), within the plan limit.
-async function ensureLead(q, tenantId, contact) {
+// With automatic distribution on, the lead (and its conversation) goes straight to the next available person.
+async function ensureLead(q, tenantId, contact, convId) {
   const open = await q(`SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = $1 AND s.kind = 'open' LIMIT 1`, [contact.id]);
   if (open.rowCount) return;
   const plan = (await q('SELECT p.max_leads FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id')).rows[0];
   if (plan?.max_leads != null && (await q('SELECT count(*)::int AS n FROM leads')).rows[0].n >= plan.max_leads) return;
+  const owner = await pickOwner(q, 'whatsapp');
   const lead = (await q(
-    `INSERT INTO leads (tenant_id, contact_id, name, source, stage_id)
-     SELECT $1, $2, $3, 'whatsapp', s.id FROM stages s JOIN pipelines p ON p.id = s.pipeline_id
-      WHERE p.is_default ORDER BY s.position LIMIT 1 RETURNING id`, [tenantId, contact.id, contact.name])).rows[0];
-  if (lead) await q("INSERT INTO activities (tenant_id, lead_id, type, body) VALUES ($1,$2,'created','WhatsApp')", [tenantId, lead.id]);
+    `INSERT INTO leads (tenant_id, contact_id, name, source, owner_id, stage_id)
+     SELECT $1, $2, $3, 'whatsapp', $4, s.id FROM stages s JOIN pipelines p ON p.id = s.pipeline_id
+      WHERE p.is_default ORDER BY s.position LIMIT 1 RETURNING id`, [tenantId, contact.id, contact.name, owner])).rows[0];
+  if (!lead) return;
+  await q("INSERT INTO activities (tenant_id, lead_id, type, body) VALUES ($1,$2,'created','WhatsApp')", [tenantId, lead.id]);
+  if (owner) {
+    await q('UPDATE conversations SET assigned_to = $2 WHERE id = $1 AND assigned_to IS NULL', [convId, owner]);
+    await q(`INSERT INTO notifications (tenant_id, user_id, type, title, lead_id) VALUES ($1,$2,'lead_assigned',$3,$4)`, [tenantId, owner, contact.name, lead.id]);
+  }
 }
 
 const MEDIA_TYPES = ['image', 'video', 'audio', 'document', 'sticker'];
@@ -126,7 +134,7 @@ export async function processWebhook(payload) {
           if (mediaOf(m)) toDownload.push([conn.tenant_id, isNew]);
           await q(`UPDATE conversations SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, unread = unread + 1 WHERE id = $1`,
             [convId, (body || `[${m.type}]`).slice(0, 120)]);
-          await ensureLead(q, conn.tenant_id, contact);
+          await ensureLead(q, conn.tenant_id, contact, convId);
           const conv = (await q('SELECT assigned_to FROM conversations WHERE id = $1', [convId])).rows[0];
           if (conv.assigned_to) {
             await q(`INSERT INTO notifications (tenant_id, user_id, type, title) VALUES ($1,$2,'whatsapp_message',$3)`, [conn.tenant_id, conv.assigned_to, contact.name]);
