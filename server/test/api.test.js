@@ -935,3 +935,23 @@ test('embedded signup: coexistence connects the app number, syncs contacts and h
   assert.equal((await api('POST', '/api/whatsapp/embedded-signup', { token: agent, body: { code: 'good-code-123456', waba_id: '7700000001' } })).status, 403);
   await pool.query("DELETE FROM platform_settings WHERE key = 'meta'");
 });
+
+test('quote template: sections are saved with unsafe HTML removed', async () => {
+  const token = await signup('qt1');
+  assert.deepEqual((await api('GET', '/api/settings/quote-template', { token })).body, { accent: '#0E3A45', logo: null, sections: [] });
+  const sections = [
+    { id: 'cover', kind: 'text', title: 'Cover', center: true, html: '<h1 style="text-align:center;position:fixed">Offer for {{client_name}}</h1><script>alert(1)</script><img src=x onerror=alert(1)><a href="javascript:alert(1)">x</a><p onclick="x()">Hi</p>' },
+    { id: 'financial', kind: 'financial', title: 'Prices', html: '<table><tr><td colspan="2">ok</td></tr></table>' },
+  ];
+  const saved = await api('PUT', '/api/settings/quote-template', { token, body: { accent: '#123456', logo: 'data:image/png;base64,iVBORw0KGgo=', sections } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.sections[0].html, '<h1 style="text-align:center">Offer for {{client_name}}</h1>x<p>Hi</p>');
+  assert.match(saved.body.sections[1].html, /<td colspan="2">ok<\/td>/);
+  assert.deepEqual([saved.body.sections[0].center, saved.body.sections[0].new_page, saved.body.sections[0].enabled], [true, true, true]);
+  assert.equal((await api('GET', '/api/settings/quote-template', { token })).body.accent, '#123456');
+  // a script disguised as a logo, two financial sections, and other companies are all refused or isolated
+  assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { logo: 'data:image/svg+xml;base64,PHN2Zz4=', sections } })).status, 400);
+  assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { sections: [sections[1], { ...sections[1], id: 'f2' }] } })).status, 400);
+  assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { sections: [sections[0]] } })).status, 400);
+  assert.deepEqual((await api('GET', '/api/settings/quote-template', { token: await signup('qt2') })).body.sections, []);
+});

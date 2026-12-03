@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t, SOURCES, sourceLabel } from '../lib/i18n.js';
+import { t, SOURCES, sourceLabel, getLang } from '../lib/i18n.js';
 import { startSignup, signupRedirectUri, takeSignupReturn } from '../lib/facebook.js';
+import RichEditor from './RichEditor.jsx';
+import QuoteDoc from './QuoteDoc.jsx';
+import { defaultSections } from '../lib/quoteTemplate.js';
 
 const TYPES = ['text', 'number', 'date', 'select', 'checkbox'];
 const splitOptions = (v) => v.split(/[,،]/).map((o) => o.trim()).filter(Boolean);
@@ -227,6 +230,93 @@ function DistributionCard({ can }) {
   );
 }
 
+// The company's own quote document: sections in order, each written in the editor; prices are always calculated.
+const SAMPLE = { seq: 12, issue_date: new Date().toISOString().slice(0, 10), valid_until: new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10), currency: 'EGP', discount_pct: 10, tax_rate: 14,
+  contact_name: 'Ahmed Hassan', company_name: 'Nile Foods', contact_phone: '+20 100 000 0000', created_by_name: '', notes: '',
+  items: [{ description: 'Item A', quantity: 2, unit_price: 1500, discount_pct: 0 }, { description: 'Item B', quantity: 1, unit_price: 800, discount_pct: 0 }] };
+const SAMPLE_TOTALS = { lines: [3000, 800], subtotal: 3800, discount: 380, tax: 478.8, total: 3898.8 };
+function QuoteTemplateCard() {
+  const [f, setF] = useState(null);
+  const [company, setCompany] = useState(null);
+  const [open, setOpen] = useState(null);
+  const [showing, setShowing] = useState(false);
+  const [rev, setRev] = useState(0); // remounts the editor when the stored text is replaced
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { Promise.all([api('/settings/quote-template'), api('/settings/company')]).then(([tp, co]) => { setF(tp); setCompany(co); }).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  if (!f || !company) return null;
+  const setSec = (id, patch) => setF((cur) => ({ ...cur, sections: cur.sections.map((x) => (x.id === id ? { ...x, ...patch } : x)) }));
+  const move = (i, d) => { const next = [...f.sections]; const j = i + d; if (j < 0 || j >= next.length) return; [next[i], next[j]] = [next[j], next[i]]; setF({ ...f, sections: next }); };
+  const add = () => { const id = `s-${Date.now().toString(36)}`; setF({ ...f, sections: [...f.sections, { id, kind: 'text', title: t('qt.newSection'), enabled: true, new_page: true, center: false, html: '<h2></h2><p></p>' }] }); setOpen(id); };
+  const pickLogo = (e) => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > 400000) { setMsg({ ok: false, text: t('qt.logoRule') }); return; }
+    const r = new FileReader(); r.onload = () => setF((cur) => ({ ...cur, logo: r.result })); r.readAsDataURL(file);
+  };
+  const save = async () => {
+    try { setF(await api('/settings/quote-template', { method: 'PUT', body: f })); setRev((n) => n + 1); setMsg({ ok: true, text: t('qt.saved') }); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <section className="card">
+      <h2>{t('qt.title')}</h2>
+      <p className="muted">{t('qt.help')}</p>
+      <div className="row qt-brand">
+        <label>{t('qt.accent')}<input type="color" value={f.accent} onChange={(e) => setF({ ...f, accent: e.target.value })} /></label>
+        <label>{t('qt.logo')}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={pickLogo} /></label>
+        {f.logo && <span className="qt-logo"><img src={f.logo} alt="" /><button type="button" className="link" onClick={() => setF({ ...f, logo: null })}>{t('common.delete')}</button></span>}
+      </div>
+      {f.sections.length === 0 ? (
+        <div className="es-box"><p className="muted">{t('qt.empty')}</p><button type="button" className="primary" onClick={() => { setF({ ...f, sections: defaultSections(getLang()) }); setRev((n) => n + 1); }}>{t('qt.start')}</button></div>
+      ) : (
+        <>
+          <ol className="qt-list">
+            {f.sections.map((s, i) => (
+              <li key={s.id} className={s.enabled ? '' : 'off'}>
+                <div className="qt-row">
+                  <label className="check"><input type="checkbox" checked={s.enabled} onChange={(e) => setSec(s.id, { enabled: e.target.checked })} aria-label={t('qt.show')} /></label>
+                  <input className="qt-title" value={s.title} onChange={(e) => setSec(s.id, { title: e.target.value })} maxLength={120} aria-label={t('qt.sectionTitle')} />
+                  {s.kind === 'financial' && <span className="badge stage-open">{t('qt.auto')}</span>}
+                  <div className="spacer" />
+                  <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t('qt.up')}>↑</button>
+                  <button type="button" onClick={() => move(i, 1)} disabled={i === f.sections.length - 1} aria-label={t('qt.down')}>↓</button>
+                  <button type="button" onClick={() => setOpen(open === s.id ? null : s.id)}>{open === s.id ? t('common.close') : t('qt.edit')}</button>
+                  {s.kind === 'text' && <button type="button" className="danger" onClick={() => { if (window.confirm(t('qt.deleteConfirm'))) setF({ ...f, sections: f.sections.filter((x) => x.id !== s.id) }); }} aria-label={t('common.delete')}>✕</button>}
+                </div>
+                {open === s.id && (
+                  <div className="qt-edit">
+                    <div className="row">
+                      <label className="check"><input type="checkbox" checked={s.new_page} onChange={(e) => setSec(s.id, { new_page: e.target.checked })} />{t('qt.newPage')}</label>
+                      {s.kind === 'text' && <label className="check"><input type="checkbox" checked={s.center} onChange={(e) => setSec(s.id, { center: e.target.checked })} />{t('qt.center')}</label>}
+                    </div>
+                    {s.kind === 'financial' && <p className="muted">{t('qt.financialHelp')}</p>}
+                    <RichEditor key={`${s.id}-${rev}`} value={s.html} onChange={(html) => setSec(s.id, { html })} />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+          <button type="button" onClick={add}>{t('qt.add')}</button>
+        </>
+      )}
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+      <div className="actions">
+        <button type="button" className="primary" onClick={save}>{t('common.save')}</button>
+        <button type="button" onClick={() => setShowing(true)}>{t('q.preview')}</button>
+        {f.sections.length > 0 && <button type="button" className="link" onClick={() => { if (window.confirm(t('qt.resetConfirm'))) { setF({ ...f, sections: [] }); setOpen(null); } }}>{t('qt.reset')}</button>}
+      </div>
+      {showing && (
+        <div className="overlay top" onClick={() => setShowing(false)}>
+          <div className="card modal large doc-preview" onClick={(e) => e.stopPropagation()}>
+            <QuoteDoc q={SAMPLE} company={company} totals={SAMPLE_TOTALS} template={f} />
+            <div className="actions"><button type="button" onClick={() => setShowing(false)}>{t('common.close')}</button></div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function CompanyCard() {
   const [f, setF] = useState(null);
   const [msg, setMsg] = useState(null);
@@ -289,6 +379,7 @@ export default function SettingsPage({ can }) {
       {can('integrations.manage') && <AiCard />}
       {can('settings.manage') && <DistributionCard can={can} />}
       {can('settings.manage') && <CompanyCard />}
+      {can('settings.manage') && <QuoteTemplateCard />}
       {can('settings.manage') && (
       <section className="card">
         <h2>{t('set.fields')}</h2>

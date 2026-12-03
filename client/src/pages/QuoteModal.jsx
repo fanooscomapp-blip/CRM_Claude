@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api.js';
-import { t, money2, getLang } from '../lib/i18n.js';
+import { t, money2 } from '../lib/i18n.js';
+import QuoteDoc from './QuoteDoc.jsx';
 
 const STATUSES = ['draft', 'sent', 'accepted', 'rejected'];
 const blank = () => ({ product_id: '', description: '', quantity: 1, unit_price: 0, discount_pct: 0 });
@@ -15,53 +16,12 @@ const preview = (items, discountPct, taxRate) => {
   return { lines: lines.map((c) => c / 100), subtotal: subtotal / 100, discount: discount / 100, tax: tax / 100, total: (subtotal - discount + tax) / 100 };
 };
 
-// The printable sheet. On screen it is hidden; when printing, it is the only thing shown.
-function QuoteSheet({ q, company, totals }) {
-  return (
-    <div className="print-area" dir={getLang() === 'ar' ? 'rtl' : 'ltr'}>
-      <header className="sheet-head">
-        <div>
-          <h1>{company.name}</h1>
-          {company.address && <p>{company.address}</p>}
-          <p dir="ltr">{[company.phone, company.email].filter(Boolean).join('  |  ')}</p>
-          {company.tax_number && <p>{t('q.taxNumber')}: <span dir="ltr">{company.tax_number}</span></p>}
-        </div>
-        <div className="sheet-meta">
-          <h2>{t('q.title')}</h2>
-          <p>{t('q.number')}: <b>#{q.seq}</b></p>
-          <p>{t('q.issueDate')}: <span dir="ltr">{q.issue_date}</span></p>
-          {q.valid_until && <p>{t('q.validUntil')}: <span dir="ltr">{q.valid_until}</span></p>}
-        </div>
-      </header>
-      <section className="sheet-to">
-        <strong>{t('q.to')}:</strong> {q.contact_name}{q.company_name ? `, ${q.company_name}` : ''}
-        {q.contact_phone && <> · <span dir="ltr">{q.contact_phone}</span></>}
-      </section>
-      <table className="sheet-table">
-        <thead><tr><th>#</th><th>{t('q.item')}</th><th>{t('q.qty')}</th><th>{t('q.price')}</th><th>{t('q.disc')}</th><th>{t('q.lineTotal')}</th></tr></thead>
-        <tbody>
-          {q.items.map((it, i) => (
-            <tr key={i}><td>{i + 1}</td><td>{it.description}</td><td>{num(it.quantity)}</td><td>{money2(it.unit_price)}</td>
-              <td>{num(it.discount_pct) ? `${num(it.discount_pct)}%` : ''}</td><td>{money2(totals.lines[i])}</td></tr>
-          ))}
-        </tbody>
-      </table>
-      <div className="sheet-totals">
-        <div><span>{t('q.subtotal')}</span><b>{money2(totals.subtotal)}</b></div>
-        {totals.discount > 0 && <div><span>{t('q.discountLine')} ({num(q.discount_pct)}%)</span><b>-{money2(totals.discount)}</b></div>}
-        {totals.tax > 0 && <div><span>{t('q.taxLine')} ({num(q.tax_rate)}%)</span><b>{money2(totals.tax)}</b></div>}
-        <div className="grand"><span>{t('q.total')}</span><b>{money2(totals.total)} {q.currency}</b></div>
-      </div>
-      {q.notes && <section className="sheet-notes"><strong>{t('q.notes')}</strong><p>{q.notes}</p></section>}
-      {q.created_by_name && <p className="sheet-foot">{t('q.preparedBy')}: {q.created_by_name}</p>}
-    </div>
-  );
-}
-
 export default function QuoteModal({ quote, can, onClose, onSaved }) {
   const isNew = !quote.id;
   const [q, setQ] = useState(null);
   const [company, setCompany] = useState(null);
+  const [template, setTemplate] = useState(null);
+  const [showing, setShowing] = useState(false);
   const [products, setProducts] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -69,8 +29,8 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
   useEffect(() => {
     (async () => {
       try {
-        const [co, pr] = await Promise.all([api('/settings/company'), api('/products?active=1')]);
-        setCompany(co); setProducts(pr);
+        const [co, pr, tpl] = await Promise.all([api('/settings/company'), api('/products?active=1'), api('/settings/quote-template')]);
+        setCompany(co); setProducts(pr); setTemplate(tpl);
         if (isNew) setQ({ lead_id: quote.lead_id, status: 'draft', issue_date: new Date().toISOString().slice(0, 10), valid_until: '', currency: co.currency, discount_pct: 0, tax_rate: co.tax_rate, notes: co.quote_terms || '', items: [blank()] });
         else setQ(await api(`/quotes/${quote.id}`));
       } catch (err) { setError(err.message); }
@@ -152,6 +112,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
         {error && <div className="error">{error}</div>}
         <div className="actions">
           {editable && <button className="primary" disabled={busy}>{t('common.save')}</button>}
+          <button type="button" disabled={isNew} title={isNew ? t('q.saveFirst') : ''} onClick={() => setShowing(true)}>{t('q.preview')}</button>
           <button type="button" disabled={isNew} title={isNew ? t('q.saveFirst') : ''} onClick={() => window.print()}>{t('q.print')}</button>
           <button type="button" onClick={onClose}>{t('common.close')}</button>
           <div className="spacer" />
@@ -159,7 +120,15 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
         </div>
       </form>
       {/* Rendered straight under <body> so that printing can hide the whole app and show only this sheet. */}
-      {!isNew && createPortal(<QuoteSheet q={q} company={company} totals={totals} />, document.body)}
+      {!isNew && createPortal(<div className="print-area"><QuoteDoc q={q} company={company} totals={totals} template={template} /></div>, document.body)}
+      {showing && (
+        <div className="overlay top" onClick={(e) => { e.stopPropagation(); setShowing(false); }}>
+          <div className="card modal large doc-preview" onClick={(e) => e.stopPropagation()}>
+            <QuoteDoc q={q} company={company} totals={totals} template={template} />
+            <div className="actions"><button type="button" className="primary" onClick={() => window.print()}>{t('q.print')}</button><button type="button" onClick={() => setShowing(false)}>{t('common.close')}</button></div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

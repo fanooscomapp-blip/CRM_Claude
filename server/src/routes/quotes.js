@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
+import sanitizeHtml from 'sanitize-html';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -29,6 +30,44 @@ router.put('/settings/company', requirePermission('settings.manage'), async (req
     `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'company', $2)
      ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(b)]));
   res.json(b);
+});
+
+// ---- Quote template: the company's own document, built from sections ----
+// A "text" section is rich text written by the company (cover, features, terms...); the "financial" section is the
+// priced table the system calculates. Section HTML comes from users, so it is cleaned here and only cleaned HTML is stored.
+const CLEAN = {
+  allowedTags: ['h1', 'h2', 'h3', 'h4', 'p', 'br', 'hr', 'div', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'sub', 'sup', 'blockquote', 'ul', 'ol', 'li',
+    'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'colgroup', 'col', 'font'],
+  allowedAttributes: { '*': ['style', 'dir', 'align'], th: ['style', 'dir', 'align', 'colspan', 'rowspan'], td: ['style', 'dir', 'align', 'colspan', 'rowspan'], font: ['color', 'size'] },
+  allowedStyles: { '*': {
+    'text-align': [/^(left|right|center|justify|start|end)$/], color: [/^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s.,%]+\)$/], 'background-color': [/^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s.,%]+\)$/],
+    'font-size': [/^\d{1,3}(\.\d+)?(px|pt|em|rem|%)$/], 'font-weight': [/^(bold|normal|[1-9]00)$/], width: [/^\d{1,4}(\.\d+)?(px|%|mm)$/],
+    'margin-top': [/^\d{1,3}(px|pt|mm)$/], 'margin-bottom': [/^\d{1,3}(px|pt|mm)$/], 'padding': [/^\d{1,3}(px|pt|mm)$/], 'border': [/^\d(px)? solid #[0-9a-f]{3,8}$/i],
+  } },
+  allowedSchemes: [], disallowedTagsMode: 'discard',
+};
+export const cleanHtml = (html) => sanitizeHtml(html || '', CLEAN);
+const TEMPLATE_DEFAULT = { accent: '#0E3A45', logo: null, sections: [] }; // no sections = the plain one-page quote
+const getTemplate = async (q) => ({ ...TEMPLATE_DEFAULT, ...((await q("SELECT value FROM tenant_settings WHERE key = 'quote_template'")).rows[0]?.value || {}) });
+
+router.get('/settings/quote-template', async (req, res) => res.json(await req.db(getTemplate)));
+
+router.put('/settings/quote-template', requirePermission('settings.manage'), async (req, res) => {
+  const b = z.object({
+    accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#0E3A45'),
+    logo: z.string().max(600000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'The logo must be a PNG, JPG or WebP image').nullable().default(null),
+    sections: z.array(z.object({
+      id: z.string().regex(/^[a-z0-9-]{1,40}$/), kind: z.enum(['text', 'financial']), title: z.string().trim().max(120).default(''),
+      enabled: z.boolean().default(true), new_page: z.boolean().default(true), center: z.boolean().default(false), html: z.string().max(100000).default(''),
+    })).max(12),
+  }).parse(req.body);
+  if (b.sections.length && b.sections.filter((x) => x.kind === 'financial').length !== 1) throw new HttpError(400, 'The template needs exactly one financial section');
+  if (new Set(b.sections.map((x) => x.id)).size !== b.sections.length) throw new HttpError(400, 'Duplicate section');
+  const value = { ...b, sections: b.sections.map((x) => ({ ...x, html: cleanHtml(x.html) })) };
+  await req.db((q) => q(
+    `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'quote_template', $2)
+     ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(value)]));
+  res.json(value);
 });
 
 // ---- Products ----

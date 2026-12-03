@@ -262,22 +262,51 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 /* Amounts and numbers keep their left-to-right order inside Arabic text (-657.50, #12, 14,241.45 EGP). */
 .quote-sum b, .sheet-totals b, .sheet-meta b, .deal-line-end b, .deal-line strong { direction:ltr; unicode-bidi:isolate; }
 
-/* Printable quote: invisible on screen, the only thing on paper. */
+/* Quote document: the same markup on screen (preview) and on paper. */
+.quote-doc { color:#111; font-size:14px; line-height:1.7; --doc-accent:#0E3A45; }
+.quote-doc .sheet-head { display:flex; justify-content:space-between; gap:24px; border-bottom:2px solid var(--doc-accent); padding-bottom:12px; margin-bottom:16px; }
+.quote-doc .sheet-head.slim { border-bottom:0; padding-bottom:0; align-items:flex-start; } .quote-doc .sheet-head.slim .sheet-meta h2 { display:none; }
+.quote-doc .sheet-head h1 { font-size:22px; margin:0 0 4px; } .quote-doc .sheet-head h2 { font-size:18px; margin:0 0 6px; color:var(--doc-accent); } .quote-doc .sheet-head p { margin:0 0 2px; }
+.quote-doc .sheet-to { margin-bottom:14px; }
+.quote-doc table { width:100%; border-collapse:collapse; margin:0 0 16px; }
+.quote-doc th { background:var(--doc-accent); color:#fff; -webkit-print-color-adjust:exact; print-color-adjust:exact; text-align:start; padding:7px 9px; font-weight:600; }
+.quote-doc td { padding:7px 9px; border-bottom:1px solid #ddd; vertical-align:top; }
+.quote-doc .sheet-totals { margin-inline-start:auto; width:300px; max-width:100%; } .quote-doc .sheet-totals > div { border-bottom:1px solid #ddd; } .quote-doc .grand { border-top-color:var(--doc-accent); }
+.quote-doc .sheet-notes { margin-top:22px; } .quote-doc .sheet-notes p { white-space:pre-wrap; margin:4px 0 0; }
+.quote-doc .sheet-foot { margin-top:28px; color:#555; font-size:12.5px; }
+.doc-logo { max-height:44px; max-width:180px; object-fit:contain; } .doc-logo.big { max-height:110px; max-width:300px; margin-bottom:28px; }
+.doc-section + .doc-section { margin-top:28px; padding-top:28px; border-top:1px dashed #c9d3d1; }
+.doc-band { display:flex; align-items:center; gap:12px; border-bottom:2px solid var(--doc-accent); padding-bottom:10px; margin-bottom:18px; color:var(--doc-accent); }
+.doc-band-end { margin-inline-start:auto; font-weight:600; }
+.doc-center { text-align:center; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:420px; }
+.doc-html h1 { font-size:30px; line-height:1.3; margin:0 0 12px; color:var(--doc-accent); } .doc-html h2 { font-size:20px; margin:0 0 10px; color:var(--doc-accent); } .doc-html h3 { font-size:16px; margin:0 0 8px; }
+.doc-html p { margin:0 0 10px; } .doc-html ul, .doc-html ol { margin:0 0 12px; padding-inline-start:22px; } .doc-html li { margin-bottom:6px; }
+.doc-preview { background:#fff; } .doc-preview .actions { position:sticky; bottom:0; background:#fff; padding-top:10px; }
+
+/* Template editor */
+.qt-brand { align-items:flex-end; } .qt-brand input[type=color] { width:64px; height:38px; padding:2px; } .qt-logo { display:flex; align-items:center; gap:8px; margin-bottom:14px; } .qt-logo img { max-height:38px; max-width:140px; }
+.qt-list { list-style:none; margin:12px 0; padding:0; display:grid; gap:8px; } .qt-list > li { border:1px solid var(--line); border-radius:var(--radius); padding:8px 10px; } .qt-list > li.off { opacity:.6; }
+.qt-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .qt-row .check { margin:0; } .qt-row .qt-title { flex:1 1 160px; margin:0; font-weight:600; } .qt-edit { margin-top:10px; }
+.rich { border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; background:#fff; }
+.rich-bar { display:flex; flex-wrap:wrap; gap:4px; padding:6px; border-bottom:1px solid var(--line); background:var(--line-soft); }
+.rich-bar button { min-width:34px; padding:4px 8px; } .rich-bar button.on { background:var(--petrol); color:#fff; } .rich-bar select { width:auto; margin:0; padding:4px 8px; }
+.rich-box { min-height:200px; max-height:460px; overflow:auto; padding:14px; outline:none; color:#111; } .rich-box:focus-visible { box-shadow:inset 0 0 0 2px var(--brand); }
+.rich-box table { width:100%; border-collapse:collapse; margin-bottom:12px; } .rich-box th { background:var(--petrol); color:#fff; padding:6px 8px; text-align:start; } .rich-box td { border:1px solid #ddd; padding:6px 8px; }
+.rich-source { border:0; border-radius:0; margin:0; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:12.5px; }
+
+/* On paper only the quote is shown; each template section that asks for it starts a page. */
 .print-area { display:none; }
 @media print {
   @page { margin:16mm; }
   html, body { height:auto; background:#fff; }
   #root { display:none; }
-  .print-area { display:block; color:#111; font-size:12.5pt; }
-  .sheet-head { display:flex; justify-content:space-between; gap:24px; border-bottom:2px solid #0E3A45; padding-bottom:12px; margin-bottom:16px; }
-  .sheet-head h1 { font-size:20pt; margin:0 0 4px; } .sheet-head h2 { font-size:16pt; margin:0 0 6px; color:#0E3A45; } .sheet-head p { margin:0 0 2px; }
-  .sheet-to { margin-bottom:14px; }
-  .sheet-table { width:100%; border-collapse:collapse; margin-bottom:16px; }
-  .sheet-table th { background:#EEF2F1 !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; text-align:start; padding:7px 8px; border-bottom:1px solid #999; font-size:11pt; color:#111; }
-  .sheet-table td { padding:7px 8px; border-bottom:1px solid #ddd; }
-  .sheet-totals { margin-inline-start:auto; width:300px; } .sheet-totals > div { border-bottom:1px solid #ddd; }
-  .sheet-notes { margin-top:22px; } .sheet-notes p { white-space:pre-wrap; margin:4px 0 0; }
-  .sheet-foot { margin-top:28px; color:#555; font-size:10.5pt; }
+  .print-area { display:block; }
+  .quote-doc { font-size:12pt; }
+  .doc-section + .doc-section { margin-top:22px; padding-top:0; border-top:0; }
+  .doc-section.page-break { break-before:page; page-break-before:always; margin-top:0; }
+  .doc-center { min-height:240mm; }
+  .quote-doc tr, .quote-doc li { break-inside:avoid; }
+}
 }
 .es-box { border:1px solid var(--line); border-radius:var(--radius); padding:14px; margin:10px 0; } .es-box p { margin:8px 0 0; }
 .manual-connect { margin:10px 0; } .manual-connect summary { cursor:pointer; color:var(--muted); font-size:13px; margin-bottom:10px; }
