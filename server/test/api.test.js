@@ -821,6 +821,7 @@ test('products and quotes: totals are computed on the server; acceptance updates
 test('embedded signup: coexistence connects the app number, syncs contacts and history without creating leads', async () => {
   const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
   const hook = (field, value) => { const raw = JSON.stringify({ entry: [{ changes: [{ field, value: { metadata: { phone_number_id: '4400110011' }, ...value } }] }] }); return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  await pool.query("DELETE FROM whatsapp_connections WHERE phone_number_id = '4400110011'"); // the stand-in API always returns this number; clear earlier runs
   await api('PUT', '/api/platform/settings/meta', { token: platformToken, body: { app_id: '1652411409955755', config_id: '998877', verify_token: 'verify-me', app_secret: 'meta-secret' } });
   const token = await signup('e1');
   const cfg = (await api('GET', '/api/whatsapp/signup-config', { token })).body;
