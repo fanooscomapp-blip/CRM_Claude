@@ -143,6 +143,24 @@ function SignupCard() {
   );
 }
 
+// WhatsApp and Facebook stay "coming soon" for companies until Meta approves the app for outside businesses.
+function ChannelsCard() {
+  const [ch, setCh] = useState(null);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { api('/platform/settings/channels').then(setCh).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  const save = async (next) => { try { setCh(await api('/platform/settings/channels', { method: 'PUT', body: next })); setMsg({ ok: true, text: t('ai.saved') }); } catch (err) { setMsg({ ok: false, text: err.message }); } };
+  if (!ch) return msg ? <section className="card"><p className="error">{msg.text}</p></section> : null;
+  return (
+    <section className="card">
+      <h2>{t('chn.title')}</h2>
+      <p className="muted">{t('chn.help')}</p>
+      <label className="check"><input type="checkbox" checked={ch.whatsapp} onChange={(e) => save({ ...ch, whatsapp: e.target.checked })} />{t('chn.whatsapp')}</label>
+      <label className="check"><input type="checkbox" checked={ch.meta} onChange={(e) => save({ ...ch, meta: e.target.checked })} />{t('chn.meta')}</label>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
 function AuditCard() {
   const [rows, setRows] = useState(null);
   useEffect(() => { api('/platform/audit').then(setRows).catch(() => setRows([])); }, []);
@@ -341,7 +359,7 @@ export default function PlatformPage() {
       )}
 
       {tab === 'admins' && <AdminsCard />}
-      {tab === 'setup' && <><SignupCard /><MetaCard /><SmtpCard /></>}
+      {tab === 'setup' && <><SignupCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
       {tab === 'log' && <AuditCard />}
     </div>
   );

@@ -126,6 +126,7 @@ export default function LandingPage({ langButton, onEnter }) {
                   <button type="button" className={p.is_featured ? 'lp-go' : ''} onClick={() => enter('register', p)}>
                     {data.signup_mode !== 'approval' && p.trial_days > 0 ? `${t('land.tryFor')} ${p.trial_days} ${t('land.trialDays')}` : t('land.choose')}
                   </button>
+                  {data.signup_mode !== 'approval' && p.trial_days > 0 && <p className="no-card">{t('land.noCard')}</p>}
                 </li>
               );
             })}

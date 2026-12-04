@@ -151,7 +151,7 @@ function Integrations({ can }) {
   const [error, setError] = useState('');
   const manage = can('integrations.manage');
   const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai'), api('/settings/email-intake'), api('/meta/config'), api('/meta/pages')])
-    .then(([wa, ai, em, mc, mp]) => setSt({ meta: { allowed: mc.allowed, on: mp.some((p) => p.leads_enabled || p.comments_enabled || p.ig_comments_enabled || p.messages_enabled || p.ig_messages_enabled) }, whatsapp: { allowed: wa.allowed, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
+    .then(([wa, ai, em, mc, mp]) => setSt({ meta: { allowed: mc.allowed, soon: mc.available === false, on: mp.some((p) => p.leads_enabled || p.comments_enabled || p.ig_comments_enabled || p.messages_enabled || p.ig_messages_enabled) }, whatsapp: { allowed: wa.allowed, soon: wa.available === false, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
     .catch((e) => setError(e.message));
   useEffect(() => { if (!open) load(); }, [open]);
 
@@ -175,7 +175,7 @@ function Integrations({ can }) {
         {CATALOG.map((x) => {
           const s = st?.[x.id];
           const locked = x.ready && s && !s.allowed;
-          const state = !x.ready ? 'soon' : locked ? 'locked' : s?.on ? 'on' : 'off';
+          const state = !x.ready || s?.soon ? 'soon' : locked ? 'locked' : s?.on ? 'on' : 'off'; // soon: not built yet, or not opened to companies yet
           return (
             <li key={x.id} className={`int-tile ${state}`}>
               <span className={`int-icon tone-${x.tone}`}><Icon name={x.icon} size={24} /></span>
@@ -185,7 +185,7 @@ function Integrations({ can }) {
               </div>
               <div className="int-foot">
                 <span className={`badge int-${state}`}>{t(`int.state.${state}`)}</span>
-                {x.ready && !locked && (manage || x.id === 'whatsapp') && (
+                {state !== 'soon' && !locked && (manage || x.id === 'whatsapp') && (
                   <button type="button" className={s?.on ? '' : 'primary'} disabled={!st} onClick={() => setOpen(x.id)}>{s?.on ? t('int.manage') : t('int.connect')}</button>
                 )}
               </div>

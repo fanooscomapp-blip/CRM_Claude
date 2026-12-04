@@ -448,3 +448,7 @@ html { scroll-behavior:smooth; } @media (prefers-reduced-motion:reduce) { html {
 .auth-logo { align-self:center; margin-bottom:10px; }
 @media (max-width:860px) { .side-logo { padding:0 6px 4px; } }
 .lp-foot-brand { display:inline-flex; align-items:center; gap:10px; }
+
+/* Sign-up: the reassurance under "try" buttons, and the field only scripts fill in */
+.no-card { margin:8px 0 0; font-size:13px; color:var(--muted); text-align:center; }
+.hp-field { position:absolute; inset-inline-start:-9999px; width:1px; height:1px; opacity:0; }

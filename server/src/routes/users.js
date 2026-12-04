@@ -7,9 +7,21 @@ import { requirePermission } from '../middleware/auth.js';
 import { assertUserSlot } from '../lib/limits.js';
 import crypto from 'node:crypto';
 import { issueLink } from '../lib/tokens.js';
+import { systemQuery } from '../db/index.js';
 import { AVAILABLE_SQL } from '../lib/distribution.js';
 
 const router = Router();
+
+// A company on a free trial can send only a few invitations a day, so a throwaway account cannot use the
+// platform's mail server to send email to strangers. Paying companies and companies with no end date are not capped.
+const INVITES_PER_DAY = 10;
+const assertInviteAllowance = async (req) => {
+  if (!req.user.trial_ends_at || req.user.paid_until) return;
+  const { rows } = await systemQuery(
+    `SELECT count(*)::int AS n FROM password_resets pr JOIN users u ON u.id = pr.user_id
+      WHERE u.tenant_id = $1 AND pr.kind = 'invite' AND pr.created_at > now() - interval '24 hours'`, [req.user.tenant_id]);
+  if (rows[0].n >= INVITES_PER_DAY) throw new HttpError(429, 'Daily invitation limit reached');
+};
 const uuid = z.string().uuid();
 
 // Anyone signed in can list teammates (needed for assigning leads).
@@ -46,6 +58,7 @@ router.post('/users', requirePermission('users.manage'), async (req, res) => {
     lang: z.enum(['ar', 'en']).default('ar'),
   }).parse(req.body);
   const invite = !body.password;
+  if (invite) await assertInviteAllowance(req);
   const hash = await bcrypt.hash(body.password || crypto.randomBytes(24).toString('hex'), 10);
   try {
     const { rows } = await req.db(async (q) => {
@@ -72,6 +85,7 @@ router.post('/users', requirePermission('users.manage'), async (req, res) => {
 router.post('/users/:id/invite', requirePermission('users.manage'), async (req, res) => {
   const id = uuid.parse(req.params.id);
   const lang = z.enum(['ar', 'en']).default('ar').parse(req.body?.lang);
+  await assertInviteAllowance(req);
   const { rows } = await req.db((q) => q('SELECT id, email FROM users WHERE id = $1 AND invite_pending AND is_active', [id]));
   if (!rows[0]) throw notFound();
   const r = await issueLink(req, { userId: id, email: rows[0].email, kind: 'invite', lang, company: req.user.tenant_name });

@@ -44,6 +44,10 @@ export function createApp() {
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use('/api/webhooks', webhookRoutes);
+  // Creating companies and asking for confirmation emails are the two things a script would hammer: a few per hour per address.
+  const hourly = (limit) => rateLimit({ windowMs: 60 * 60 * 1000, limit, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
+  app.use('/api/auth/register', hourly(Number(process.env.REGISTER_RATE_LIMIT || 5)));
+  app.use('/api/auth/resend-verification', hourly(Number(process.env.REGISTER_RATE_LIMIT || 5)));
   app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: Number(process.env.AUTH_RATE_LIMIT || 100), skip: (req) => req.path === '/me' }), authRoutes);
   app.use('/api/public', publicRoutes);
   app.use('/api/platform', requirePlatform, platformRoutes);

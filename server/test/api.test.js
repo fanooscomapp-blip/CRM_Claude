@@ -7,6 +7,7 @@ process.env.JWT_SECRET ||= 'test-secret';
 process.env.META_APP_SECRET = 'meta-secret';
 process.env.META_WEBHOOK_VERIFY_TOKEN = 'verify-me';
 process.env.SMTP_HOST = 'test';
+process.env.REGISTER_RATE_LIMIT = '100000';
 process.env.AUTH_RATE_LIMIT = '100000'; // the suite signs in far more often than a real client
 process.env.ENCRYPTION_KEY = 'ab'.repeat(32);
 process.env.PUBLIC_URL = 'https://crm.test';
@@ -76,7 +77,7 @@ const api = async (method, path, { token, body, headers, raw } = {}) => {
   return { status: res.status, body: json };
 };
 
-let platformToken;
+let platformToken; let adminEmail;
 const metaPageId = `9${Date.now()}`;
 const password = 'Passw0rd!123';
 const emailOf = (n) => `owner-${n}-${uniq}@example.com`;
@@ -103,12 +104,14 @@ before(async () => {
   server = createApp().listen(0);
   base = `http://127.0.0.1:${server.address().port}`;
   const bcrypt = (await import('bcryptjs')).default;
-  const adminEmail = `super-${uniq}@example.com`;
+  adminEmail = `super-${uniq}@example.com`;
   await pool.query('INSERT INTO platform_admins (name, email, password_hash) VALUES ($1,$2,$3)',
     ['Super', adminEmail, await bcrypt.hash(password, 4)]);
   platformToken = (await login(adminEmail)).body.token;
   // Most tests were written for approval-based signup; the trial flow has its own test.
   await api('PUT', '/api/platform/settings/signup', { token: platformToken, body: { mode: 'approval' } });
+  // ...and for WhatsApp and Facebook being open to every company.
+  await api('PUT', '/api/platform/settings/channels', { token: platformToken, body: { whatsapp: true, meta: true } });
   assert.ok(platformToken);
 });
 after(async () => { server.close(); graphStub.close(); await pool.end(); });
@@ -546,7 +549,7 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
     messages: [{ id, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
 
   const token = await signup('h1');
-  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, connected: false });
+  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false });
   // a wrong token is rejected by Meta and nothing is saved
   const bad = await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'bad-token-0000000000000000' } });
   assert.equal(bad.status, 400);
@@ -1209,16 +1212,22 @@ test('selling: public plans, trial signup, expiry, paid period, platform admins 
 
   // trial signup: in at once, on the chosen plan, for the plan's trial length
   await api('PUT', '/api/platform/settings/signup', { token: platformToken, body: { mode: 'trial' } });
-  const reg = await register('tr1', { plan_id: made.body.id, country: 'eg' });
-  assert.deepEqual([reg.status, reg.body.status, typeof reg.body.token], [201, 'active', 'string']);
-  const token = reg.body.token;
+  const { outbox: mailbox } = await import('../src/lib/mailer.js');
+  const confirm = async (n, extra) => { // sign up, then open the link from the confirmation email
+    const r = await register(n, extra);
+    assert.deepEqual([r.status, r.body], [201, { status: 'verify' }]);
+    const mail = mailbox.findLast((m) => m.to === emailOf(n));
+    return (await api('POST', '/api/auth/verify', { body: { token: new URL(mail.text.match(/https?:\S+/)[0]).searchParams.get('verify') } })).body.token;
+  };
+  const token = await confirm('tr1', { plan_id: made.body.id, country: 'eg' });
+  assert.equal(typeof token, 'string');
   const me = (await api('GET', '/api/auth/me', { token })).body;
   const days = (new Date(me.subscription.trial_ends_at) - Date.now()) / 864e5;
   assert.ok(days > 6.9 && days < 7.1, `trial is ${days} days`);
   assert.equal(me.plan.name, plan.name);
   // a hidden plan cannot be picked from outside: the default plan is used instead
-  const sneaky = await register('tr2', { plan_id: hidden.body.id });
-  assert.notEqual((await api('GET', '/api/auth/me', { token: sneaky.body.token })).body.plan?.name, `Hidden ${uniq}`);
+  const sneaky = await confirm('tr2', { plan_id: hidden.body.id });
+  assert.notEqual((await api('GET', '/api/auth/me', { token: sneaky })).body.plan?.name, `Hidden ${uniq}`);
   await api('PUT', '/api/platform/settings/signup', { token: platformToken, body: { mode: 'approval' } });
 
   // usage as the platform sees it
@@ -1269,4 +1278,59 @@ test('selling: public plans, trial signup, expiry, paid period, platform admins 
   const log = (await api('GET', '/api/platform/audit', { token: platformToken })).body;
   assert.ok(['plan.create', 'company.update', 'admin.invite', 'admin.remove', 'plan.delete', 'signup.mode'].every((a) => log.some((l) => l.action === a)));
   assert.equal((await api('GET', '/api/platform/audit', { token })).status, 403);
+});
+
+test('signup protection and channels that are not open yet', async () => {
+  const { outbox } = await import('../src/lib/mailer.js');
+  await api('PUT', '/api/platform/settings/signup', { token: platformToken, body: { mode: 'trial' } });
+  // a script that fills the hidden field gets a normal-looking answer and no account
+  const bot = await register('bot1', { website: 'http://spam.example' });
+  assert.deepEqual([bot.status, bot.body.status], [201, 'pending']);
+  assert.equal((await pool.query('SELECT 1 FROM users WHERE lower(email) = $1', [emailOf('bot1')])).rowCount, 0);
+  // throwaway mailboxes are refused
+  const tmp = await api('POST', '/api/auth/register', { body: { company: 'Tmp Co', name: 'Tmp', email: `x${uniq}@mailinator.com`, password } });
+  assert.deepEqual([tmp.status, tmp.body.error], [400, 'Please use a permanent email address']);
+
+  // a real signup: no session until the emailed link is opened; platform admins are told
+  const before = outbox.length;
+  const reg = await register('sp1');
+  assert.deepEqual([reg.status, reg.body], [201, { status: 'verify' }]);
+  assert.deepEqual([(await login(emailOf('sp1'))).status, (await login(emailOf('sp1'))).body.error], [403, 'Email not verified']);
+  await new Promise((r) => setTimeout(r, 100));
+  const sent = outbox.slice(before);
+  assert.ok(sent.some((m) => m.to === adminEmail && /Company sp1/.test(m.subject + m.text)));
+  const first = sent.find((m) => m.to === emailOf('sp1')).text.match(/verify=([0-9a-f]+)/)[1];
+  // asking again sends a fresh link and retires the old one; an unknown address gets the same answer
+  assert.equal((await api('POST', '/api/auth/resend-verification', { body: { email: emailOf('sp1') } })).status, 200);
+  assert.equal((await api('POST', '/api/auth/resend-verification', { body: { email: 'nobody@example.com' } })).status, 200);
+  const second = outbox.findLast((m) => m.to === emailOf('sp1')).text.match(/verify=([0-9a-f]+)/)[1];
+  assert.equal((await api('POST', '/api/auth/verify', { body: { token: first } })).status, 400);
+  const ok = await api('POST', '/api/auth/verify', { body: { token: second } });
+  assert.equal(ok.status, 200);
+  assert.equal((await api('POST', '/api/auth/verify', { body: { token: second } })).status, 400); // once
+  assert.equal((await login(emailOf('sp1'))).status, 200);
+  const token = ok.body.token;
+
+  // a company on trial can send only ten invitations a day
+  const roleId = (await api('GET', '/api/roles', { token })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  await pool.query('UPDATE plans SET max_users = NULL WHERE id = (SELECT plan_id FROM tenants WHERE id = $1)', [await tenantIdOf('sp1')]);
+  const invite = (i) => api('POST', '/api/users', { token, body: { name: `Agent ${i}`, email: `sp1-a${i}-${uniq}@example.com`, role_id: roleId } });
+  for (let i = 0; i < 10; i += 1) assert.equal((await invite(i)).status, 201);
+  const eleventh = await invite(10);
+  assert.deepEqual([eleventh.status, eleventh.body.error], [429, 'Daily invitation limit reached']);
+  await api('PATCH', `/api/platform/tenants/${await tenantIdOf('sp1')}`, { token: platformToken, body: { paid_until: new Date(Date.now() + 864e5 * 30).toISOString().slice(0, 10) } });
+  assert.equal((await invite(11)).status, 201); // paying companies are not capped
+  await api('PUT', '/api/platform/settings/signup', { token: platformToken, body: { mode: 'approval' } });
+
+  // channels closed by the platform: shown as not available and connecting is refused, except where already connected
+  await api('PUT', '/api/platform/settings/channels', { token: platformToken, body: { whatsapp: false, meta: false } });
+  assert.equal((await api('GET', '/api/whatsapp/connection', { token })).body.available, false);
+  assert.equal((await api('GET', '/api/meta/config', { token })).body.available, false);
+  const refused = await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: '106540352242922', waba_id: '102290129340398', access_token: 'EAAG-test-token-1234567890' } });
+  assert.deepEqual([refused.status, refused.body.error], [403, 'This integration is not available yet']);
+  await pool.query('UPDATE tenants SET plan_id = NULL WHERE id = $1', [await tenantIdOf('sp1')]); // no plan = every feature, so only the platform switch can refuse
+  assert.equal((await api('POST', '/api/meta/connect', { token, body: { code: 'pages-code-123456', redirect_uri: 'https://crm.test/connect/meta' } })).status, 403);
+  assert.equal((await api('PUT', '/api/platform/settings/channels', { token, body: { whatsapp: true, meta: true } })).status, 403);
+  await api('PUT', '/api/platform/settings/channels', { token: platformToken, body: { whatsapp: true, meta: true } });
+  assert.equal((await api('GET', '/api/whatsapp/connection', { token })).body.available, true);
 });

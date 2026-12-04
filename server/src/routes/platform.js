@@ -7,6 +7,7 @@ import { sendMail } from '../lib/mailer.js';
 import crypto from 'node:crypto';
 import { sha256 } from '../lib/tokens.js';
 import { config } from '../lib/config.js';
+import { channelSettings } from '../lib/channels.js';
 
 // Platform (super admin) API: approve/suspend companies, assign plans, manage plans.
 // Every route here is behind requirePlatform and deliberately works across tenants.
@@ -144,6 +145,15 @@ router.put('/settings/signup', async (req, res) => {
   const b = z.object({ mode: z.enum(['trial', 'approval']) }).parse(req.body);
   await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('signup', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(b)]);
   audit(req, 'signup.mode', b.mode);
+  res.json(b);
+});
+
+// ---- Which Meta channels are open to every company (off = shown as "coming soon") ----
+router.get('/settings/channels', async (_req, res) => res.json(await channelSettings()));
+router.put('/settings/channels', async (req, res) => {
+  const b = z.object({ whatsapp: z.boolean(), meta: z.boolean() }).parse(req.body);
+  await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('channels', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(b)]);
+  audit(req, 'channels.update', `whatsapp ${b.whatsapp ? 'open' : 'soon'}, facebook ${b.meta ? 'open' : 'soon'}`);
   res.json(b);
 });
 

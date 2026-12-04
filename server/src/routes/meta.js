@@ -8,6 +8,7 @@ import { encrypt, decrypt } from '../lib/crypto.js';
 import { getMeta, graph as waGraph } from '../lib/whatsapp.js';
 import { tenantPlan } from '../lib/limits.js';
 import { syncSubscription } from '../lib/meta-pages.js';
+import { channelAvailable } from '../lib/channels.js';
 
 // Same Graph helper as WhatsApp, with errors labelled for what the person is actually connecting.
 const graph = async (...a) => { try { return await waGraph(...a); } catch (err) { err.message = err.message.replace(/^WhatsApp( is unreachable)?/, (m, u) => (u ? 'Meta is unreachable' : 'Meta')); throw err; } };
@@ -20,7 +21,7 @@ const allowed = async (q) => { const plan = await tenantPlan(q); return !plan?.n
 
 router.get('/meta/config', async (req, res) => {
   const meta = await getMeta();
-  res.json({ allowed: await req.db(allowed), ready: Boolean(meta.appId && meta.appSecret && meta.pagesConfigId), app_id: meta.appId, config_id: meta.pagesConfigId, graph_version: meta.graphVersion });
+  res.json({ allowed: await req.db(allowed), available: await req.db((q) => channelAvailable(q, 'meta')), ready: Boolean(meta.appId && meta.appSecret && meta.pagesConfigId), app_id: meta.appId, config_id: meta.pagesConfigId, graph_version: meta.graphVersion });
 });
 
 router.get('/meta/pages', async (req, res) => res.json((await req.db((q) => q(`SELECT ${COLS} FROM meta_pages ORDER BY name`))).rows));
@@ -33,6 +34,7 @@ router.post('/meta/connect', manage, async (req, res) => {
     redirect_uri: z.string().url().max(300).refine((v) => new URL(v).pathname === '/connect/meta' && !new URL(v).search, 'Unexpected return address'),
   }).parse(req.body);
   if (!(await req.db(allowed))) throw new HttpError(402, 'Facebook and Instagram are not included in your plan');
+  if (!(await req.db((q) => channelAvailable(q, 'meta')))) throw new HttpError(403, 'This integration is not available yet');
   const meta = await getMeta();
   if (!meta.appId || !meta.appSecret) throw new HttpError(400, 'The Meta app is not set up yet');
   const qs = (o) => new URLSearchParams(o).toString();

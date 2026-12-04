@@ -8,6 +8,8 @@ import { DEFAULT_ROLES, defaultStages, defaultPipelineName } from '../lib/permis
 import { requireAnySession, requireAuth, signToken, signPlatformToken } from '../middleware/auth.js';
 import { config } from '../lib/config.js';
 import { issueLink, sha256 } from '../lib/tokens.js';
+import { isDisposable } from '../lib/disposable.js';
+import { mailConfigured, sendMail } from '../lib/mailer.js';
 
 const router = Router();
 
@@ -27,12 +29,17 @@ const registerSchema = z.object({
   lang: z.enum(['ar', 'en']).default('ar'),
   plan_id: z.string().uuid().optional(),                 // a plan chosen on the public page
   country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/).optional(),
+  website: z.string().max(200).optional(),               // not a real field: hidden from people, filled in by scripts
 });
 
 // Company signup: creates the tenant (pending approval), its default roles and pipeline, and the
 // first admin user. Nobody can sign in until a platform admin approves the company.
 router.post('/register', async (req, res) => {
   const body = registerSchema.parse(req.body);
+  // A script filled the hidden field: answer as if it worked and create nothing.
+  if (body.website) return res.status(201).json({ status: 'pending' });
+  if (isDisposable(body.email)) throw new HttpError(400, 'Please use a permanent email address');
+  const mustVerify = await mailConfigured(); // with email set up, the address has to be confirmed before the account opens
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -66,9 +73,15 @@ router.post('/register', async (req, res) => {
       'INSERT INTO users (tenant_id, role_id, name, email, password_hash) VALUES ($1,$2,$3,$4,$5)',
       [tenant.id, adminRoleId, body.name, body.email, await bcrypt.hash(body.password, 10)]);
     await client.query('COMMIT');
-    if (!trial) return res.status(201).json({ status: 'pending' });
     const user = (await systemQuery('SELECT id, tenant_id FROM users WHERE lower(email) = $1', [body.email])).rows[0];
-    res.status(201).json({ status: 'active', token: signToken(user) }); // signed in straight away
+    notifyAdmins(body, trial);
+    if (!trial) return res.status(201).json({ status: 'pending' });
+    if (mustVerify) {
+      await systemQuery('UPDATE users SET email_verify_pending = true WHERE id = $1', [user.id]);
+      await issueLink(req, { userId: user.id, email: body.email, kind: 'verify', lang: body.lang });
+      return res.status(201).json({ status: 'verify' });
+    }
+    res.status(201).json({ status: 'active', token: signToken(user) }); // no email service: signed in straight away
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     if (err.code === '23505') throw new HttpError(409, 'Email already registered');
@@ -90,7 +103,7 @@ router.post('/login', async (req, res) => {
   }
 
   const { rows } = await systemQuery(
-    `SELECT u.id, u.tenant_id, u.password_hash, u.is_active, t.status FROM users u JOIN tenants t ON t.id = u.tenant_id
+    `SELECT u.id, u.tenant_id, u.password_hash, u.is_active, u.email_verify_pending, t.status FROM users u JOIN tenants t ON t.id = u.tenant_id
       WHERE lower(u.email) = $1`, [body.email]);
   const user = rows[0];
   const ok = await bcrypt.compare(body.password, user?.password_hash || DUMMY_HASH);
@@ -98,6 +111,7 @@ router.post('/login', async (req, res) => {
   // Only revealed after a correct password.
   if (user.status === 'pending') throw new HttpError(403, 'Company pending approval');
   if (user.status !== 'active') throw new HttpError(403, 'Company suspended');
+  if (user.email_verify_pending) throw new HttpError(403, 'Email not verified');
   res.json({ token: signToken(user) });
 });
 
@@ -125,6 +139,32 @@ router.post('/forgot', async (req, res) => {
 });
 
 // An invited platform admin chooses a password; the invitation works once.
+// Tells the platform admins that a company signed up, so a suspicious one can be stopped early. Never blocks the signup.
+function notifyAdmins(body, trial) {
+  systemQuery('SELECT email FROM platform_admins WHERE password_hash IS NOT NULL').then(({ rows }) => Promise.all(rows.map((a) => sendMail({
+    to: a.email, subject: `New company signed up: ${body.company}`,
+    text: `Company: ${body.company}\nOwner: ${body.name} <${body.email}>\nCountry: ${body.country || '-'}\nStart: ${trial ? 'free trial' : 'waiting for your approval'}`,
+  })))).catch((err) => console.warn(`signup notice failed: ${err.message}`));
+}
+
+// The link from the confirmation email: the address is real, the account opens and the person is signed in.
+router.post('/verify', async (req, res) => {
+  const body = z.object({ token: z.string().min(20).max(200) }).parse(req.body);
+  const { rows } = await systemQuery(
+    `UPDATE password_resets SET used_at = now() WHERE token_hash = $1 AND kind = 'verify' AND used_at IS NULL AND expires_at > now() RETURNING user_id`, [sha256(body.token)]);
+  if (!rows[0]) throw new HttpError(400, 'Verification link is invalid or expired');
+  const user = (await systemQuery('UPDATE users SET email_verify_pending = false WHERE id = $1 RETURNING id, tenant_id', [rows[0].user_id])).rows[0];
+  res.json({ token: signToken(user) });
+});
+
+// Sends the confirmation email again. Answers the same whether or not the address is waiting, so it reveals nothing.
+router.post('/resend-verification', async (req, res) => {
+  const body = z.object({ email: z.string().trim().toLowerCase().email(), lang: z.enum(['ar', 'en']).default('ar') }).parse(req.body);
+  const { rows } = await systemQuery('SELECT id, email FROM users WHERE lower(email) = $1 AND email_verify_pending AND is_active', [body.email]);
+  if (rows[0]) await issueLink(req, { userId: rows[0].id, email: rows[0].email, kind: 'verify', lang: body.lang });
+  res.json({ ok: true });
+});
+
 router.post('/admin-invite', async (req, res) => {
   const body = z.object({ token: z.string().min(20).max(200), password: newPassword }).parse(req.body);
   const { rows } = await systemQuery(

@@ -7,6 +7,10 @@ export const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex')
 const baseUrl = (req) => config.publicUrl || `${req.protocol}://${req.get('host')}`;
 
 const TEXT = {
+  verify: {
+    ar: (link) => ({ subject: 'تأكيد بريدك الإلكتروني', text: `أهلاً بك في TalentLink CRM.\n\nافتح هذا الرابط لتأكيد بريدك وتفعيل حساب شركتك (صالح لمدة يومين):\n\n${link}\n\nإذا لم تسجّل، تجاهل هذه الرسالة.` }),
+    en: (link) => ({ subject: 'Confirm your email address', text: `Welcome to TalentLink CRM.\n\nOpen this link to confirm your email and activate your company account (valid for two days):\n\n${link}\n\nIf you did not sign up, ignore this email.` }),
+  },
   reset: {
     ar: (link) => ({ subject: 'إعادة تعيين كلمة المرور', text: `استخدم هذا الرابط لاختيار كلمة مرور جديدة (صالح لمدة ساعة):\n\n${link}\n\nإذا لم تطلب ذلك، تجاهل هذه الرسالة.` }),
     en: (link) => ({ subject: 'Reset your password', text: `Use this link to choose a new password (valid for one hour):\n\n${link}\n\nIf you did not ask for this, ignore this email.` }),
@@ -24,7 +28,7 @@ export async function issueLink(req, { userId, email, kind, lang = 'ar', company
   await systemQuery('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [userId]);
   await systemQuery(
     `INSERT INTO password_resets (user_id, token_hash, kind, expires_at) VALUES ($1, $2, $3, now() + $4::interval)`,
-    [userId, sha256(token), kind, kind === 'invite' ? '7 days' : '1 hour']);
+    [userId, sha256(token), kind, kind === 'invite' ? '7 days' : kind === 'verify' ? '2 days' : '1 hour']);
   const link = `${baseUrl(req)}/?${kind}=${token}`;
   let sent = false;
   try { sent = await sendMail({ to: email, ...TEXT[kind][lang === 'en' ? 'en' : 'ar'](link, company) }); }

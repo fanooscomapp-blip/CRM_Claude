@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import { downloadMedia, MEDIA_DIR } from '../lib/media.js';
 
 import { getAi, assess } from '../lib/ai.js';
+import { channelAvailable } from '../lib/channels.js';
 const router = Router();
 const uuid = z.string().uuid();
 const scope = (req) => req.scopeIds;
@@ -30,13 +31,20 @@ router.get('/whatsapp/connection', async (req, res) => {
   const plan = req.user.plan;
   res.json({
     allowed: !plan?.name || plan.features?.whatsapp === true,
+    available: await req.db((q) => channelAvailable(q, 'whatsapp')), // false = not opened to companies yet ("coming soon")
     connected: Boolean(c?.token_enc),
     ...(c ? { mode: c.mode, phone_number_id: c.phone_number_id, waba_id: c.waba_id, display_phone: c.display_phone, verified_name: c.verified_name, status: c.status,
       sync_status: c.sync_status, sync_progress: c.sync_progress } : {}),
   });
 });
 
-router.put('/whatsapp/connection', requirePermission('integrations.manage'), async (req, res) => {
+// Connecting is refused while the platform has not opened WhatsApp to companies (a company already connected may reconnect).
+const requireOpen = (channel) => async (req, _res, next) => {
+  if (!(await req.db((q) => channelAvailable(q, channel)))) throw new HttpError(403, 'This integration is not available yet');
+  next();
+};
+
+router.put('/whatsapp/connection', requirePermission('integrations.manage'), requireOpen('whatsapp'), async (req, res) => {
   const b = z.object({
     phone_number_id: z.string().trim().regex(/^\d{5,25}$/), waba_id: z.string().trim().regex(/^\d{5,25}$/),
     access_token: z.string().trim().min(20).max(1000),
@@ -86,7 +94,7 @@ router.use('/whatsapp/embedded-signup', (req, res, next) => {
   next();
 });
 
-router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'), async (req, res) => {
+router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'), requireOpen('whatsapp'), async (req, res) => {
   const b = z.object({
     code: z.string().min(10).max(2000),
     waba_id: z.string().regex(/^\d{5,25}$/).optional(), // normally reported by Meta's window; looked up from the token when it is not

@@ -44,7 +44,18 @@ export default function App() {
   const [expired, setExpired] = useState(false);   // the company's trial or paid period ended
   const [entry, setEntry] = useState(null);         // visitor left the public page for sign-in or sign-up: { start, plan, country }
   const loadMe = () => api('/auth/me').then((u) => { setExpired(false); setUser(u); }).catch((err) => { if (err.status === 402) setExpired(true); else setToken(null); }).finally(() => setLoading(false));
-  useEffect(() => { if (getToken() && !resetToken) loadMe(); }, []);
+  // The link in the "confirm your email" message: confirm, sign in, and drop the code from the address bar.
+  const [verifyToken] = useState(() => new URLSearchParams(window.location.search).get('verify'));
+  useEffect(() => { if (getToken() && !resetToken && !verifyToken) loadMe(); }, []);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!verifyToken) return;
+    setLoading(true);
+    window.history.replaceState(null, '', window.location.pathname);
+    api('/auth/verify', { method: 'POST', body: { token: verifyToken } })
+      .then((r) => { setToken(r.token); return loadMe(); })
+      .catch((err) => { setNotice(err.message); setEntry({ start: 'login' }); setLoading(false); });
+  }, []);
 
   const toggleLang = () => { const next = lang === 'ar' ? 'en' : 'ar'; setLang(next); setLangState(next); };
   const langButton = <button type="button" className="link" onClick={toggleLang}>{t('app.lang')}</button>;
@@ -69,7 +80,7 @@ export default function App() {
     // Visitors see the public page first; sign-in and sign-up open from it.
     if (!resetToken && !entry && !hasSignupReturn) return <LandingPage key={lang} langButton={langButton} onEnter={setEntry} />;
     return (
-      <AuthPage key={lang} langButton={langButton} resetToken={resetToken} isInvite={Boolean(linkFromUrl()?.invite)} isAdminInvite={Boolean(linkFromUrl()?.admin)} onResetDone={clearReset}
+      <AuthPage key={lang} notice={notice} langButton={langButton} resetToken={resetToken} isInvite={Boolean(linkFromUrl()?.invite)} isAdminInvite={Boolean(linkFromUrl()?.admin)} onResetDone={clearReset}
         start={entry?.start} plan={entry?.plan} country={entry?.country} onBack={resetToken ? null : () => setEntry(null)}
         onAuth={(token) => { setToken(token); setLoading(true); loadMe(); }} />
     );

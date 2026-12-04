@@ -3,11 +3,12 @@ import { api } from '../lib/api.js';
 import { t, getLang } from '../lib/i18n.js';
 import Logo from '../lib/Logo.jsx';
 
-// modes: login | register | pending | forgot | forgotSent | reset | resetDone
-export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isAdminInvite, onResetDone, start = 'login', plan, country, onBack }) {
+// modes: login | register | pending | verify | forgot | forgotSent | reset | resetDone
+export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isAdminInvite, onResetDone, start = 'login', plan, country, onBack, notice }) {
   const [mode, setMode] = useState(resetToken ? 'reset' : start);
-  const [form, setForm] = useState({ company: '', name: '', email: '', password: '' });
-  const [error, setError] = useState('');
+  const [form, setForm] = useState({ company: '', name: '', email: '', password: '', website: '' });
+  const [error, setError] = useState(notice || '');
+  const [resent, setResent] = useState(false);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const go = (m) => { setMode(m); setError(''); };
@@ -21,7 +22,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
         onAuth(token);
       } else if (mode === 'register') {
         const r = await api('/auth/register', { method: 'POST', body: { ...form, lang: getLang(), ...(plan ? { plan_id: plan.id } : {}), ...(country && country !== 'OTHER' ? { country } : {}) } });
-        if (r.token) onAuth(r.token); else setMode('pending'); // a trial starts at once; approval-based signup waits
+        if (r.token) onAuth(r.token); else setMode(r.status === 'verify' ? 'verify' : 'pending'); // confirm the email first, or wait for approval
       } else if (mode === 'forgot') {
         await api('/auth/forgot', { method: 'POST', body: { email: form.email, lang: getLang() } });
         setMode('forgotSent');
@@ -29,11 +30,17 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
         await api(isAdminInvite ? '/auth/admin-invite' : '/auth/reset', { method: 'POST', body: { token: resetToken, password: form.password } });
         setMode('resetDone');
       }
-    } catch (err) { setError(err.message); } finally { setBusy(false); }
+    } catch (err) {
+      if (mode === 'login' && err.message === t('err.Email not verified')) { setError(''); setMode('verify'); } else setError(err.message);
+    } finally { setBusy(false); }
+  };
+  const resend = async () => {
+    setBusy(true); setError('');
+    try { await api('/auth/resend-verification', { method: 'POST', body: { email: form.email, lang: getLang() } }); setResent(true); } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
 
   const backToLogin = () => { if (resetToken) onResetDone(); go('login'); };
-  const message = { pending: ['auth.pendingTitle', 'auth.pendingBody'], forgotSent: ['auth.forgotTitle', 'auth.forgotSent'], resetDone: isInvite ? ['auth.inviteTitle', 'auth.inviteDone'] : ['auth.resetTitle', 'auth.resetDone'] }[mode];
+  const message = { pending: ['auth.pendingTitle', 'auth.pendingBody'], verify: ['auth.verifyTitle', 'auth.verifyBody'], forgotSent: ['auth.forgotTitle', 'auth.forgotSent'], resetDone: isInvite ? ['auth.inviteTitle', 'auth.inviteDone'] : ['auth.resetTitle', 'auth.resetDone'] }[mode];
   if (message) {
     return (
       <div className="center">
@@ -41,6 +48,13 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
           <span className="auth-logo"><Logo size={30} /></span>
           <h1>{t(message[0])}</h1>
           <p>{t(message[1])}</p>
+          {mode === 'verify' && (
+            <>
+              <p className="muted" dir="ltr">{form.email}</p>
+              {resent ? <p className="ok-note">{t('auth.verifyResent')}</p> : <button type="button" disabled={busy} onClick={resend}>{t('auth.verifyResend')}</button>}
+              {error && <div className="error">{error}</div>}
+            </>
+          )}
           <button className="link" onClick={backToLogin}>{t('auth.back')}</button>
         </div>
       </div>
@@ -59,6 +73,8 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
           <>
             <label>{t('auth.company')}<input value={form.company} onChange={set('company')} required /></label>
             <label>{t('auth.yourName')}<input value={form.name} onChange={set('name')} required /></label>
+            {/* Not for people: left empty by a person, filled in by sign-up scripts. */}
+            <input className="hp-field" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={form.website} onChange={set('website')} />
           </>
         )}
         {mode !== 'reset' && <label>{t('auth.email')}<input type="email" dir="ltr" value={form.email} onChange={set('email')} required /></label>}
@@ -69,6 +85,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
         )}
         {error && <div className="error">{error}</div>}
         <button className="primary" disabled={busy}>{t(action)}</button>
+        {mode === 'register' && <p className="no-card">{t('land.noCard')}</p>}
         {mode === 'login' && <button type="button" className="link" onClick={() => go('forgot')}>{t('auth.forgot')}</button>}
         {mode === 'login' && <button type="button" className="link" onClick={() => go('register')}>{t('auth.toRegister')}</button>}
         {mode !== 'login' && <button type="button" className="link" onClick={backToLogin}>{mode === 'register' ? t('auth.toLogin') : t('auth.back')}</button>}
