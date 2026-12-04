@@ -61,10 +61,37 @@ async function onInstagramComment(igId, v) {
     source_url: media?.permalink, sender_key: v.from.id, external_id: v.id })).result;
 }
 
+// A private message to the Page (Messenger) or to its Instagram account. Only what the customer wrote counts:
+// the business's own replies ("echoes") are skipped. Replies are written in Messenger or Instagram, not here.
+const inboxUrl = (page) => `https://business.facebook.com/latest/inbox/all?asset_id=${page.page_id}`;
+const messageText = (m) => m.text || (m.attachments || []).map((a) => `[${a.type || 'attachment'}]`).join(' ') || null;
+
+async function onMessenger(pageId, ev) {
+  if (!ev.message || ev.message.is_echo || !ev.sender?.id) return 'ignored';
+  const page = await pageBy('page_id', pageId);
+  if (!page?.messages_enabled || String(ev.sender.id) === String(page.page_id)) return 'ignored';
+  const who = await soft(() => graph(`${ev.sender.id}?fields=name,first_name,last_name`, { token: decrypt(page.token_enc) }));
+  return (await deliver(page.tenant_id, page.messages_mode, { channel: 'messenger', name: who?.name || [who?.first_name, who?.last_name].filter(Boolean).join(' ') || null,
+    body: messageText(ev.message), source_label: `${page.name} · Messenger`, source_url: inboxUrl(page), sender_key: ev.sender.id, external_id: ev.message.mid })).result;
+}
+
+async function onInstagramMessage(igId, ev) {
+  if (!ev.message || ev.message.is_echo || !ev.sender?.id || String(ev.sender.id) === String(igId)) return 'ignored';
+  const page = await pageBy('ig_id', igId);
+  if (!page?.ig_messages_enabled) return 'ignored';
+  const who = await soft(() => graph(`${ev.sender.id}?fields=name,username`, { token: decrypt(page.token_enc) }));
+  return (await deliver(page.tenant_id, page.ig_messages_mode, { channel: 'instagram_message', name: who?.name || (who?.username ? `@${who.username}` : null),
+    body: messageText(ev.message), source_label: `@${page.ig_username || page.name} · Instagram Direct`, source_url: inboxUrl(page), sender_key: ev.sender.id, external_id: ev.message.mid })).result;
+}
+
 // Entry point for webhook payloads whose object is "page" or "instagram".
 export async function processPagesWebhook(payload) {
   const results = [];
   for (const entry of payload?.entry || []) {
+    for (const ev of entry.messaging || []) {
+      try { results.push(await (payload.object === 'instagram' ? onInstagramMessage(entry.id, ev) : onMessenger(entry.id, ev))); }
+      catch (err) { results.push(`failed: ${err.message}`); }
+    }
     for (const change of entry.changes || []) {
       try {
         if (payload.object === 'page' && change.field === 'leadgen') results.push(await onLeadgen(change.value || {}));
@@ -80,7 +107,8 @@ export async function processPagesWebhook(payload) {
 // Tells Meta which events this Page should send us, to match what the company switched on.
 export async function syncSubscription(page) {
   const token = decrypt(page.token_enc);
-  const fields = [page.leads_enabled && 'leadgen', (page.comments_enabled || page.ig_comments_enabled) && 'feed'].filter(Boolean);
+  const fields = [page.leads_enabled && 'leadgen', (page.comments_enabled || page.ig_comments_enabled) && 'feed',
+    (page.messages_enabled || page.ig_messages_enabled) && 'messages'].filter(Boolean);
   if (!fields.length) { await soft(() => graph(`${page.page_id}/subscribed_apps`, { token, method: 'DELETE' })); return; }
   await graph(`${page.page_id}/subscribed_apps?subscribed_fields=${fields.join(',')}`, { token, method: 'POST' });
 }

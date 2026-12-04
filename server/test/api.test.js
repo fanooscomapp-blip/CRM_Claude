@@ -31,6 +31,8 @@ const graphStub = http.createServer((req, res) => {
       field_data: u.pathname.includes('noname') ? [{ name: 'email', values: ['x@y.test'] }] : [{ name: 'full_name', values: ['Sara Nabil'] }, { name: 'phone_number', values: ['+201008880001'] }, { name: 'email', values: ['sara@client.test'] }, { name: 'how_many_employees', values: ['40'] }] }));
     if (u.pathname === '/form9') return res.end(JSON.stringify({ name: 'Demo form' }));
     if (u.pathname === `/${metaPageId}_111`) return res.end(JSON.stringify({ message: 'Winter offer on attendance', permalink_url: 'https://facebook.com/p/111' }));
+    if (u.pathname === '/psid-1') return res.end(JSON.stringify({ first_name: 'Nour', last_name: 'Hassan' }));
+    if (u.pathname === '/igsid-1') return res.end(JSON.stringify({ username: 'ali.k' }));
     if (u.pathname === '/media77') return res.end(JSON.stringify({ permalink: 'https://instagram.com/p/abc', caption: 'New branch' }));
     if (req.url === '/v1/messages') {
       if (req.headers['x-api-key'] !== 'sk-ant-test-key-0000000000') { res.statusCode = 401; return res.end(JSON.stringify({ error: { type: 'authentication_error', message: 'invalid x-api-key' } })); }
@@ -1158,10 +1160,31 @@ test('facebook and instagram: connect a page, lead ads go to the pipeline or rev
   assert.equal((await api('GET', '/api/intake', { token })).body.waiting, 3); // nothing new is waiting
   assert.equal((await api('GET', '/api/intake?status=converted', { token })).body.items.filter((i) => i.lead_id === laila[0].id)[0].messages, 2);
 
+  // private messages: Messenger and Instagram Direct, only what the customer wrote
+  const dm = (object, entryId, sender, mid, message) => ({ object, entry: [{ id: entryId, messaging: [{ sender: { id: sender }, recipient: { id: entryId }, timestamp: 1, message: { mid, ...message } }] }] });
+  await hook(dm('page', metaPageId, 'psid-1', 'm.0', { text: 'before it is switched on' }));
+  const subBefore = graphCalls.length;
+  const withDm = { ...settings, comments_mode: 'pipeline', messages_enabled: true, messages_mode: 'review', ig_messages_enabled: true, ig_messages_mode: 'pipeline' };
+  assert.equal((await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: withDm })).status, 200);
+  assert.ok(graphCalls.slice(subBefore).find((c) => c.url.startsWith(`/${metaPageId}/subscribed_apps`)).url.includes('messages'));
+  await hook(dm('page', metaPageId, 'psid-1', 'm.1', { text: 'Hello, do you have a demo?' }));
+  await hook(dm('page', metaPageId, 'psid-1', 'm.2', { attachments: [{ type: 'image', payload: { url: 'https://x/y.jpg' } }] }));
+  await hook(dm('page', metaPageId, metaPageId, 'm.3', { text: 'our own reply', is_echo: true }));
+  await hook(dm('instagram', `ig${metaPageId}`, 'igsid-1', 'ig.1', { text: 'عايز أعرف السعر' }));
+  await hook(dm('instagram', `ig${metaPageId}`, `ig${metaPageId}`, 'ig.2', { text: 'our reply', is_echo: true }));
+  const waitingNow = (await api('GET', '/api/intake', { token })).body;
+  const msgr = waitingNow.items.find((i) => i.channel === 'messenger');
+  assert.deepEqual([msgr.name, msgr.messages, msgr.source_label], ['Nour Hassan', 2, 'Peking Page · Messenger']);
+  assert.match(msgr.body, /do you have a demo\?[\s\S]*\[image\]/);
+  assert.equal(waitingNow.items.some((i) => i.channel === 'instagram_message'), false); // that one was set to go straight to the pipeline
+  const igLead = (await api('GET', '/api/leads', { token })).body.find((l) => l.name === '@ali.k');
+  assert.deepEqual([igLead.source, igLead.source_detail], ['instagram', '@peking.eg · Instagram Direct']);
+  await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: { ...withDm, ig_messages_enabled: false } });
+
   // review mode for forms, then disconnect
   await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: { ...settings, leads_mode: 'review' } });
   await hook(leadEvent('lead-2'));
-  assert.equal((await api('GET', '/api/leads', { token })).body.length, 2);
+  assert.equal((await api('GET', '/api/leads', { token })).body.length, 3);
   assert.equal((await api('GET', '/api/intake', { token })).body.items.filter((i) => i.channel === 'facebook_lead').length, 1);
   assert.equal((await api('DELETE', `/api/meta/pages/${page.id}`, { token })).status, 204);
   await hook(leadEvent('lead-3'));

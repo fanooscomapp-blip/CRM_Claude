@@ -3,7 +3,7 @@ import { api, download } from '../lib/api.js';
 import { t, relTime } from '../lib/i18n.js';
 import Icon from '../lib/icons.jsx';
 
-const CHANNEL_ICON = { email: 'mail', facebook_comment: 'megaphone', facebook_lead: 'megaphone', instagram_comment: 'camera', instagram_lead: 'camera', api: 'plug' };
+const CHANNEL_ICON = { email: 'mail', facebook_comment: 'megaphone', facebook_lead: 'megaphone', instagram_comment: 'camera', instagram_lead: 'camera', messenger: 'inbox', instagram_message: 'inbox', api: 'plug' };
 
 // Complete what the channel did not give, then choose where the deal starts.
 function ConvertModal({ item, can, onClose, onDone }) {

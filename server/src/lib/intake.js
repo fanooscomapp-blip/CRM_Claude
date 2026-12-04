@@ -35,7 +35,7 @@ export async function addIntake(tenantId, m) {
 }
 
 // Which lead source a channel counts as in reports.
-export const CHANNEL_SOURCE = { email: 'email', facebook_comment: 'facebook', facebook_lead: 'facebook', instagram_comment: 'instagram', instagram_lead: 'instagram', api: 'website' };
+export const CHANNEL_SOURCE = { email: 'email', facebook_comment: 'facebook', facebook_lead: 'facebook', instagram_comment: 'instagram', instagram_lead: 'instagram', messenger: 'facebook', instagram_message: 'instagram', api: 'website' };
 
 // Keeps the files that came with a message. Names from the sender are only labels: the stored path is random.
 // Programs, scripts, installers and shortcuts are never kept: a sales inbox has no use for them and they are how malware travels.

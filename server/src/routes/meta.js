@@ -15,7 +15,7 @@ const graph = async (...a) => { try { return await waGraph(...a); } catch (err) 
 const router = Router();
 const uuid = z.string().uuid();
 const manage = requirePermission('integrations.manage');
-const COLS = 'id, page_id, name, ig_id, ig_username, leads_enabled, leads_mode, comments_enabled, comments_mode, post_ids, ig_comments_enabled, ig_comments_mode, last_error, updated_at';
+const COLS = 'id, page_id, name, ig_id, ig_username, leads_enabled, leads_mode, comments_enabled, comments_mode, post_ids, ig_comments_enabled, ig_comments_mode, messages_enabled, messages_mode, ig_messages_enabled, ig_messages_mode, last_error, updated_at';
 const allowed = async (q) => { const plan = await tenantPlan(q); return !plan?.name || plan.features?.meta === true; };
 
 router.get('/meta/config', async (req, res) => {
@@ -63,13 +63,17 @@ router.patch('/meta/pages/:id', manage, async (req, res) => {
   const b = z.object({
     leads_enabled: z.boolean(), leads_mode: z.enum(['pipeline', 'review']), comments_enabled: z.boolean(), ig_comments_enabled: z.boolean(),
     comments_mode: z.enum(['pipeline', 'review']).default('review'), ig_comments_mode: z.enum(['pipeline', 'review']).default('review'),
+    messages_enabled: z.boolean().default(false), messages_mode: z.enum(['pipeline', 'review']).default('review'),
+    ig_messages_enabled: z.boolean().default(false), ig_messages_mode: z.enum(['pipeline', 'review']).default('review'),
     post_ids: z.array(z.string().regex(/^\d{1,40}_\d{1,40}$/)).max(200).nullable(),
   }).parse(req.body);
   const page = await req.db(async (q) => {
     const cur = await loadPage(q, id);
     return (await q(
-      `UPDATE meta_pages SET leads_enabled = $2, leads_mode = $3, comments_enabled = $4, ig_comments_enabled = $5, post_ids = $6, comments_mode = $7, ig_comments_mode = $8, updated_at = now() WHERE id = $1 RETURNING *`,
-      [id, b.leads_enabled, b.leads_mode, b.comments_enabled, b.ig_comments_enabled && Boolean(cur.ig_id), b.post_ids?.length ? b.post_ids : null, b.comments_mode, b.ig_comments_mode])).rows[0];
+      `UPDATE meta_pages SET leads_enabled = $2, leads_mode = $3, comments_enabled = $4, ig_comments_enabled = $5, post_ids = $6, comments_mode = $7, ig_comments_mode = $8,
+              messages_enabled = $9, messages_mode = $10, ig_messages_enabled = $11, ig_messages_mode = $12, updated_at = now() WHERE id = $1 RETURNING *`,
+      [id, b.leads_enabled, b.leads_mode, b.comments_enabled, b.ig_comments_enabled && Boolean(cur.ig_id), b.post_ids?.length ? b.post_ids : null, b.comments_mode, b.ig_comments_mode,
+        b.messages_enabled, b.messages_mode, b.ig_messages_enabled && Boolean(cur.ig_id), b.ig_messages_mode])).rows[0];
   });
   let error = null;
   try { await syncSubscription(page); } catch (err) { error = err.message.replace(/^WhatsApp/, 'Meta'); }
@@ -88,7 +92,7 @@ router.get('/meta/pages/:id/posts', manage, async (req, res) => {
 router.delete('/meta/pages/:id', manage, async (req, res) => {
   const id = uuid.parse(req.params.id);
   const page = await req.db((q) => loadPage(q, id));
-  try { await syncSubscription({ ...page, leads_enabled: false, comments_enabled: false, ig_comments_enabled: false }); } catch { /* disconnect anyway */ }
+  try { await syncSubscription({ ...page, leads_enabled: false, comments_enabled: false, ig_comments_enabled: false, messages_enabled: false, ig_messages_enabled: false }); } catch { /* disconnect anyway */ }
   await req.db((q) => q('DELETE FROM meta_pages WHERE id = $1', [id]));
   res.status(204).end();
 });

@@ -151,7 +151,7 @@ function Integrations({ can }) {
   const [error, setError] = useState('');
   const manage = can('integrations.manage');
   const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai'), api('/settings/email-intake'), api('/meta/config'), api('/meta/pages')])
-    .then(([wa, ai, em, mc, mp]) => setSt({ meta: { allowed: mc.allowed, on: mp.some((p) => p.leads_enabled || p.comments_enabled || p.ig_comments_enabled) }, whatsapp: { allowed: wa.allowed, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
+    .then(([wa, ai, em, mc, mp]) => setSt({ meta: { allowed: mc.allowed, on: mp.some((p) => p.leads_enabled || p.comments_enabled || p.ig_comments_enabled || p.messages_enabled || p.ig_messages_enabled) }, whatsapp: { allowed: wa.allowed, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
     .catch((e) => setError(e.message));
   useEffect(() => { if (!open) load(); }, [open]);
 
@@ -233,7 +233,8 @@ function MetaPagesCard() {
   const patch = (id, change) => setPages((cur) => cur.map((p) => (p.id === id ? { ...p, ...change, dirty: true } : p)));
   const save = async (p) => {
     try {
-      const saved = await api(`/meta/pages/${p.id}`, { method: 'PATCH', body: { leads_enabled: p.leads_enabled, leads_mode: p.leads_mode, comments_enabled: p.comments_enabled, comments_mode: p.comments_mode, ig_comments_enabled: p.ig_comments_enabled, ig_comments_mode: p.ig_comments_mode, post_ids: p.post_ids } });
+      const saved = await api(`/meta/pages/${p.id}`, { method: 'PATCH', body: { leads_enabled: p.leads_enabled, leads_mode: p.leads_mode, comments_enabled: p.comments_enabled, comments_mode: p.comments_mode, ig_comments_enabled: p.ig_comments_enabled, ig_comments_mode: p.ig_comments_mode, post_ids: p.post_ids,
+        messages_enabled: p.messages_enabled, messages_mode: p.messages_mode, ig_messages_enabled: p.ig_messages_enabled, ig_messages_mode: p.ig_messages_mode } });
       setPages((cur) => cur.map((x) => (x.id === p.id ? saved : x))); setMsg({ ok: true, text: t('mp.saved') });
     } catch (err) { setMsg({ ok: false, text: err.message }); }
   };
@@ -270,9 +271,13 @@ function MetaPagesCard() {
               </div>
             )}
             {p.comments_enabled && <Destination value={p.comments_mode} onChange={(v) => patch(p.id, { comments_mode: v })} />}
+            <label className="check"><input type="checkbox" checked={p.messages_enabled} onChange={(e) => patch(p.id, { messages_enabled: e.target.checked })} />{t('mp.messages')}</label>
+            {p.messages_enabled && <Destination value={p.messages_mode} onChange={(v) => patch(p.id, { messages_mode: v })} />}
             <label className="check"><input type="checkbox" disabled={!p.ig_id} checked={p.ig_comments_enabled} onChange={(e) => patch(p.id, { ig_comments_enabled: e.target.checked })} />{t('mp.ig')}</label>
             {p.ig_id && p.ig_comments_enabled && <Destination value={p.ig_comments_mode} onChange={(v) => patch(p.id, { ig_comments_mode: v })} />}
-            {!p.ig_id ? <p className="muted mp-sub">{t('mp.noIg')}</p> : p.ig_comments_enabled && <p className="muted mp-sub">{t('mp.igNote')}</p>}
+            <label className="check"><input type="checkbox" disabled={!p.ig_id} checked={p.ig_messages_enabled} onChange={(e) => patch(p.id, { ig_messages_enabled: e.target.checked })} />{t('mp.igMessages')}</label>
+            {p.ig_id && p.ig_messages_enabled && <Destination value={p.ig_messages_mode} onChange={(v) => patch(p.id, { ig_messages_mode: v })} />}
+            {!p.ig_id ? <p className="muted mp-sub">{t('mp.noIg')}</p> : (p.ig_comments_enabled || p.ig_messages_enabled) && <p className="muted mp-sub">{t('mp.igNote')}</p>}
             <div className="actions">
               <button type="button" className="primary" disabled={!p.dirty} onClick={() => save(p)}>{t('common.save')}</button>
               <div className="spacer" /><button type="button" className="danger" onClick={() => remove(p)}>{t('mp.remove')}</button>
