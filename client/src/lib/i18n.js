@@ -165,6 +165,15 @@ const DICT = {
     'p.nameAr': 'الاسم بالعربية', 'p.nameEn': 'الاسم بالإنجليزية', 'p.descAr': 'الوصف بالعربية', 'p.descEn': 'الوصف بالإنجليزية', 'p.billing': 'نوع التسعير الافتراضي', 'p.features': 'خصائص المنتج',
     'p.featuresHelp': 'تظهر تلقائياً في عرض السعر عند إضافة هذا المنتج، بلغة العرض.', 'p.addFeature': 'إضافة خاصية', 'p.noFeatures': 'لا توجد خصائص بعد.',
     'qt.editLang': 'لغة التحرير', 'qt.pfHelp': 'هنا تظهر تلقائياً خصائص كل منتج موجود في العرض. ما تكتبه في المحرر يظهر فوقها كمقدمة.', 'qt.translate': 'لم تُكتب النسخة الإنجليزية لهذا القسم بعد؛ سيُستخدم النص العربي إلى أن تكتبها.',
+    'nav.review': 'للمراجعة', 'src.email': 'بريد إلكتروني',
+    'rv.status.new': 'بانتظار المراجعة', 'rv.status.converted': 'تم تحويلها', 'rv.status.ignored': 'تم تجاهلها', 'rv.convert': 'تحويل للبايبلاين', 'rv.ignore': 'تجاهل', 'rv.restore': 'إرجاع للمراجعة',
+    'rv.empty.new': 'لا يوجد ما ينتظر المراجعة', 'rv.empty.converted': 'لم يُحوَّل شيء بعد', 'rv.empty.ignored': 'لا يوجد ما تم تجاهله', 'rv.emptyHelp': 'كل من يراسلكم بالبريد أو يعلّق على منشوراتكم يظهر هنا أولاً. اربط القنوات من الإعدادات ← التكاملات.',
+    'rv.unknown': 'بدون اسم', 'rv.messages': 'رسائل', 'rv.from': 'المصدر', 'rv.open': 'فتح الرابط', 'rv.pipeline': 'البايبلاين', 'rv.stage': 'المرحلة', 'rv.me': 'أنا', 'rv.keeps': 'المصدر ونص الرسالة يُحفظان على الصفقة.',
+    'rv.ch.email': 'بريد إلكتروني', 'rv.ch.facebook_comment': 'تعليق فيسبوك', 'rv.ch.instagram_comment': 'تعليق إنستغرام', 'rv.ch.facebook_lead': 'إعلان فيسبوك', 'rv.ch.instagram_lead': 'إعلان إنستغرام', 'rv.ch.api': 'نظام خارجي',
+    'em.help': 'حوّل رسائل بريد شركتك إلى العنوان الخاص أدناه، وكل رسالة تظهر في قائمة المراجعة باسم المرسل ونص رسالته. لا نحتاج كلمة سر بريدك.',
+    'em.address': 'عنوان التحويل الخاص بشركتك', 'em.copy': 'نسخ', 'em.copied': 'تم النسخ.', 'em.enabled': 'استقبال الرسائل مفعّل', 'em.filter': 'استقبل فقط الرسائل التي يحتوي موضوعها على', 'em.filterHint': 'اتركه فارغاً لاستقبال كل الرسائل',
+    'em.step1': 'افتح إعدادات بريدك (Outlook أو Gmail أو غيره) وأنشئ قاعدة تحويل تلقائي (Forward).', 'em.step2': 'اجعل القاعدة تحوّل الرسائل التي تريدها (مثلاً الواردة إلى sales@) إلى العنوان أعلاه.', 'em.step3': 'أرسل رسالة تجريبية وتأكد أنها ظهرت في قائمة المراجعة.',
+    'em.notReady': 'استقبال البريد لم يُفعَّل على المنصة بعد.',
     'es.button': 'ربط حساب واتساب للأعمال', 'es.state': 'انتهت صلاحية محاولة الربط. اضغط زر الربط من جديد.', 'es.help': 'ينقلك إلى صفحة ميتا لتسجيل الدخول واختيار الرقم ثم يعيدك إلى هنا. إذا كان الرقم يعمل على تطبيق واتساب بيزنس يبقى التطبيق يعمل مع النظام.',
     'es.notReady': 'الربط بزر واحد غير مفعّل بعد من إدارة المنصة.', 'es.cancelled': 'تم إلغاء الربط قبل اكتماله.', 'es.blocked': 'تعذّر تحميل نافذة ميتا. عطّل مانع الإعلانات لهذه الصفحة وحاول مرة أخرى.',
     'es.noSession': 'اكتمل تسجيل الدخول لكن لم تصل بيانات الحساب من ميتا. حاول مرة أخرى.', 'es.connecting': 'جارٍ إتمام الربط…',
@@ -352,6 +361,15 @@ const DICT = {
     'p.nameAr': 'Name in Arabic', 'p.nameEn': 'Name in English', 'p.descAr': 'Description in Arabic', 'p.descEn': 'Description in English', 'p.billing': 'Default pricing type', 'p.features': 'Product features',
     'p.featuresHelp': 'Shown automatically on a quote when this product is added, in the language of the quote.', 'p.addFeature': 'Add a feature', 'p.noFeatures': 'No features yet.',
     'qt.editLang': 'Editing language', 'qt.pfHelp': 'The features of each product on the quote appear here automatically. What you write in the editor appears above them as an introduction.', 'qt.translate': 'This section has no English version yet; the Arabic text is used until you write one.',
+    'nav.review': 'To review', 'src.email': 'Email',
+    'rv.status.new': 'Waiting for review', 'rv.status.converted': 'Converted', 'rv.status.ignored': 'Ignored', 'rv.convert': 'Move to pipeline', 'rv.ignore': 'Ignore', 'rv.restore': 'Back to review',
+    'rv.empty.new': 'Nothing is waiting for review', 'rv.empty.converted': 'Nothing converted yet', 'rv.empty.ignored': 'Nothing ignored', 'rv.emptyHelp': 'Everyone who emails you or comments on your posts appears here first. Connect the channels in Settings → Integrations.',
+    'rv.unknown': 'No name', 'rv.messages': 'messages', 'rv.from': 'Source', 'rv.open': 'Open link', 'rv.pipeline': 'Pipeline', 'rv.stage': 'Stage', 'rv.me': 'Me', 'rv.keeps': 'The source and the message text are kept on the deal.',
+    'rv.ch.email': 'Email', 'rv.ch.facebook_comment': 'Facebook comment', 'rv.ch.instagram_comment': 'Instagram comment', 'rv.ch.facebook_lead': 'Facebook ad', 'rv.ch.instagram_lead': 'Instagram ad', 'rv.ch.api': 'Outside system',
+    'em.help': "Forward your company's email to the private address below, and each message appears in the review queue with the sender's name and what they wrote. Your mailbox password is never needed.",
+    'em.address': "Your company's private forwarding address", 'em.copy': 'Copy', 'em.copied': 'Copied.', 'em.enabled': 'Receiving is on', 'em.filter': 'Only take messages whose subject contains', 'em.filterHint': 'Leave empty to take every message',
+    'em.step1': 'Open your mail settings (Outlook, Gmail or any other) and create an automatic forwarding rule.', 'em.step2': 'Have the rule forward the messages you want (for example those sent to sales@) to the address above.', 'em.step3': 'Send a test message and check that it appears in the review queue.',
+    'em.notReady': 'Email receiving has not been switched on for the platform yet.',
     'es.button': 'Connect a WhatsApp Business account', 'es.state': 'This connection attempt expired. Press the connect button again.', 'es.help': 'Takes you to Meta to sign in and choose the number, then brings you back here. A number that runs on the WhatsApp Business app keeps working there alongside the CRM.',
     'es.notReady': 'One-click connection has not been enabled by the platform admin yet.', 'es.cancelled': 'The connection was cancelled before it finished.', 'es.blocked': 'Could not load the Meta window. Turn off your ad blocker for this page and try again.',
     'es.noSession': 'Sign-in finished but Meta did not send the account details. Please try again.', 'es.connecting': 'Finishing the connection…',
@@ -396,7 +414,7 @@ export const money = (v) => Number(v || 0).toLocaleString('en-US');
 export const dateTime = (v) => new Date(v).toLocaleString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
 export const dateOnly = (v) => new Date(v).toLocaleDateString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB');
 
-export const SOURCES = ['manual', 'whatsapp', 'facebook', 'instagram', 'website', 'referral', 'phone', 'import', 'other'];
+export const SOURCES = ['manual', 'whatsapp', 'facebook', 'instagram', 'email', 'website', 'referral', 'phone', 'import', 'other'];
 export const sourceLabel = (v) => DICT[lang][`src.${v}`] ?? v;
 export const locale = () => (lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB');
 // <input type="datetime-local"> works in local time; the API speaks ISO/UTC.

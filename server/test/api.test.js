@@ -996,3 +996,64 @@ test('bilingual products with features; quotes split one-time and yearly lines a
     { id: 'pf', kind: 'product_features', title: 'خصائص المنتجات' }, { id: 'financial', kind: 'financial', title: 'المالي' }] } });
   assert.deepEqual([tpl.status, tpl.body.sections[0].html_en, tpl.body.sections[0].title_en], [200, '<p>English</p>', 'Terms']);
 });
+
+test('review queue: forwarded email becomes an item, repeats merge, and it converts to a deal that keeps its source', async () => {
+  process.env.INBOUND_EMAIL_DOMAIN = 'in.crm.test'; process.env.INBOUND_SMTP_PORT = '0';
+  const { startInboundMail } = await import('../src/lib/inbound-mail.js');
+  const smtp = startInboundMail();
+  await new Promise((r) => smtp.server.once('listening', r));
+  const nodemailer = (await import('nodemailer')).default;
+  const out = nodemailer.createTransport({ host: '127.0.0.1', port: smtp.server.address().port, secure: false, ignoreTLS: true });
+  const token = await signup('rq1'); const other = await signup('rq2');
+  const mine = (await api('GET', '/api/settings/email-intake', { token })).body;
+  const theirs = (await api('GET', '/api/settings/email-intake', { token: other })).body;
+  assert.match(mine.address, /^leads-[a-z0-9]{12}@in\.crm\.test$/);
+  assert.notEqual(mine.address, theirs.address);
+  assert.equal((await api('GET', '/api/settings/email-intake', { token })).body.address, mine.address); // stable
+
+  const send = (to, subject, text, extra = {}) => out.sendMail({ from: '"Mona Adel" <mona@client.test>', to, subject, text, ...extra });
+  await send(mine.address, 'Price request', 'How much for 40 users?', { messageId: '<m1@client.test>' });
+  await send(mine.address, 'Price request', 'How much for 40 users?', { messageId: '<m1@client.test>' }); // redelivery
+  await send(mine.address, 'Re: Price request', 'Also, do you support shifts?', { messageId: '<m2@client.test>' });
+  await send(mine.address, 'Out of office', 'Away', { messageId: '<m3@client.test>', headers: { 'Auto-Submitted': 'auto-replied' }, from: 'bot@client.test' });
+  await assert.rejects(send('leads-000000000000@in.crm.test', 'x', 'x'), /No such address|550/);
+  await assert.rejects(send('someone@in.crm.test', 'x', 'x'), /No such address|550/);
+
+  let list = (await api('GET', '/api/intake', { token })).body;
+  assert.deepEqual([list.waiting, list.items.length], [1, 1]);
+  const it = list.items[0];
+  assert.deepEqual([it.channel, it.name, it.email, it.messages, it.source_label], ['email', 'Mona Adel', 'mona@client.test', 2, 'Re: Price request']);
+  assert.match(it.body, /How much for 40 users\?[\s\S]*do you support shifts/);
+  assert.equal((await api('GET', '/api/intake', { token: other })).body.items.length, 0); // other companies see nothing
+  assert.equal((await api('GET', '/api/intake/count', { token })).body.waiting, 1);
+
+  // the subject filter and the off switch
+  await api('PUT', '/api/settings/email-intake', { token, body: { enabled: true, subject_filter: 'quote' } });
+  await send(mine.address, 'Newsletter', 'spam', { from: 'news@x.test' });
+  await send(mine.address, 'Need a QUOTE please', 'For 10 users', { from: 'omar@y.test' });
+  await api('PUT', '/api/settings/email-intake', { token, body: { enabled: false } });
+  await send(mine.address, 'quote', 'ignored while off', { from: 'z@z.test' });
+  list = (await api('GET', '/api/intake', { token })).body;
+  assert.deepEqual(list.items.map((x) => x.email).sort(), ['mona@client.test', 'omar@y.test']);
+
+  // complete the details and move to a chosen stage
+  const stages = (await api('GET', '/api/pipeline', { token })).body.stages;
+  await api('PATCH', `/api/intake/${it.id}`, { token, body: { name: 'Mona Adel', phone: '+201007770001', email: 'mona@client.test' } });
+  const conv = await api('POST', `/api/intake/${it.id}/convert`, { token, body: { name: 'Mona Adel', phone: '+201007770001', email: 'mona@client.test', stage_id: stages[1].id } });
+  assert.equal(conv.status, 201);
+  assert.equal((await api('POST', `/api/intake/${it.id}/convert`, { token, body: { name: 'Mona Adel' } })).status, 404); // only once
+  const lead = (await api('GET', '/api/leads', { token })).body.find((l) => l.id === conv.body.lead_id);
+  assert.deepEqual([lead.source, lead.stage_id, lead.phone], ['email', stages[1].id, '+201007770001']);
+  const acts = (await api('GET', `/api/leads/${lead.id}/activities`, { token })).body;
+  assert.ok(acts.some((a) => a.type === 'note' && /Re: Price request[\s\S]*40 users/.test(a.body)));
+  const done = (await api('GET', '/api/intake?status=converted', { token })).body.items;
+  assert.deepEqual([done.length, done[0].lead_id], [1, lead.id]);
+
+  // dismiss and bring back
+  const omar = list.items.find((x) => x.email === 'omar@y.test');
+  assert.equal((await api('POST', `/api/intake/${omar.id}/ignore`, { token })).status, 200);
+  assert.equal((await api('GET', '/api/intake', { token })).body.waiting, 0);
+  assert.equal((await api('POST', `/api/intake/${omar.id}/restore`, { token })).status, 200);
+  assert.equal((await api('GET', '/api/intake', { token })).body.waiting, 1);
+  smtp.close();
+});

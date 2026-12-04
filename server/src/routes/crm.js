@@ -90,7 +90,7 @@ const dealFields = {
 
 // `name` / `phone` / `email` / `company` come from the linked contact; `title` is the deal's own name.
 const LEAD_COLS = `l.id, l.name AS title, l.contact_id, c.name, c.phone, c.email, c.company_id, co.name AS company,
-  l.source, l.value, l.stage_id, s.pipeline_id, l.owner_id, l.custom, c.custom AS contact_custom,
+  l.source, l.source_detail, l.source_url, l.value, l.stage_id, s.pipeline_id, l.owner_id, l.custom, c.custom AS contact_custom,
   to_char(l.expected_close, 'YYYY-MM-DD') AS expected_close, l.lost_reason,
   l.created_at, l.updated_at, l.stage_changed_at, u.name AS owner_name, s.name AS stage_name, s.kind AS stage_kind,
   (SELECT min(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.done_at IS NULL) AS next_task_at,
@@ -155,7 +155,7 @@ const firstStageSql = (n) => `(SELECT s.id FROM stages s JOIN pipelines p ON p.i
   WHERE ($${n}::uuid IS NULL AND p.is_default) OR p.id = $${n} ORDER BY s.position LIMIT 1)`;
 
 // Insert one deal for a contact (shared by single create and import).
-const insertLead = async (q, req, contactId, contactName, d, owner) => {
+export const insertLead = async (q, req, contactId, contactName, d, owner) => {
   const custom = (await sanitizeCustom(q, 'lead', d.custom)) || {};
   const { rows } = await q(
     `INSERT INTO leads (tenant_id, contact_id, name, source, value, expected_close, owner_id, custom, stage_id)

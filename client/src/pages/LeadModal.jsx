@@ -123,6 +123,10 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                 </label>
                 <label>{t('lead.expectedClose')}<input type="date" dir="ltr" value={form.expected_close} onChange={set('expected_close')} /></label>
               </div>
+              {(lead.source_detail || lead.source_url) && (
+                <p className="rv-source">{t('rv.from')}: {lead.source_detail}{' '}
+                  {lead.source_url && <a href={lead.source_url} target="_blank" rel="noreferrer noopener">{t('rv.open')}</a>}</p>
+              )}
               {isLost && <label>{t('lead.lostReason')}<input value={form.lost_reason} onChange={set('lost_reason')} /></label>}
               <CustomFields fields={fields} values={custom} onChange={setCustom} />
             </fieldset>

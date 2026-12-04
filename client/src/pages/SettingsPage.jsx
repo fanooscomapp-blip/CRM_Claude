@@ -143,7 +143,7 @@ const CATALOG = [
   { id: 'fbleads', icon: 'megaphone', tone: 'blue' },
   { id: 'instagram', icon: 'camera', tone: 'pink' },
   { id: 'tiktok', icon: 'video', tone: 'ink' },
-  { id: 'email', icon: 'mail', tone: 'sky' },
+  { id: 'email', icon: 'mail', tone: 'sky', ready: true },
   { id: 'api', icon: 'plug', tone: 'amber' },
 ];
 function Integrations({ can }) {
@@ -151,8 +151,8 @@ function Integrations({ can }) {
   const [st, setSt] = useState(null);
   const [error, setError] = useState('');
   const manage = can('integrations.manage');
-  const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai')])
-    .then(([wa, ai]) => setSt({ whatsapp: { allowed: wa.allowed, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key } }))
+  const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai'), api('/settings/email-intake')])
+    .then(([wa, ai, em]) => setSt({ whatsapp: { allowed: wa.allowed, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
     .catch((e) => setError(e.message));
   useEffect(() => { if (!open) load(); }, [open]);
 
@@ -162,6 +162,7 @@ function Integrations({ can }) {
         <button type="button" className="link back-link" onClick={() => setOpen(null)}><Icon name="back" size={16} />{t('int.all')}</button>
         {open === 'whatsapp' && <WhatsAppCard can={can} />}
         {open === 'ai' && <AiCard />}
+        {open === 'email' && <EmailCard />}
       </>
     );
   }
@@ -192,6 +193,40 @@ function Integrations({ can }) {
           );
         })}
       </ul>
+    </section>
+  );
+}
+
+// Email as a lead source: the company forwards its own mail to a private address; each message waits in the review queue.
+function EmailCard() {
+  const [f, setF] = useState(null);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { api('/settings/email-intake').then(setF).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  if (!f) return msg ? <div className="error">{msg.text}</div> : null;
+  const save = async (e) => {
+    e.preventDefault();
+    try { setF(await api('/settings/email-intake', { method: 'PUT', body: { enabled: f.enabled, subject_filter: f.subject_filter } })); setMsg({ ok: true, text: t('ai.saved') }); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  const copy = async () => { try { await navigator.clipboard.writeText(f.address); setMsg({ ok: true, text: t('em.copied') }); } catch { setMsg({ ok: false, text: f.address }); } };
+  return (
+    <section className="card">
+      <h2>{t('int.email')}</h2>
+      <p className="muted">{t('em.help')}</p>
+      {!f.available ? <p className="error">{t('em.notReady')}</p> : (
+        <form onSubmit={save}>
+          <label>{t('em.address')}
+            <span className="copy-row"><input dir="ltr" readOnly value={f.address} onFocus={(e) => e.target.select()} /><button type="button" onClick={copy}>{t('em.copy')}</button></span>
+          </label>
+          <ol className="steps">
+            <li>{t('em.step1')}</li><li>{t('em.step2')}</li><li>{t('em.step3')}</li>
+          </ol>
+          <label className="check"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />{t('em.enabled')}</label>
+          <label>{t('em.filter')}<input value={f.subject_filter} onChange={(e) => setF({ ...f, subject_filter: e.target.value })} placeholder={t('em.filterHint')} maxLength={120} /></label>
+          {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+          <button className="primary">{t('common.save')}</button>
+        </form>
+      )}
     </section>
   );
 }

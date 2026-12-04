@@ -347,3 +347,16 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 .modal-x { position:absolute; top:10px; inset-inline-end:10px; width:32px; height:32px; padding:0; border:0; background:none; color:var(--muted); font-size:16px; border-radius:8px; z-index:2; }
 .modal-x:hover { background:var(--line-soft); color:var(--ink, #111); }
 .modal > h2:first-of-type { padding-inline-end:36px; }
+
+/* Review queue */
+.rv-list { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
+.rv-item { display:grid; grid-template-columns:auto 1fr auto; gap:12px; align-items:start; }
+.rv-item .int-icon { width:38px; height:38px; }
+.rv-head { display:flex; flex-wrap:wrap; gap:6px 8px; align-items:center; } .rv-time { margin-inline-start:auto; font-size:12.5px; }
+.rv-contact { display:flex; flex-wrap:wrap; gap:4px 14px; color:var(--muted); font-size:13px; margin-top:2px; }
+.rv-source { margin:6px 0 0; font-size:13px; color:var(--petrol); } .rv-body { margin:6px 0 0; white-space:pre-wrap; line-height:1.7; max-height:9.5em; overflow:auto; }
+.rv-actions { display:grid; gap:6px; }
+.nav-count { margin-inline-start:auto; background:var(--saffron); color:#fff; border-radius:999px; font-size:12px; font-weight:600; padding:0 7px; line-height:20px; }
+.copy-row { display:flex; gap:6px; } .copy-row input { margin:0; } .steps { margin:4px 0 14px; padding-inline-start:20px; color:var(--muted); font-size:13.5px; line-height:1.8; }
+.empty-state { text-align:center; padding:36px 16px; }
+@media (max-width:640px) { .rv-item { grid-template-columns:auto 1fr; } .rv-actions { grid-column:1 / -1; grid-auto-flow:column; } }

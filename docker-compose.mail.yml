@@ -1,0 +1,6 @@
+# Opens port 25 so the app can receive email for INBOUND_EMAIL_DOMAIN (forwarded mail -> review queue).
+# Opt-in: add this file to COMPOSE_FILE in .env only once the MX record exists and port 25 is free on the server.
+services:
+  app:
+    ports:
+      - "25:2525"
