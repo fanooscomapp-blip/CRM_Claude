@@ -75,15 +75,15 @@ function SmtpCard() {
 }
 
 function MetaCard() {
-  const [f, setF] = useState({ app_id: '', config_id: '', verify_token: '', app_secret: '', graph_version: 'v27.0' });
+  const [f, setF] = useState({ app_id: '', config_id: '', pages_config_id: '', verify_token: '', app_secret: '', graph_version: 'v27.0' });
   const [hasSecret, setHasSecret] = useState(false);
   const [msg, setMsg] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const load = () => api('/platform/settings/meta').then((v) => { setF({ app_id: v.app_id, config_id: v.config_id, verify_token: v.verify_token, app_secret: '', graph_version: v.graph_version || 'v27.0' }); setHasSecret(v.has_secret); }).catch((e) => setMsg({ ok: false, text: e.message }));
+  const load = () => api('/platform/settings/meta').then((v) => { setF({ app_id: v.app_id, config_id: v.config_id, pages_config_id: v.pages_config_id || '', verify_token: v.verify_token, app_secret: '', graph_version: v.graph_version || 'v27.0' }); setHasSecret(v.has_secret); }).catch((e) => setMsg({ ok: false, text: e.message }));
   useEffect(() => { load(); }, []);
   const save = async (e) => {
     e.preventDefault();
-    const body = { app_id: f.app_id, config_id: f.config_id, verify_token: f.verify_token, graph_version: f.graph_version };
+    const body = { app_id: f.app_id, config_id: f.config_id, pages_config_id: f.pages_config_id, verify_token: f.verify_token, graph_version: f.graph_version };
     if (f.app_secret) body.app_secret = f.app_secret;
     try { await api('/platform/settings/meta', { method: 'PUT', body }); setMsg({ ok: true, text: t('smtp.saved') }); load(); }
     catch (err) { setMsg({ ok: false, text: err.message }); }
@@ -102,6 +102,7 @@ function MetaCard() {
           <label>{t('meta.configId')}<input dir="ltr" value={f.config_id} onChange={set('config_id')} /></label>
           <label className="narrow-field">{t('meta.graphVersion')}<input dir="ltr" value={f.graph_version} onChange={set('graph_version')} pattern="v[0-9]+\.[0-9]" required /></label>
         </div>
+        <label>{t('meta.pagesConfigId')}<input dir="ltr" value={f.pages_config_id} onChange={set('pages_config_id')} /></label>
         <label>{t('meta.webhook')}<input dir="ltr" readOnly value={`${window.location.origin}/api/webhooks/meta`} onFocus={(e) => e.target.select()} /></label>
         <div className="actions"><button className="primary">{t('common.save')}</button></div>
       </form>

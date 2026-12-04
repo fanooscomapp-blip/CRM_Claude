@@ -13,6 +13,7 @@ export async function getMeta() {
     appSecret: v.app_secret_enc ? decrypt(v.app_secret_enc) : config.meta.appSecret,
     verifyToken: v.verify_token || config.meta.verifyToken,
     configId: v.config_id || '',
+    pagesConfigId: v.pages_config_id || '', // Facebook Login for Business configuration used to connect Pages
     graphVersion: v.graph_version || process.env.META_GRAPH_VERSION || 'v27.0',
   };
 }

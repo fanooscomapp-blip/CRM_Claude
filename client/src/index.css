@@ -365,3 +365,8 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 .copy-row { display:flex; gap:6px; } .copy-row input { margin:0; } .steps { margin:4px 0 14px; padding-inline-start:20px; color:var(--muted); font-size:13.5px; line-height:1.8; }
 .empty-state { text-align:center; padding:36px 16px; }
 @media (max-width:640px) { .rv-actions { margin-inline-start:0; flex-basis:100%; } .rv-actions button { flex:1; } }
+
+/* Connected Facebook Pages */
+.mp-list { list-style:none; margin:14px 0 0; padding:0; display:grid; gap:12px; } .mp-list > li { border:1px solid var(--line); border-radius:var(--radius); padding:12px 14px; }
+.mp-head { display:flex; gap:10px; align-items:baseline; margin-bottom:8px; } .mp-sub { margin-inline-start:26px; } .mp-list .check { margin:6px 0; }
+.mp-posts { list-style:none; margin:0; padding:0; display:grid; gap:4px; max-height:55vh; overflow:auto; } .mp-posts li { display:flex; gap:10px; align-items:center; justify-content:space-between; border-bottom:1px solid var(--line-soft); padding:4px 0; } .mp-posts .check { margin:0; }

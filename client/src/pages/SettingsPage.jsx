@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, SOURCES, sourceLabel, getLang } from '../lib/i18n.js';
 import { startSignup, signupRedirectUri, takeSignupReturn } from '../lib/facebook.js';
-import { hasSignupReturn } from '../lib/facebook.js';
+import { signupReturnKind } from '../lib/facebook.js';
 import Icon from '../lib/icons.jsx';
 import RichEditor from './RichEditor.jsx';
 import QuoteDoc from './QuoteDoc.jsx';
@@ -140,19 +140,18 @@ function UserChecks({ users, value, onChange, disabled }) {
 const CATALOG = [
   { id: 'whatsapp', icon: 'inbox', tone: 'green', ready: true },
   { id: 'ai', icon: 'spark', tone: 'violet', ready: true },
-  { id: 'fbleads', icon: 'megaphone', tone: 'blue' },
-  { id: 'instagram', icon: 'camera', tone: 'pink' },
+  { id: 'meta', icon: 'megaphone', tone: 'blue', ready: true },
   { id: 'tiktok', icon: 'video', tone: 'ink' },
   { id: 'email', icon: 'mail', tone: 'sky', ready: true },
   { id: 'api', icon: 'plug', tone: 'amber' },
 ];
 function Integrations({ can }) {
-  const [open, setOpen] = useState(hasSignupReturn ? 'whatsapp' : null); // back from Meta: finish inside the WhatsApp page
+  const [open, setOpen] = useState(signupReturnKind); // back from Meta's sign-in: finish inside the page that started it
   const [st, setSt] = useState(null);
   const [error, setError] = useState('');
   const manage = can('integrations.manage');
-  const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai'), api('/settings/email-intake')])
-    .then(([wa, ai, em]) => setSt({ whatsapp: { allowed: wa.allowed, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
+  const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai'), api('/settings/email-intake'), api('/meta/config'), api('/meta/pages')])
+    .then(([wa, ai, em, mc, mp]) => setSt({ meta: { allowed: mc.allowed, on: mp.some((p) => p.leads_enabled || p.comments_enabled || p.ig_comments_enabled) }, whatsapp: { allowed: wa.allowed, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
     .catch((e) => setError(e.message));
   useEffect(() => { if (!open) load(); }, [open]);
 
@@ -163,6 +162,7 @@ function Integrations({ can }) {
         {open === 'whatsapp' && <WhatsAppCard can={can} />}
         {open === 'ai' && <AiCard />}
         {open === 'email' && <EmailCard />}
+        {open === 'meta' && <MetaPagesCard />}
       </>
     );
   }
@@ -193,6 +193,110 @@ function Integrations({ can }) {
           );
         })}
       </ul>
+    </section>
+  );
+}
+
+// Facebook Pages and Instagram as lead sources: connect once, then choose per Page what to receive.
+function MetaPagesCard() {
+  const [cfg, setCfg] = useState(null);
+  const [pages, setPages] = useState([]);
+  const [posts, setPosts] = useState(null); // { pageId, list } while choosing posts
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = async () => { const [c, p] = await Promise.all([api('/meta/config'), api('/meta/pages')]); setCfg(c); setPages(p); };
+  useEffect(() => {
+    const back = takeSignupReturn('meta');
+    (async () => {
+      try {
+        if (back?.error) throw new Error(back.error);
+        if (back?.code) {
+          setBusy(true); setMsg({ ok: true, text: t('mp.connecting') });
+          const r = await api('/meta/connect', { method: 'POST', body: { code: back.code, redirect_uri: signupRedirectUri('meta') } });
+          setMsg(r.taken.length ? { ok: false, text: `${t('mp.taken')} ${r.taken.join('، ')}` } : null);
+        }
+        await load();
+      } catch (err) {
+        const known = { cancelled: 'es.cancelled', state: 'es.state' }[err.message];
+        setMsg({ ok: false, text: known ? t(known) : err.message }); load().catch(() => {});
+      } finally { setBusy(false); }
+    })();
+  }, []);
+  if (!cfg) return msg ? <div className="error">{msg.text}</div> : null;
+  const patch = (id, change) => setPages((cur) => cur.map((p) => (p.id === id ? { ...p, ...change, dirty: true } : p)));
+  const save = async (p) => {
+    try {
+      const saved = await api(`/meta/pages/${p.id}`, { method: 'PATCH', body: { leads_enabled: p.leads_enabled, leads_mode: p.leads_mode, comments_enabled: p.comments_enabled, ig_comments_enabled: p.ig_comments_enabled, post_ids: p.post_ids } });
+      setPages((cur) => cur.map((x) => (x.id === p.id ? saved : x))); setMsg({ ok: true, text: t('mp.saved') });
+    } catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  const remove = async (p) => {
+    if (!window.confirm(t('mp.removeConfirm'))) return;
+    try { await api(`/meta/pages/${p.id}`, { method: 'DELETE' }); await load(); } catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  const choosePosts = async (p) => {
+    try { setPosts({ pageId: p.id, list: await api(`/meta/pages/${p.id}/posts`) }); } catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <section className="card">
+      <h2>{t('int.meta')}</h2>
+      <p className="muted">{t('mp.help')}</p>
+      {!cfg.allowed ? <p className="error">{t('mp.notInPlan')}</p> : !cfg.ready ? <p className="error">{t('mp.notReady')}</p> : (
+        <button type="button" className={pages.length ? '' : 'primary'} disabled={busy} onClick={() => { setBusy(true); startSignup(cfg, 'meta'); }}>{pages.length ? t('mp.reconnect') : t('mp.connect')}</button>
+      )}
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+      {pages.length === 0 && cfg.allowed && cfg.ready && <p className="muted">{t('mp.none')}</p>}
+      <ul className="mp-list">
+        {pages.map((p) => (
+          <li key={p.id}>
+            <div className="mp-head"><strong>{p.name}</strong>{p.ig_username && <span className="muted" dir="ltr">@{p.ig_username}</span>}</div>
+            {p.last_error && <p className="error">{p.last_error}</p>}
+            <label className="check"><input type="checkbox" checked={p.leads_enabled} onChange={(e) => patch(p.id, { leads_enabled: e.target.checked })} />{t('mp.leads')}</label>
+            {p.leads_enabled && (
+              <label className="mp-sub">{t('mp.leadsTo')}
+                <select value={p.leads_mode} onChange={(e) => patch(p.id, { leads_mode: e.target.value })}><option value="pipeline">{t('mp.toPipeline')}</option><option value="review">{t('mp.toReview')}</option></select>
+              </label>
+            )}
+            <label className="check"><input type="checkbox" checked={p.comments_enabled} onChange={(e) => patch(p.id, { comments_enabled: e.target.checked })} />{t('mp.comments')}</label>
+            {p.comments_enabled && (
+              <div className="mp-sub row">
+                <select value={p.post_ids ? 'some' : 'all'} onChange={(e) => (e.target.value === 'all' ? patch(p.id, { post_ids: null }) : choosePosts(p))} aria-label={t('mp.comments')}>
+                  <option value="all">{t('mp.allPosts')}</option><option value="some">{t('mp.somePosts')}</option>
+                </select>
+                {p.post_ids && <button type="button" onClick={() => choosePosts(p)}>{p.post_ids.length} {t('mp.postsChosen')}</button>}
+              </div>
+            )}
+            <label className="check"><input type="checkbox" disabled={!p.ig_id} checked={p.ig_comments_enabled} onChange={(e) => patch(p.id, { ig_comments_enabled: e.target.checked })} />{t('mp.ig')}</label>
+            {!p.ig_id ? <p className="muted mp-sub">{t('mp.noIg')}</p> : p.ig_comments_enabled && <p className="muted mp-sub">{t('mp.igNote')}</p>}
+            <div className="actions">
+              <button type="button" className="primary" disabled={!p.dirty} onClick={() => save(p)}>{t('common.save')}</button>
+              <div className="spacer" /><button type="button" className="danger" onClick={() => remove(p)}>{t('mp.remove')}</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {posts && (
+        <div className="overlay">
+          <div className="card modal">
+            <button type="button" className="modal-x" onClick={() => setPosts(null)} aria-label={t('common.close')}>✕</button>
+            <h2>{t('mp.choosePosts')}</h2>
+            <ul className="mp-posts">
+              {posts.list.map((post) => {
+                const chosen = pages.find((p) => p.id === posts.pageId)?.post_ids || [];
+                return (
+                  <li key={post.id}>
+                    <label className="check"><input type="checkbox" checked={chosen.includes(post.id)}
+                      onChange={(e) => patch(posts.pageId, { post_ids: e.target.checked ? [...chosen, post.id] : chosen.filter((x) => x !== post.id) })} />
+                      <span dir="auto">{post.message || t('mp.noText')}</span></label>
+                    {post.url && <a href={post.url} target="_blank" rel="noreferrer noopener">{t('rv.open')}</a>}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="actions"><button type="button" className="primary" onClick={() => setPosts(null)}>{t('common.close')}</button></div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

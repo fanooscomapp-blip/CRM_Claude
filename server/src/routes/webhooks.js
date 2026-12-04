@@ -2,6 +2,7 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { systemQuery } from '../db/index.js';
 import { getMeta, processWebhook } from '../lib/whatsapp.js';
+import { processPagesWebhook } from '../lib/meta-pages.js';
 
 // Meta (WhatsApp / Lead Ads) webhook entry point - one URL for all tenants.
 const router = Router();
@@ -27,7 +28,9 @@ router.post('/meta', async (req, res) => {
   // Store first, then process: a processing error never loses the event, and Meta is not made to retry.
   const { rows } = await systemQuery('INSERT INTO webhook_events (provider, payload) VALUES ($1,$2) RETURNING id', ['meta', JSON.stringify(req.body)]);
   try {
-    await processWebhook(req.body);
+    // Pages and Instagram (lead ads, comments) and WhatsApp share this URL; the payload says which it is.
+    if (req.body?.object === 'page' || req.body?.object === 'instagram') await processPagesWebhook(req.body);
+    else await processWebhook(req.body);
     console.log(`meta webhook processed: event ${rows[0].id}, field ${req.body?.entry?.[0]?.changes?.[0]?.field || '?'}`);
     await systemQuery('UPDATE webhook_events SET processed_at = now() WHERE id = $1', [rows[0].id]);
   } catch (err) {

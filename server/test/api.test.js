@@ -20,6 +20,18 @@ const graphStub = http.createServer((req, res) => {
   req.on('end', () => {
     graphCalls.push({ method: req.method, url: req.url, auth: req.headers.authorization, key: req.headers['x-api-key'], body: raw ? JSON.parse(raw) : null });
     res.setHeader('content-type', 'application/json');
+    // ---- Facebook Pages / Instagram stand-in ----
+    const u = new URL(`http://x${req.url}`);
+    if (u.pathname === '/oauth/access_token' && u.searchParams.get('code') === 'pages-code-123456') return res.end(JSON.stringify(u.searchParams.get('redirect_uri') === 'https://crm.test/connect/meta' ? { access_token: 'USER-SHORT' } : { error: { message: 'redirect', code: 100, error_subcode: 36008 } }));
+    if (u.pathname === '/oauth/access_token' && u.searchParams.get('grant_type') === 'fb_exchange_token') return res.end(JSON.stringify({ access_token: 'USER-LONG' }));
+    if (u.pathname === '/me/accounts') return res.end(JSON.stringify({ data: [{ id: metaPageId, name: 'Peking Page', access_token: 'PAGE-TOKEN', instagram_business_account: { id: `ig${metaPageId}`, username: 'peking.eg' } }] }));
+    if (u.pathname === `/${metaPageId}/subscribed_apps`) return res.end(JSON.stringify({ success: true }));
+    if (u.pathname === `/${metaPageId}/posts`) return res.end(JSON.stringify({ data: [{ id: `${metaPageId}_111`, message: 'Winter offer', permalink_url: 'https://facebook.com/p/111', created_time: '2026-12-01T10:00:00+0000' }, { id: `${metaPageId}_222`, message: 'Hiring', permalink_url: 'https://facebook.com/p/222' }] }));
+    if (u.pathname.startsWith('/lead-')) return res.end(JSON.stringify({ id: u.pathname.slice(1), form_id: 'form9', ad_name: 'Winter ad', campaign_name: 'Q4', platform: u.pathname.includes('ig') ? 'ig' : 'fb',
+      field_data: u.pathname.includes('noname') ? [{ name: 'email', values: ['x@y.test'] }] : [{ name: 'full_name', values: ['Sara Nabil'] }, { name: 'phone_number', values: ['+201008880001'] }, { name: 'email', values: ['sara@client.test'] }, { name: 'how_many_employees', values: ['40'] }] }));
+    if (u.pathname === '/form9') return res.end(JSON.stringify({ name: 'Demo form' }));
+    if (u.pathname === `/${metaPageId}_111`) return res.end(JSON.stringify({ message: 'Winter offer on attendance', permalink_url: 'https://facebook.com/p/111' }));
+    if (u.pathname === '/media77') return res.end(JSON.stringify({ permalink: 'https://instagram.com/p/abc', caption: 'New branch' }));
     if (req.url === '/v1/messages') {
       if (req.headers['x-api-key'] !== 'sk-ant-test-key-0000000000') { res.statusCode = 401; return res.end(JSON.stringify({ error: { type: 'authentication_error', message: 'invalid x-api-key' } })); }
       return res.end(JSON.stringify({ content: [{ type: 'text', text: 'Here you go:\n{"reply":"نعم متوفر، تحب أحجزه لك؟","rating":"hot","summary":"يسأل عن مقاس 42","next_step":"تأكيد الحجز","extra":1}' }] }));
@@ -63,6 +75,7 @@ const api = async (method, path, { token, body, headers, raw } = {}) => {
 };
 
 let platformToken;
+const metaPageId = `9${Date.now()}`;
 const password = 'Passw0rd!123';
 const emailOf = (n) => `owner-${n}-${uniq}@example.com`;
 
@@ -1065,4 +1078,70 @@ test('review queue: forwarded email becomes an item, repeats merge, and it conve
   assert.equal((await api('POST', `/api/intake/${omar.id}/restore`, { token })).status, 200);
   assert.equal((await api('GET', '/api/intake', { token })).body.waiting, 1);
   smtp.close();
+});
+
+test('facebook and instagram: connect a page, lead ads go to the pipeline or review, comments go to review', async () => {
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const hook = (payload) => { const raw = JSON.stringify(payload); return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  await api('PUT', '/api/platform/settings/meta', { token: platformToken, body: { app_id: '1652411409955755', config_id: '998877', pages_config_id: '554433', verify_token: 'verify-me', app_secret: 'meta-secret' } });
+  const token = await signup('mp1'); const other = await signup('mp2');
+  assert.deepEqual((({ ready, config_id, allowed }) => [ready, config_id, allowed])((await api('GET', '/api/meta/config', { token })).body), [true, '554433', true]);
+
+  assert.equal((await api('POST', '/api/meta/connect', { token, body: { code: 'pages-code-123456', redirect_uri: 'https://evil.test/connect/meta2' } })).status, 400);
+  const con = await api('POST', '/api/meta/connect', { token, body: { code: 'pages-code-123456', redirect_uri: 'https://crm.test/connect/meta' } });
+  assert.deepEqual([con.status, con.body.pages.length, con.body.pages[0].name, con.body.pages[0].ig_username, con.body.pages[0].leads_enabled, 'token_enc' in con.body.pages[0]], [200, 1, 'Peking Page', 'peking.eg', false, false]);
+  // the same Page cannot be taken by a second company
+  const again = await api('POST', '/api/meta/connect', { token: other, body: { code: 'pages-code-123456', redirect_uri: 'https://crm.test/connect/meta' } });
+  assert.deepEqual([again.body.pages.length, again.body.taken], [0, ['Peking Page']]);
+  const page = con.body.pages[0];
+
+  const leadEvent = (id) => ({ object: 'page', entry: [{ id: metaPageId, changes: [{ field: 'leadgen', value: { leadgen_id: id, page_id: metaPageId, form_id: 'form9' } }] }] });
+  const comment = (id, post, from, message) => ({ object: 'page', entry: [{ id: metaPageId, changes: [{ field: 'feed', value: { item: 'comment', verb: 'add', comment_id: id, post_id: `${metaPageId}_${post}`, from, message } }] }] });
+  // nothing is taken in until the company switches a source on
+  await hook(leadEvent('lead-0')); await hook(comment('c0', '111', { id: 'u1', name: 'Hany' }, 'price?'));
+  assert.equal((await api('GET', '/api/leads', { token })).body.length, 0);
+  assert.equal((await api('GET', '/api/intake', { token })).body.waiting, 0);
+
+  const posts = (await api('GET', `/api/meta/pages/${page.id}/posts`, { token })).body;
+  assert.deepEqual(posts.map((p) => p.id), [`${metaPageId}_111`, `${metaPageId}_222`]);
+  const before = graphCalls.length;
+  const on = await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: { leads_enabled: true, leads_mode: 'pipeline', comments_enabled: true, ig_comments_enabled: true, post_ids: [`${metaPageId}_111`] } });
+  assert.equal(on.status, 200);
+  const sub = graphCalls.slice(before).find((c) => c.url.startsWith(`/${metaPageId}/subscribed_apps`));
+  assert.deepEqual([sub.method, sub.url.includes('leadgen'), sub.url.includes('feed'), sub.auth], ['POST', true, true, 'Bearer PAGE-TOKEN']);
+  const settings = { leads_enabled: true, leads_mode: 'pipeline', comments_enabled: true, ig_comments_enabled: true, post_ids: null };
+  assert.equal((await api('PATCH', `/api/meta/pages/${page.id}`, { token: other, body: settings })).status, 404);
+
+  // a lead ad form: straight into the pipeline with its source, once
+  await hook(leadEvent('lead-1')); await hook(leadEvent('lead-1'));
+  const leads = (await api('GET', '/api/leads', { token })).body;
+  assert.deepEqual([leads.length, leads[0].phone, leads[0].source, leads[0].source_detail], [1, '+201008880001', 'facebook', 'Q4 › Winter ad › Demo form']);
+  assert.match(leads[0].name, /Sara Nabil/);
+  const acts = (await api('GET', `/api/leads/${leads[0].id}/activities`, { token })).body;
+  assert.ok(acts.some((a) => /how many employees: 40/.test(a.body)));
+  // an Instagram form with no name cannot be a deal yet: it waits for review
+  await hook(leadEvent('lead-ig-noname'));
+  let list = (await api('GET', '/api/intake', { token })).body;
+  assert.deepEqual(list.items.map((i) => [i.channel, i.email]), [['instagram_lead', 'x@y.test']]);
+
+  // comments: only on the chosen post, never the Page's own replies, repeats from one person merge
+  await hook(comment('c1', '111', { id: 'u1', name: 'Hany Farid' }, 'How much?'));
+  await hook(comment('c2', '111', { id: 'u1', name: 'Hany Farid' }, 'For 20 users'));
+  await hook(comment('c3', '222', { id: 'u2', name: 'Other' }, 'not followed'));
+  await hook(comment('c4', '111', { id: metaPageId, name: 'Peking Page' }, 'We will message you'));
+  await hook({ object: 'instagram', entry: [{ id: `ig${metaPageId}`, changes: [{ field: 'comments', value: { id: 'igc1', text: 'السعر كام؟', from: { id: 'igu1', username: 'mona_a' }, media: { id: 'media77' } } }] }] });
+  list = (await api('GET', '/api/intake', { token })).body;
+  const fb = list.items.find((i) => i.channel === 'facebook_comment'); const ig = list.items.find((i) => i.channel === 'instagram_comment');
+  assert.deepEqual([list.waiting, fb.name, fb.messages, fb.source_url, ig.name, ig.body, ig.source_url], [3, 'Hany Farid', 2, 'https://facebook.com/p/111', '@mona_a', 'السعر كام؟', 'https://instagram.com/p/abc']);
+  assert.match(fb.source_label, /Peking Page · Winter offer/);
+  assert.equal((await api('GET', '/api/intake', { token: other })).body.waiting, 0);
+
+  // review mode for forms, then disconnect
+  await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: { ...settings, leads_mode: 'review' } });
+  await hook(leadEvent('lead-2'));
+  assert.equal((await api('GET', '/api/leads', { token })).body.length, 1);
+  assert.equal((await api('GET', '/api/intake', { token })).body.items.filter((i) => i.channel === 'facebook_lead').length, 1);
+  assert.equal((await api('DELETE', `/api/meta/pages/${page.id}`, { token })).status, 204);
+  await hook(leadEvent('lead-3'));
+  assert.equal((await api('GET', '/api/intake', { token })).body.items.filter((i) => i.channel === 'facebook_lead').length, 1);
 });

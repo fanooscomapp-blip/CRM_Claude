@@ -174,6 +174,15 @@ const DICT = {
     'em.address': 'عنوان التحويل الخاص بشركتك', 'em.copy': 'نسخ', 'em.copied': 'تم النسخ.', 'em.enabled': 'استقبال الرسائل مفعّل', 'em.filter': 'استقبل فقط الرسائل التي يحتوي موضوعها على', 'em.filterHint': 'اتركه فارغاً لاستقبال كل الرسائل',
     'em.step1': 'افتح إعدادات بريدك (Outlook أو Gmail أو غيره) وأنشئ قاعدة تحويل تلقائي (Forward).', 'em.step2': 'اجعل القاعدة تحوّل الرسائل التي تريدها (مثلاً الواردة إلى sales@) إلى العنوان أعلاه.', 'em.step3': 'أرسل رسالة تجريبية وتأكد أنها ظهرت في قائمة المراجعة.',
     'em.notReady': 'استقبال البريد لم يُفعَّل على المنصة بعد.',
+    'meta.pagesConfigId': 'Configuration ID لربط الصفحات (نوع General)',
+    'int.meta': 'فيسبوك وإنستغرام', 'int.meta.d': 'نماذج الإعلانات والتعليقات على منشوراتك تدخل كعملاء.',
+    'mp.help': 'اربط صفحات فيسبوك (وحساب إنستغرام المرتبط بكل صفحة) ثم اختر لكل صفحة ما تريد استقباله. نماذج الإعلانات تدخل البايبلاين مباشرة أو قائمة المراجعة، والتعليقات تدخل قائمة المراجعة دائماً.',
+    'mp.connect': 'ربط صفحات من فيسبوك', 'mp.reconnect': 'إضافة أو تحديث الصفحات', 'mp.notReady': 'ربط الصفحات لم يُجهَّز على المنصة بعد (ينقص Configuration ID عند مدير المنصة).', 'mp.notInPlan': 'فيسبوك وإنستغرام غير متاحين في باقتك.',
+    'mp.none': 'لم تُربط أي صفحة بعد.', 'mp.taken': 'هذه الصفحات مربوطة بشركة أخرى ولم تُضف:', 'mp.connecting': 'جارٍ جلب الصفحات…', 'mp.saved': 'تم الحفظ.',
+    'mp.leads': 'نماذج الإعلانات (Lead Ads)', 'mp.leadsTo': 'تدخل إلى', 'mp.toPipeline': 'البايبلاين مباشرة (مع التوزيع التلقائي)', 'mp.toReview': 'قائمة المراجعة أولاً',
+    'mp.comments': 'تعليقات منشورات الصفحة', 'mp.allPosts': 'كل المنشورات', 'mp.somePosts': 'منشورات محددة', 'mp.choosePosts': 'اختيار المنشورات', 'mp.postsChosen': 'منشورات مختارة', 'mp.noText': '(منشور بدون نص)',
+    'mp.ig': 'تعليقات إنستغرام', 'mp.noIg': 'لا يوجد حساب إنستغرام Business مرتبط بهذه الصفحة.', 'mp.igNote': 'تعليقات إنستغرام تحتاج موافقة ميتا على التطبيق (Advanced Access) قبل أن تبدأ بالوصول.',
+    'mp.remove': 'فصل الصفحة', 'mp.removeConfirm': 'فصل هذه الصفحة؟ لن يصل منها شيء بعد الآن.',
     'es.button': 'ربط حساب واتساب للأعمال', 'es.state': 'انتهت صلاحية محاولة الربط. اضغط زر الربط من جديد.', 'es.help': 'ينقلك إلى صفحة ميتا لتسجيل الدخول واختيار الرقم ثم يعيدك إلى هنا. إذا كان الرقم يعمل على تطبيق واتساب بيزنس يبقى التطبيق يعمل مع النظام.',
     'es.notReady': 'الربط بزر واحد غير مفعّل بعد من إدارة المنصة.', 'es.cancelled': 'تم إلغاء الربط قبل اكتماله.', 'es.blocked': 'تعذّر تحميل نافذة ميتا. عطّل مانع الإعلانات لهذه الصفحة وحاول مرة أخرى.',
     'es.noSession': 'اكتمل تسجيل الدخول لكن لم تصل بيانات الحساب من ميتا. حاول مرة أخرى.', 'es.connecting': 'جارٍ إتمام الربط…',
@@ -370,6 +379,15 @@ const DICT = {
     'em.address': "Your company's private forwarding address", 'em.copy': 'Copy', 'em.copied': 'Copied.', 'em.enabled': 'Receiving is on', 'em.filter': 'Only take messages whose subject contains', 'em.filterHint': 'Leave empty to take every message',
     'em.step1': 'Open your mail settings (Outlook, Gmail or any other) and create an automatic forwarding rule.', 'em.step2': 'Have the rule forward the messages you want (for example those sent to sales@) to the address above.', 'em.step3': 'Send a test message and check that it appears in the review queue.',
     'em.notReady': 'Email receiving has not been switched on for the platform yet.',
+    'meta.pagesConfigId': 'Configuration ID for connecting Pages (General type)',
+    'int.meta': 'Facebook and Instagram', 'int.meta.d': 'Lead ad forms and comments on your posts arrive as leads.',
+    'mp.help': 'Connect Facebook Pages (and the Instagram account linked to each), then choose per Page what to receive. Lead ad forms go straight to the pipeline or to the review queue; comments always go to the review queue.',
+    'mp.connect': 'Connect Pages from Facebook', 'mp.reconnect': 'Add or refresh Pages', 'mp.notReady': 'Connecting Pages has not been set up for the platform yet (the platform admin still needs to enter a Configuration ID).', 'mp.notInPlan': 'Facebook and Instagram are not included in your plan.',
+    'mp.none': 'No Page is connected yet.', 'mp.taken': 'These Pages are connected to another company and were not added:', 'mp.connecting': 'Fetching your Pages…', 'mp.saved': 'Saved.',
+    'mp.leads': 'Lead ad forms', 'mp.leadsTo': 'Send them to', 'mp.toPipeline': 'The pipeline directly (with automatic distribution)', 'mp.toReview': 'The review queue first',
+    'mp.comments': 'Comments on Page posts', 'mp.allPosts': 'All posts', 'mp.somePosts': 'Chosen posts', 'mp.choosePosts': 'Choose posts', 'mp.postsChosen': 'posts chosen', 'mp.noText': '(post without text)',
+    'mp.ig': 'Instagram comments', 'mp.noIg': 'No Instagram business account is linked to this Page.', 'mp.igNote': "Instagram comments start arriving only after Meta approves the app for Advanced Access.",
+    'mp.remove': 'Disconnect Page', 'mp.removeConfirm': 'Disconnect this Page? Nothing more will arrive from it.',
     'es.button': 'Connect a WhatsApp Business account', 'es.state': 'This connection attempt expired. Press the connect button again.', 'es.help': 'Takes you to Meta to sign in and choose the number, then brings you back here. A number that runs on the WhatsApp Business app keeps working there alongside the CRM.',
     'es.notReady': 'One-click connection has not been enabled by the platform admin yet.', 'es.cancelled': 'The connection was cancelled before it finished.', 'es.blocked': 'Could not load the Meta window. Turn off your ad blocker for this page and try again.',
     'es.noSession': 'Sign-in finished but Meta did not send the account details. Please try again.', 'es.connecting': 'Finishing the connection…',
@@ -408,7 +426,7 @@ export const t = (key) => DICT[lang][key] ?? DICT.en[key] ?? key;
 // A translator for a fixed language, for documents written in a language other than the screen's (an English quote on an Arabic screen).
 export const tl = (l) => (key) => DICT[l]?.[key] ?? DICT.en[key] ?? key;
 // Server errors arrive as English sentences; show a translation when we have one.
-export const errorText = (msg) => DICT[lang][`err.${msg}`] ?? ((lang === 'en' || /^(WhatsApp|Email failed)/.test(msg || '')) && msg ? msg : DICT[lang]['err.generic']);
+export const errorText = (msg) => DICT[lang][`err.${msg}`] ?? ((lang === 'en' || /^(WhatsApp|Meta|AI|Email failed)/.test(msg || '')) && msg ? msg : DICT[lang]['err.generic']);
 export const roleLabel = (name) => DICT[lang][`role.${name}`] ?? name;
 export const money = (v) => Number(v || 0).toLocaleString('en-US');
 export const dateTime = (v) => new Date(v).toLocaleString(lang === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' });
