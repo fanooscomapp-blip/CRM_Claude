@@ -19,6 +19,7 @@ import whatsappRoutes from './routes/whatsapp.js';
 import quoteRoutes from './routes/quotes.js';
 import intakeRoutes from './routes/intake.js';
 import metaRoutes from './routes/meta.js';
+import publicRoutes from './routes/public.js';
 
 export function createApp() {
   const app = express();
@@ -44,6 +45,7 @@ export function createApp() {
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use('/api/webhooks', webhookRoutes);
   app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: Number(process.env.AUTH_RATE_LIMIT || 100), skip: (req) => req.path === '/me' }), authRoutes);
+  app.use('/api/public', publicRoutes);
   app.use('/api/platform', requirePlatform, platformRoutes);
   app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes, settingsRoutes, whatsappRoutes, quoteRoutes, intakeRoutes, metaRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));

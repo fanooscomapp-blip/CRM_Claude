@@ -25,7 +25,9 @@ export async function requireAuth(req, _res, next) {
   const user = await withTenant(claims.tid, async (q) => {
     const { rows } = await q(
       `SELECT u.id, u.tenant_id, u.name, u.email, u.is_active, r.id AS role_id, r.name AS role_name, r.permissions, r.is_system, r.scope AS role_scope,
-              t.name AS tenant_name, t.status AS tenant_status
+              t.name AS tenant_name, t.status AS tenant_status, t.trial_ends_at, t.paid_until,
+              (t.paid_until IS NOT NULL OR t.trial_ends_at IS NOT NULL) AND COALESCE(t.paid_until >= CURRENT_DATE, false) = false
+                AND COALESCE(t.trial_ends_at > now(), false) = false AS subscription_expired
          FROM users u JOIN roles r ON r.id = u.role_id JOIN tenants t ON t.id = u.tenant_id
         WHERE u.id = $1`, [claims.sub]);
     if (rows[0]) rows[0].plan = await tenantPlan(q);
@@ -48,6 +50,10 @@ export async function requireAuth(req, _res, next) {
     return rows[0];
   });
   if (!user || !user.is_active || user.tenant_status !== 'active') throw new HttpError(401, 'Unauthorized');
+  // The trial ran out or the paid period ended: the session stays valid so the person sees why, but nothing else opens.
+  if (user.subscription_expired) throw new HttpError(402, 'Subscription expired');
+  // When the company was last active, for the platform's usage view (at most one write per ten minutes).
+  systemQuery("UPDATE tenants SET last_seen_at = now() WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - interval '10 minutes')", [user.tenant_id]).catch(() => {});
   req.user = user;
   req.can = (p) => user.permissions.includes(p);
   req.scopeIds = user.scope_ids;

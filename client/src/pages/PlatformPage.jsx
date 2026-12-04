@@ -1,31 +1,161 @@
 import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t, dateOnly } from '../lib/i18n.js';
+import { t, dateOnly, relTime, getLang } from '../lib/i18n.js';
+import { COUNTRIES } from '../lib/countries.js';
 
-const EMPTY_PLAN = { name: '', max_users: '', max_leads: '', whatsapp: false, meta: false, ai: false, is_default: false };
-const toForm = (p) => ({ id: p.id, name: p.name, max_users: p.max_users ?? '', max_leads: p.max_leads ?? '',
-  whatsapp: Boolean(p.features?.whatsapp), meta: Boolean(p.features?.meta), ai: Boolean(p.features?.ai), is_default: p.is_default });
-const toBody = (f) => ({ name: f.name, max_users: f.max_users === '' ? null : Number(f.max_users),
-  max_leads: f.max_leads === '' ? null : Number(f.max_leads), features: { whatsapp: f.whatsapp, meta: f.meta, ai: f.ai }, is_default: f.is_default });
+const EMPTY_PLAN = { name: '', name_en: '', tagline: '', tagline_en: '', max_users: '', max_leads: '', whatsapp: false, meta: false, ai: false, is_default: false,
+  price_model: 'flat', prices: [], is_public: false, is_featured: false, sort_order: 0, trial_days: 14 };
+// Prices are edited as rows (country, currency, monthly, yearly) and stored keyed by country.
+const toForm = (p) => ({ id: p.id, name: p.name, name_en: p.name_en || '', tagline: p.tagline || '', tagline_en: p.tagline_en || '', max_users: p.max_users ?? '', max_leads: p.max_leads ?? '',
+  whatsapp: Boolean(p.features?.whatsapp), meta: Boolean(p.features?.meta), ai: Boolean(p.features?.ai), is_default: p.is_default,
+  price_model: p.price_model || 'flat', is_public: Boolean(p.is_public), is_featured: Boolean(p.is_featured), sort_order: p.sort_order ?? 0, trial_days: p.trial_days ?? 14,
+  prices: Object.entries(p.prices || {}).map(([country, v]) => ({ country, currency: v.currency, monthly: v.monthly ?? '', yearly: v.yearly ?? '' })) });
+const num = (v) => (v === '' || v == null ? null : Number(v));
+const toBody = (f) => ({ name: f.name, name_en: f.name_en || null, tagline: f.tagline || null, tagline_en: f.tagline_en || null, max_users: num(f.max_users), max_leads: num(f.max_leads),
+  features: { whatsapp: f.whatsapp, meta: f.meta, ai: f.ai }, is_default: f.is_default, price_model: f.price_model, is_public: f.is_public, is_featured: f.is_featured,
+  sort_order: Number(f.sort_order) || 0, trial_days: Number(f.trial_days) || 0,
+  prices: Object.fromEntries(f.prices.filter((r) => r.country && r.currency).map((r) => [r.country, { currency: r.currency.toUpperCase(), monthly: num(r.monthly), yearly: num(r.yearly) }])) });
 
-function PlanRow({ plan, onSave, isNew }) {
+function PlanRow({ plan, onSave, onDelete, isNew }) {
   const [f, setF] = useState(plan);
   useEffect(() => setF(plan), [plan]);
+  const ar = getLang() === 'ar';
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const setPrice = (i, k, v) => setF({ ...f, prices: f.prices.map((r, j) => (j === i ? { ...r, [k]: v, ...(k === 'country' && !r.currency ? { currency: COUNTRIES.find((c) => c.code === v)?.currency || '' } : {}) } : r)) });
+  const used = f.prices.map((r) => r.country);
   return (
     <form className="plan" onSubmit={(e) => { e.preventDefault(); onSave(f); }}>
-      <label>{t('plat.planName')}<input value={f.name} onChange={set('name')} required minLength={2} /></label>
-      <label>{t('plat.maxUsers')}<input type="number" min="1" dir="ltr" value={f.max_users} onChange={set('max_users')} placeholder={t('plat.emptyUnlimited')} /></label>
-      <label>{t('plat.maxLeads')}<input type="number" min="1" dir="ltr" value={f.max_leads} onChange={set('max_leads')} placeholder={t('plat.emptyUnlimited')} /></label>
-      <label className="check"><input type="checkbox" checked={f.whatsapp} onChange={set('whatsapp')} />{t('plat.whatsapp')}</label>
-      <label className="check"><input type="checkbox" checked={f.meta} onChange={set('meta')} />{t('plat.meta')}</label>
-      <label className="check"><input type="checkbox" checked={f.ai} onChange={set('ai')} />{t('plat.ai')}</label>
-      <label className="check"><input type="checkbox" checked={f.is_default} onChange={set('is_default')} />{t('plat.default')}</label>
+      <div className="row">
+        <label>{t('plat.planName')}<input value={f.name} onChange={set('name')} required minLength={2} /></label>
+        <label>{t('plat.planNameEn')}<input dir="ltr" value={f.name_en} onChange={set('name_en')} /></label>
+      </div>
+      <div className="row">
+        <label>{t('plat.tagline')}<input value={f.tagline} onChange={set('tagline')} maxLength={200} /></label>
+        <label>{t('plat.taglineEn')}<input dir="ltr" value={f.tagline_en} onChange={set('tagline_en')} maxLength={200} /></label>
+      </div>
+      <div className="row">
+        <label>{t('plat.maxUsers')}<input type="number" min="1" dir="ltr" value={f.max_users} onChange={set('max_users')} placeholder={t('plat.emptyUnlimited')} /></label>
+        <label>{t('plat.maxLeads')}<input type="number" min="1" dir="ltr" value={f.max_leads} onChange={set('max_leads')} placeholder={t('plat.emptyUnlimited')} /></label>
+        <label>{t('plat.trialDays')}<input type="number" min="0" max="365" dir="ltr" value={f.trial_days} onChange={set('trial_days')} /></label>
+      </div>
+      <div className="plan-checks">
+        <label className="check"><input type="checkbox" checked={f.whatsapp} onChange={set('whatsapp')} />{t('plat.whatsapp')}</label>
+        <label className="check"><input type="checkbox" checked={f.meta} onChange={set('meta')} />{t('plat.meta')}</label>
+        <label className="check"><input type="checkbox" checked={f.ai} onChange={set('ai')} />{t('plat.ai')}</label>
+      </div>
+      <h3>{t('plat.pricing')}</h3>
+      <label>{t('plat.priceModel')}
+        <select value={f.price_model} onChange={set('price_model')}><option value="flat">{t('plat.flat')}</option><option value="per_user">{t('plat.perUser')}</option></select>
+      </label>
+      {f.prices.length > 0 && (
+        <div className="table-wrap">
+          <table className="prices">
+            <thead><tr><th>{t('land.country')}</th><th>{t('q.currency')}</th><th>{t('land.monthly')}</th><th>{t('land.yearly')}</th><th /></tr></thead>
+            <tbody>
+              {f.prices.map((r, i) => (
+                <tr key={i}>
+                  <td><select value={r.country} onChange={(e) => setPrice(i, 'country', e.target.value)} required aria-label={t('land.country')}>
+                    <option value="">—</option>
+                    <option value="default" disabled={used.includes('default') && r.country !== 'default'}>{t('plat.allOther')}</option>
+                    {COUNTRIES.filter((c) => c.code !== 'OTHER').map((c) => <option key={c.code} value={c.code} disabled={used.includes(c.code) && r.country !== c.code}>{ar ? c.ar : c.en}</option>)}
+                  </select></td>
+                  <td><input dir="ltr" value={r.currency} onChange={(e) => setPrice(i, 'currency', e.target.value)} maxLength={3} required aria-label={t('q.currency')} /></td>
+                  <td><input dir="ltr" type="number" min="0" step="0.01" value={r.monthly} onChange={(e) => setPrice(i, 'monthly', e.target.value)} aria-label={t('land.monthly')} /></td>
+                  <td><input dir="ltr" type="number" min="0" step="0.01" value={r.yearly} onChange={(e) => setPrice(i, 'yearly', e.target.value)} aria-label={t('land.yearly')} /></td>
+                  <td><button type="button" className="danger" onClick={() => setF({ ...f, prices: f.prices.filter((_, j) => j !== i) })} aria-label={t('common.delete')}>✕</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <button type="button" onClick={() => setF({ ...f, prices: [...f.prices, { country: used.includes('default') ? '' : 'default', currency: used.includes('default') ? '' : 'USD', monthly: '', yearly: '' }] })}>{t('plat.addPrice')}</button>
+      <h3>{t('plat.onSite')}</h3>
+      <div className="plan-checks">
+        <label className="check"><input type="checkbox" checked={f.is_public} onChange={set('is_public')} />{t('plat.public')}</label>
+        <label className="check"><input type="checkbox" checked={f.is_featured} onChange={set('is_featured')} />{t('land.popular')}</label>
+        <label className="check"><input type="checkbox" checked={f.is_default} onChange={set('is_default')} />{t('plat.default')}</label>
+        <label className="narrow-field">{t('plat.order')}<input type="number" min="0" max="999" dir="ltr" value={f.sort_order} onChange={set('sort_order')} /></label>
+      </div>
       <div className="plan-foot">
         {!isNew && <span className="muted">{plan.tenants} {t('plat.companiesOnPlan')}</span>}
-        <button className={isNew ? '' : 'primary'}>{isNew ? t('plat.addPlan') : t('common.save')}</button>
+        <span className="spacer" />
+        {!isNew && plan.tenants === 0 && <button type="button" className="danger" onClick={onDelete}>{t('common.delete')}</button>}
+        <button className="primary">{isNew ? t('plat.addPlan') : t('common.save')}</button>
       </div>
     </form>
+  );
+}
+
+// Other platform admins: invited by email, each chooses their own password.
+function AdminsCard() {
+  const [list, setList] = useState([]);
+  const [f, setF] = useState({ name: '', email: '' });
+  const [msg, setMsg] = useState(null);
+  const load = () => api('/platform/admins').then(setList).catch((e) => setMsg({ ok: false, text: e.message }));
+  useEffect(() => { load(); }, []);
+  const invite = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('/platform/admins', { method: 'POST', body: f });
+      setF({ name: '', email: '' }); setMsg({ ok: true, text: r.sent ? t('adm.sent') : `${t('adm.copyLink')} ${r.link}` }); load();
+    } catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  const remove = async (a) => {
+    if (!window.confirm(`${t('adm.removeConfirm')} ${a.email}`)) return;
+    try { await api(`/platform/admins/${a.id}`, { method: 'DELETE' }); load(); } catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <section className="card">
+      <h2>{t('adm.title')}</h2>
+      <p className="muted">{t('adm.help')}</p>
+      <div className="table-wrap"><table>
+        <thead><tr><th>{t('team.name')}</th><th>{t('auth.email')}</th><th>{t('team.status')}</th><th /></tr></thead>
+        <tbody>{list.map((a) => (
+          <tr key={a.id}><td><strong>{a.name}</strong>{a.me && <span className="muted"> ({t('adm.you')})</span>}</td><td dir="ltr">{a.email}</td>
+            <td><span className={`badge ${a.invite_pending ? 'pending' : 'active'}`}>{a.invite_pending ? t('adm.invited') : t('status.active')}</span></td>
+            <td>{!a.me && <button className="danger" onClick={() => remove(a)}>{t('common.delete')}</button>}</td></tr>
+        ))}</tbody>
+      </table></div>
+      <form className="row spaced-top" onSubmit={invite}>
+        <label>{t('team.name')}<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required minLength={2} /></label>
+        <label>{t('auth.email')}<input type="email" dir="ltr" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></label>
+        <button className="primary">{t('adm.invite')}</button>
+      </form>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'} dir="auto">{msg.text}</p>}
+    </section>
+  );
+}
+
+function SignupCard() {
+  const [mode, setMode] = useState(null);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { api('/platform/settings/signup').then((r) => setMode(r.mode)).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  const save = async (m) => { try { setMode((await api('/platform/settings/signup', { method: 'PUT', body: { mode: m } })).mode); setMsg({ ok: true, text: t('ai.saved') }); } catch (err) { setMsg({ ok: false, text: err.message }); } };
+  if (!mode) return null;
+  return (
+    <section className="card">
+      <h2>{t('sgn.title')}</h2>
+      <label className="check"><input type="radio" name="signup" checked={mode === 'trial'} onChange={() => save('trial')} />{t('sgn.trial')}</label>
+      <label className="check"><input type="radio" name="signup" checked={mode === 'approval'} onChange={() => save('approval')} />{t('sgn.approval')}</label>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
+function AuditCard() {
+  const [rows, setRows] = useState(null);
+  useEffect(() => { api('/platform/audit').then(setRows).catch(() => setRows([])); }, []);
+  return (
+    <section className="card">
+      <h2>{t('aud.title')}</h2>
+      {rows?.length === 0 && <p className="muted">{t('aud.empty')}</p>}
+      <div className="table-wrap"><table>
+        <tbody>{(rows || []).map((r) => (
+          <tr key={r.id}><td className="muted">{relTime(r.created_at)}</td><td dir="ltr">{r.admin_email}</td><td>{t(`aud.${r.action}`)}</td><td dir="auto">{r.target}</td></tr>
+        ))}</tbody>
+      </table></div>
+    </section>
   );
 }
 
@@ -111,74 +241,108 @@ function MetaCard() {
   );
 }
 
+// How full a company's plan is: "3 / 5", or just the count when the plan has no limit.
+const Usage = ({ used, max }) => <span dir="ltr" className={max && used >= max ? 'over' : ''}>{used}{max ? ` / ${max}` : ''}</span>;
+const dayOf = (v) => (v ? String(v).slice(0, 10) : '');
+
 export default function PlatformPage() {
+  const [tab, setTab] = useState('companies');
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
+  const [overview, setOverview] = useState(null);
   const [error, setError] = useState('');
   const [newKey, setNewKey] = useState(0);
 
   const load = async () => {
     try {
-      const [tn, pl] = await Promise.all([api('/platform/tenants'), api('/platform/plans')]);
-      setTenants(tn); setPlans(pl);
+      const [tn, pl, ov] = await Promise.all([api('/platform/tenants'), api('/platform/plans'), api('/platform/overview')]);
+      setTenants(tn); setPlans(pl); setOverview(ov);
     } catch (err) { setError(err.message); }
   };
   useEffect(() => { load(); }, []);
   const run = async (fn) => { try { setError(''); await fn(); await load(); } catch (err) { setError(err.message); } };
   const patchTenant = (id, body) => run(() => api(`/platform/tenants/${id}`, { method: 'PATCH', body }));
+  const subscription = (c) => (c.status !== 'active' ? null : c.expired ? ['suspended', t('plat.expired')] : c.paid_until ? ['active', t('plat.paid')]
+    : c.trial_ends_at ? ['pending', t('plat.trial')] : ['active', t('plat.unlimited')]);
 
   return (
-    <div className="page">
+    <div className="page wide">
+      <nav className="subnav" aria-label={t('plat.title')}>
+        {['companies', 'plans', 'admins', 'setup', 'log'].map((k) => <button key={k} type="button" className={tab === k ? 'active' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t(`plat.tab.${k}`)}</button>)}
+      </nav>
       {error && <div className="error">{error}</div>}
-      <section className="card">
-        <h2>{t('plat.companies')}</h2>
-        <div className="table-wrap">
-          <table>
-            <thead><tr>
-              <th>{t('plat.company')}</th><th>{t('plat.owner')}</th><th>{t('team.status')}</th>
-              <th>{t('team.plan')}</th><th>{t('plat.usage')}</th><th>{t('plat.created')}</th><th />
-            </tr></thead>
-            <tbody>
-              {tenants.map((c) => (
-                <tr key={c.id}>
-                  <td><strong>{c.name}</strong></td>
-                  <td>{c.owner_name}<div className="muted" dir="ltr">{c.owner_email}</div></td>
-                  <td><span className={`badge ${c.status}`}>{t(`status.${c.status}`)}</span></td>
-                  <td>
-                    <select value={c.plan_id || ''} onChange={(e) => patchTenant(c.id, { plan_id: e.target.value || null })}>
-                      <option value="">{t('plat.noPlan')}</option>
-                      {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                  </td>
-                  <td dir="ltr">{c.users} / {c.leads}</td>
-                  <td>{dateOnly(c.created_at)}</td>
-                  <td>
-                    {c.status === 'pending' && <button className="primary" onClick={() => patchTenant(c.id, { status: 'active' })}>{t('plat.approve')}</button>}
-                    {c.status === 'active' && <button className="danger" onClick={() => patchTenant(c.id, { status: 'suspended' })}>{t('plat.suspend')}</button>}
-                    {c.status === 'suspended' && <button onClick={() => patchTenant(c.id, { status: 'active' })}>{t('plat.reactivate')}</button>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
 
-      <section className="card">
-        <h2>{t('plat.plans')}</h2>
-        <div className="plans">
-          {plans.map((p) => (
-            <PlanRow key={p.id} plan={{ ...toForm(p), tenants: p.tenants }}
-              onSave={(f) => run(() => api(`/platform/plans/${p.id}`, { method: 'PATCH', body: toBody(f) }))} />
-          ))}
-          <PlanRow key={`new-${newKey}`} plan={EMPTY_PLAN} isNew
-            onSave={(f) => run(async () => { await api('/platform/plans', { method: 'POST', body: toBody(f) }); setNewKey(newKey + 1); })} />
-        </div>
-      </section>
+      {tab === 'companies' && (
+        <>
+          {overview && (
+            <ul className="stat-row">
+              {['total', 'active', 'on_trial', 'expired', 'pending', 'new_30d'].map((k) => <li key={k}><b>{overview[k]}</b><span>{t(`plat.ov.${k}`)}</span></li>)}
+            </ul>
+          )}
+          <section className="card">
+            <h2>{t('plat.companies')}</h2>
+            <div className="table-wrap">
+              <table className="companies">
+                <thead><tr>
+                  <th>{t('plat.company')}</th><th>{t('team.status')}</th><th>{t('team.plan')}</th>
+                  <th>{t('plat.users')}</th><th>{t('plat.leadsCol')}</th><th>{t('plat.activity')}</th>
+                  <th>{t('plat.trialEnds')}</th><th>{t('plat.paidUntil')}</th><th />
+                </tr></thead>
+                <tbody>
+                  {tenants.map((c) => {
+                    const sub = subscription(c);
+                    return (
+                      <tr key={c.id}>
+                        <td><strong>{c.name}</strong>{c.country && <span className="muted"> · {c.country}</span>}
+                          <div className="muted">{c.owner_name} · <span dir="ltr">{c.owner_email}</span></div>
+                          <div className="muted">{t('plat.created')} {dateOnly(c.created_at)}</div></td>
+                        <td><span className={`badge ${c.status}`}>{t(`status.${c.status}`)}</span>{sub && <div><span className={`badge ${sub[0]}`}>{sub[1]}</span></div>}</td>
+                        <td>
+                          <select value={c.plan_id || ''} onChange={(e) => patchTenant(c.id, { plan_id: e.target.value || null })} aria-label={t('team.plan')}>
+                            <option value="">{t('plat.noPlan')}</option>
+                            {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </select>
+                        </td>
+                        <td><Usage used={c.users} max={c.max_users} /></td>
+                        <td><Usage used={c.leads} max={c.max_leads} /></td>
+                        <td className="muted">{c.last_seen_at ? relTime(c.last_seen_at) : '—'}<div>{c.messages_30d} {t('plat.msgs')} · {c.intake_30d} {t('plat.intake')}</div></td>
+                        <td><input type="date" dir="ltr" value={dayOf(c.trial_ends_at)} onChange={(e) => patchTenant(c.id, { trial_ends_at: e.target.value || null })} aria-label={t('plat.trialEnds')} /></td>
+                        <td><input type="date" dir="ltr" value={dayOf(c.paid_until)} onChange={(e) => patchTenant(c.id, { paid_until: e.target.value || null })} aria-label={t('plat.paidUntil')} /></td>
+                        <td>
+                          {c.status === 'pending' && <button className="primary" onClick={() => patchTenant(c.id, { status: 'active' })}>{t('plat.approve')}</button>}
+                          {c.status === 'active' && <button className="danger" onClick={() => patchTenant(c.id, { status: 'suspended' })}>{t('plat.suspend')}</button>}
+                          {c.status === 'suspended' && <button onClick={() => patchTenant(c.id, { status: 'active' })}>{t('plat.reactivate')}</button>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <p className="muted">{t('plat.datesHelp')}</p>
+          </section>
+        </>
+      )}
 
-      <MetaCard />
+      {tab === 'plans' && (
+        <section className="card">
+          <h2>{t('plat.plans')}</h2>
+          <p className="muted">{t('plat.plansHelp')}</p>
+          <div className="plans wide">
+            {plans.map((p) => (
+              <PlanRow key={p.id} plan={{ ...toForm(p), tenants: p.tenants }}
+                onSave={(f) => run(() => api(`/platform/plans/${p.id}`, { method: 'PATCH', body: toBody(f) }))}
+                onDelete={() => { if (window.confirm(`${t('common.delete')}: ${p.name}?`)) run(() => api(`/platform/plans/${p.id}`, { method: 'DELETE' })); }} />
+            ))}
+            <PlanRow key={`new-${newKey}`} plan={EMPTY_PLAN} isNew
+              onSave={(f) => run(async () => { await api('/platform/plans', { method: 'POST', body: toBody(f) }); setNewKey(newKey + 1); })} />
+          </div>
+        </section>
+      )}
 
-      <SmtpCard />
+      {tab === 'admins' && <AdminsCard />}
+      {tab === 'setup' && <><SignupCard /><MetaCard /><SmtpCard /></>}
+      {tab === 'log' && <AuditCard />}
     </div>
   );
 }

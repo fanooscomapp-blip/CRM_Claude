@@ -4,36 +4,71 @@ import { pool, systemQuery } from '../db/index.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { encrypt } from '../lib/crypto.js';
 import { sendMail } from '../lib/mailer.js';
+import crypto from 'node:crypto';
+import { sha256 } from '../lib/tokens.js';
+import { config } from '../lib/config.js';
 
 // Platform (super admin) API: approve/suspend companies, assign plans, manage plans.
 // Every route here is behind requirePlatform and deliberately works across tenants.
 const router = Router();
 const uuid = z.string().uuid();
 
+// Every change a platform admin makes is written down with who made it.
+const audit = (req, action, target, detail) => systemQuery(
+  'INSERT INTO platform_audit (admin_id, admin_email, action, target, detail) VALUES ($1,$2,$3,$4,$5)',
+  [req.admin.id, req.admin.email, action, target || null, detail ? JSON.stringify(detail) : null]).catch((err) => console.warn(`audit failed: ${err.message}`));
+
+const EXPIRED = `(t.paid_until IS NOT NULL OR t.trial_ends_at IS NOT NULL) AND COALESCE(t.paid_until >= CURRENT_DATE, false) = false AND COALESCE(t.trial_ends_at > now(), false) = false`;
+
+// How the platform is doing at a glance.
+router.get('/overview', async (_req, res) => {
+  const { rows } = await systemQuery(
+    `SELECT count(*)::int AS total,
+            count(*) FILTER (WHERE t.status = 'pending')::int AS pending,
+            count(*) FILTER (WHERE t.status = 'suspended')::int AS suspended,
+            count(*) FILTER (WHERE t.status = 'active' AND NOT (${EXPIRED}))::int AS active,
+            count(*) FILTER (WHERE t.status = 'active' AND t.paid_until IS NULL AND t.trial_ends_at > now())::int AS on_trial,
+            count(*) FILTER (WHERE t.status = 'active' AND ${EXPIRED})::int AS expired,
+            count(*) FILTER (WHERE t.created_at > now() - interval '30 days')::int AS new_30d
+       FROM tenants t`);
+  res.json(rows[0]);
+});
+
+// Companies with what they use against what their plan allows.
 router.get('/tenants', async (_req, res) => {
   const { rows } = await systemQuery(
-    `SELECT t.id, t.name, t.status, t.plan_id, t.created_at,
+    `SELECT t.id, t.name, t.status, t.plan_id, t.created_at, t.country, t.trial_ends_at, t.paid_until, t.last_seen_at,
+            (${EXPIRED}) AS expired, p.max_users, p.max_leads,
             (SELECT count(*)::int FROM users u WHERE u.tenant_id = t.id AND u.is_active) AS users,
             (SELECT count(*)::int FROM leads l WHERE l.tenant_id = t.id) AS leads,
+            (SELECT count(*)::int FROM messages m WHERE m.tenant_id = t.id AND m.created_at > now() - interval '30 days') AS messages_30d,
+            (SELECT count(*)::int FROM intake_items i WHERE i.tenant_id = t.id AND i.created_at > now() - interval '30 days') AS intake_30d,
             (SELECT u.email FROM users u WHERE u.tenant_id = t.id ORDER BY u.created_at LIMIT 1) AS owner_email,
             (SELECT u.name FROM users u WHERE u.tenant_id = t.id ORDER BY u.created_at LIMIT 1) AS owner_name
-       FROM tenants t ORDER BY (t.status = 'pending') DESC, t.created_at DESC`);
+       FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id ORDER BY (t.status = 'pending') DESC, t.created_at DESC`);
   res.json(rows);
 });
 
 router.patch('/tenants/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
+  const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
   const body = z.object({
     status: z.enum(['pending', 'active', 'suspended']).optional(),
     plan_id: uuid.nullable().optional(),
+    trial_ends_at: day,   // null = no trial limit
+    paid_until: day,      // null = not paid; with no trial date either, the company is not time-limited
   }).parse(req.body);
   try {
     const { rows } = await systemQuery(
       `UPDATE tenants SET status = COALESCE($2, status),
-              plan_id = CASE WHEN $3::boolean THEN $4::uuid ELSE plan_id END
-        WHERE id = $1 RETURNING id, status, plan_id`,
-      [id, body.status ?? null, body.plan_id !== undefined, body.plan_id ?? null]);
+              plan_id = CASE WHEN $3::boolean THEN $4::uuid ELSE plan_id END,
+              trial_ends_at = CASE WHEN $5::boolean THEN ($6::date + interval '1 day' - interval '1 second') ELSE trial_ends_at END,
+              paid_until = CASE WHEN $7::boolean THEN $8::date ELSE paid_until END
+        WHERE id = $1 RETURNING id, name, status, plan_id, trial_ends_at, paid_until`,
+      [id, body.status ?? null, body.plan_id !== undefined, body.plan_id ?? null,
+        body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null]);
     if (!rows[0]) throw notFound();
+    audit(req, 'company.update', rows[0].name, body);
     res.json(rows[0]);
   } catch (err) {
     if (err.code === '23503') throw new HttpError(400, 'Unknown plan');
@@ -41,19 +76,26 @@ router.patch('/tenants/:id', async (req, res) => {
   }
 });
 
+const price = z.object({ currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/), monthly: z.number().min(0).max(1e9).nullable().default(null), yearly: z.number().min(0).max(1e9).nullable().default(null) });
 const planSchema = z.object({
-  name: z.string().trim().min(2).max(60),
+  name: z.string().trim().min(2).max(60), name_en: z.string().trim().max(60).nullish(),
+  tagline: z.string().trim().max(200).nullish(), tagline_en: z.string().trim().max(200).nullish(),
   max_users: z.number().int().positive().nullable(),
   max_leads: z.number().int().positive().nullable(),
   features: z.object({ whatsapp: z.boolean(), meta: z.boolean(), ai: z.boolean().default(false) }),
   is_default: z.boolean().default(false),
+  // Prices per country code, plus "default" for every other country. A plan is flat-priced or priced per user.
+  price_model: z.enum(['flat', 'per_user']).default('flat'),
+  prices: z.record(z.string().regex(/^([A-Z]{2}|default)$/), price).default({}),
+  is_public: z.boolean().default(false), is_featured: z.boolean().default(false),
+  sort_order: z.number().int().min(0).max(999).default(0), trial_days: z.number().int().min(0).max(365).default(14),
 });
+const PLAN_COLS = 'p.id, p.name, p.name_en, p.tagline, p.tagline_en, p.max_users, p.max_leads, p.features, p.is_default, p.price_model, p.prices, p.is_public, p.is_featured, p.sort_order, p.trial_days';
 
 router.get('/plans', async (_req, res) => {
   const { rows } = await systemQuery(
-    `SELECT p.id, p.name, p.max_users, p.max_leads, p.features, p.is_default,
-            (SELECT count(*)::int FROM tenants t WHERE t.plan_id = p.id) AS tenants
-       FROM plans p ORDER BY p.created_at`);
+    `SELECT ${PLAN_COLS}, (SELECT count(*)::int FROM tenants t WHERE t.plan_id = p.id) AS tenants
+       FROM plans p ORDER BY p.sort_order, p.created_at`);
   res.json(rows);
 });
 
@@ -62,13 +104,16 @@ const savePlan = async (id, body) => {
   try {
     await client.query('BEGIN');
     if (body.is_default) await client.query('UPDATE plans SET is_default = false WHERE is_default');
-    const params = [body.name, body.max_users, body.max_leads, JSON.stringify(body.features), body.is_default];
+    const params = [body.name, body.max_users, body.max_leads, JSON.stringify(body.features), body.is_default, body.name_en || null, body.tagline || null, body.tagline_en || null,
+      body.price_model, JSON.stringify(body.prices), body.is_public, body.is_featured, body.sort_order, body.trial_days];
     const { rows } = id
       ? await client.query(
-        `UPDATE plans SET name = $1, max_users = $2, max_leads = $3, features = $4, is_default = $5
-          WHERE id = $6 RETURNING id`, [...params, id])
+        `UPDATE plans SET name = $1, max_users = $2, max_leads = $3, features = $4, is_default = $5, name_en = $6, tagline = $7, tagline_en = $8,
+                price_model = $9, prices = $10, is_public = $11, is_featured = $12, sort_order = $13, trial_days = $14
+          WHERE id = $15 RETURNING id`, [...params, id])
       : await client.query(
-        'INSERT INTO plans (name, max_users, max_leads, features, is_default) VALUES ($1,$2,$3,$4,$5) RETURNING id', params);
+        `INSERT INTO plans (name, max_users, max_leads, features, is_default, name_en, tagline, tagline_en, price_model, prices, is_public, is_featured, sort_order, trial_days)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, params);
     if (!rows[0]) throw notFound();
     await client.query('COMMIT');
     return rows[0];
@@ -81,8 +126,58 @@ const savePlan = async (id, body) => {
   }
 };
 
-router.post('/plans', async (req, res) => res.status(201).json(await savePlan(null, planSchema.parse(req.body))));
-router.patch('/plans/:id', async (req, res) => res.json(await savePlan(uuid.parse(req.params.id), planSchema.parse(req.body))));
+router.post('/plans', async (req, res) => { const b = planSchema.parse(req.body); const r = await savePlan(null, b); audit(req, 'plan.create', b.name); res.status(201).json(r); });
+router.patch('/plans/:id', async (req, res) => { const b = planSchema.parse(req.body); const r = await savePlan(uuid.parse(req.params.id), b); audit(req, 'plan.update', b.name); res.json(r); });
+router.delete('/plans/:id', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const used = (await systemQuery('SELECT count(*)::int AS n FROM tenants WHERE plan_id = $1', [id])).rows[0].n;
+  if (used) throw new HttpError(409, 'Plan is in use');
+  const { rows } = await systemQuery('DELETE FROM plans WHERE id = $1 RETURNING name', [id]);
+  if (!rows[0]) throw notFound();
+  audit(req, 'plan.delete', rows[0].name);
+  res.status(204).end();
+});
+
+// ---- How new companies start ----
+router.get('/settings/signup', async (_req, res) => res.json({ mode: (await systemQuery("SELECT value FROM platform_settings WHERE key = 'signup'")).rows[0]?.value?.mode || 'trial' }));
+router.put('/settings/signup', async (req, res) => {
+  const b = z.object({ mode: z.enum(['trial', 'approval']) }).parse(req.body);
+  await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('signup', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(b)]);
+  audit(req, 'signup.mode', b.mode);
+  res.json(b);
+});
+
+// ---- Platform admins ----
+router.get('/admins', async (req, res) => {
+  const { rows } = await systemQuery('SELECT id, name, email, created_at, password_hash IS NULL AS invite_pending FROM platform_admins ORDER BY created_at');
+  res.json(rows.map((a) => ({ ...a, me: a.id === req.admin.id })));
+});
+
+// Invites another platform admin by email; they choose their own password from the link.
+router.post('/admins', async (req, res) => {
+  const b = z.object({ name: z.string().trim().min(2).max(120), email: z.string().trim().toLowerCase().email() }).parse(req.body);
+  const taken = await systemQuery('SELECT 1 FROM users WHERE lower(email) = $1 UNION ALL SELECT 1 FROM platform_admins WHERE lower(email) = $1', [b.email]);
+  if (taken.rowCount) throw new HttpError(409, 'Email already registered');
+  const token = crypto.randomBytes(32).toString('hex');
+  await systemQuery(`INSERT INTO platform_admins (name, email, invite_hash, invite_expires_at) VALUES ($1,$2,$3, now() + interval '7 days')`, [b.name, b.email, sha256(token)]);
+  const link = `${config.publicUrl || `${req.protocol}://${req.get('host')}`}/?admin_invite=${token}`;
+  let sent = false;
+  try { sent = await sendMail({ to: b.email, subject: 'Platform admin invitation', text: `You have been invited as a platform admin.\n\nOpen this link to choose your password (valid for 7 days):\n\n${link}` }); }
+  catch (err) { console.error('admin invite email failed:', err.message); }
+  audit(req, 'admin.invite', b.email);
+  res.status(201).json({ sent, link: sent ? null : link }); // shown only when the email could not be sent
+});
+
+router.delete('/admins/:id', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  if (id === req.admin.id) throw new HttpError(400, 'You cannot remove yourself');
+  const { rows } = await systemQuery('DELETE FROM platform_admins WHERE id = $1 RETURNING email', [id]);
+  if (!rows[0]) throw notFound();
+  audit(req, 'admin.remove', rows[0].email);
+  res.status(204).end();
+});
+
+router.get('/audit', async (_req, res) => res.json((await systemQuery('SELECT id, admin_email, action, target, detail, created_at FROM platform_audit ORDER BY id DESC LIMIT 200')).rows));
 
 // ---- Email (SMTP) used for invitations and password reset links ----
 router.get('/settings/smtp', async (_req, res) => {

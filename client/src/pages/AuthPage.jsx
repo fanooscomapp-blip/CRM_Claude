@@ -3,8 +3,8 @@ import { api } from '../lib/api.js';
 import { t, getLang } from '../lib/i18n.js';
 
 // modes: login | register | pending | forgot | forgotSent | reset | resetDone
-export default function AuthPage({ onAuth, langButton, resetToken, isInvite, onResetDone }) {
-  const [mode, setMode] = useState(resetToken ? 'reset' : 'login');
+export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isAdminInvite, onResetDone, start = 'login', plan, country, onBack }) {
+  const [mode, setMode] = useState(resetToken ? 'reset' : start);
   const [form, setForm] = useState({ company: '', name: '', email: '', password: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -19,13 +19,13 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, onR
         const { token } = await api('/auth/login', { method: 'POST', body: { email: form.email, password: form.password } });
         onAuth(token);
       } else if (mode === 'register') {
-        await api('/auth/register', { method: 'POST', body: { ...form, lang: getLang() } });
-        setMode('pending');
+        const r = await api('/auth/register', { method: 'POST', body: { ...form, lang: getLang(), ...(plan ? { plan_id: plan.id } : {}), ...(country && country !== 'OTHER' ? { country } : {}) } });
+        if (r.token) onAuth(r.token); else setMode('pending'); // a trial starts at once; approval-based signup waits
       } else if (mode === 'forgot') {
         await api('/auth/forgot', { method: 'POST', body: { email: form.email, lang: getLang() } });
         setMode('forgotSent');
       } else if (mode === 'reset') {
-        await api('/auth/reset', { method: 'POST', body: { token: resetToken, password: form.password } });
+        await api(isAdminInvite ? '/auth/admin-invite' : '/auth/reset', { method: 'POST', body: { token: resetToken, password: form.password } });
         setMode('resetDone');
       }
     } catch (err) { setError(err.message); } finally { setBusy(false); }
@@ -51,6 +51,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, onR
     <div className="center">
       <form className="card auth" onSubmit={submit}>
         <div className="auth-head"><h1>{t(title)}</h1>{langButton}</div>
+        {mode === 'register' && plan && <p className="chosen-plan">{t('land.chosenPlan')}: <strong>{getLang() === 'en' ? (plan.name_en || plan.name) : plan.name}</strong>{plan.trial_days > 0 && ` · ${plan.trial_days} ${t('land.trialDays')}`}</p>}
         {mode === 'register' && (
           <>
             <label>{t('auth.company')}<input value={form.company} onChange={set('company')} required /></label>
@@ -68,6 +69,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, onR
         {mode === 'login' && <button type="button" className="link" onClick={() => go('forgot')}>{t('auth.forgot')}</button>}
         {mode === 'login' && <button type="button" className="link" onClick={() => go('register')}>{t('auth.toRegister')}</button>}
         {mode !== 'login' && <button type="button" className="link" onClick={backToLogin}>{mode === 'register' ? t('auth.toLogin') : t('auth.back')}</button>}
+        {onBack && <button type="button" className="link" onClick={onBack}>{t('land.backHome')}</button>}
         <p className="legal-links"><a href="/privacy">{getLang() === 'ar' ? 'سياسة الخصوصية' : 'Privacy Policy'}</a> · <a href="/terms">{getLang() === 'ar' ? 'شروط الخدمة' : 'Terms of Service'}</a></p>
       </form>
     </div>

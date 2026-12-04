@@ -16,7 +16,7 @@ export async function api(path, { method = 'GET', body } = {}) {
     window.location.reload();
   }
   const data = res.status === 204 ? null : await res.json().catch(() => null);
-  if (!res.ok) throw new Error(errorText(data?.error));
+  if (!res.ok) throw Object.assign(new Error(errorText(data?.error)), { status: res.status }); // status lets callers tell "expired" from other failures
   return data;
 }
 

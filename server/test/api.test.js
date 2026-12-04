@@ -107,6 +107,8 @@ before(async () => {
   await pool.query('INSERT INTO platform_admins (name, email, password_hash) VALUES ($1,$2,$3)',
     ['Super', adminEmail, await bcrypt.hash(password, 4)]);
   platformToken = (await login(adminEmail)).body.token;
+  // Most tests were written for approval-based signup; the trial flow has its own test.
+  await api('PUT', '/api/platform/settings/signup', { token: platformToken, body: { mode: 'approval' } });
   assert.ok(platformToken);
 });
 after(async () => { server.close(); graphStub.close(); await pool.end(); });
@@ -1189,4 +1191,82 @@ test('facebook and instagram: connect a page, lead ads go to the pipeline or rev
   assert.equal((await api('DELETE', `/api/meta/pages/${page.id}`, { token })).status, 204);
   await hook(leadEvent('lead-3'));
   assert.equal((await api('GET', '/api/intake', { token })).body.items.filter((i) => i.channel === 'facebook_lead').length, 1);
+});
+
+test('selling: public plans, trial signup, expiry, paid period, platform admins and audit', async () => {
+  const plan = { name: `Growth ${uniq}`, name_en: 'Growth', tagline: 'للفرق النامية', max_users: 5, max_leads: 1000, features: { whatsapp: true, meta: true, ai: false }, is_default: false,
+    price_model: 'per_user', prices: { EG: { currency: 'EGP', monthly: 250, yearly: 2500 }, default: { currency: 'USD', monthly: 9, yearly: 90 } }, is_public: true, is_featured: true, sort_order: 1, trial_days: 7 };
+  const made = await api('POST', '/api/platform/plans', { token: platformToken, body: plan });
+  assert.equal(made.status, 201);
+  assert.equal((await api('POST', '/api/platform/plans', { token: platformToken, body: { ...plan, name: 'Bad', prices: { Egypt: { currency: 'EGP', monthly: 1 } } } })).status, 400);
+  const hidden = await api('POST', '/api/platform/plans', { token: platformToken, body: { ...plan, name: `Hidden ${uniq}`, is_public: false } });
+
+  // the public page sees public plans only, with their prices, and needs no session
+  const pub = await api('GET', '/api/public/plans');
+  const shown = pub.body.plans.find((p) => p.id === made.body.id);
+  assert.deepEqual([pub.status, shown.prices.EG.monthly, shown.price_model, shown.trial_days, pub.body.plans.some((p) => p.id === hidden.body.id)], [200, 250, 'per_user', 7, false]);
+  assert.equal(Object.keys(shown).includes('tenants'), false);
+
+  // trial signup: in at once, on the chosen plan, for the plan's trial length
+  await api('PUT', '/api/platform/settings/signup', { token: platformToken, body: { mode: 'trial' } });
+  const reg = await register('tr1', { plan_id: made.body.id, country: 'eg' });
+  assert.deepEqual([reg.status, reg.body.status, typeof reg.body.token], [201, 'active', 'string']);
+  const token = reg.body.token;
+  const me = (await api('GET', '/api/auth/me', { token })).body;
+  const days = (new Date(me.subscription.trial_ends_at) - Date.now()) / 864e5;
+  assert.ok(days > 6.9 && days < 7.1, `trial is ${days} days`);
+  assert.equal(me.plan.name, plan.name);
+  // a hidden plan cannot be picked from outside: the default plan is used instead
+  const sneaky = await register('tr2', { plan_id: hidden.body.id });
+  assert.notEqual((await api('GET', '/api/auth/me', { token: sneaky.body.token })).body.plan?.name, `Hidden ${uniq}`);
+  await api('PUT', '/api/platform/settings/signup', { token: platformToken, body: { mode: 'approval' } });
+
+  // usage as the platform sees it
+  const tid = await tenantIdOf('tr1');
+  const row = (await api('GET', '/api/platform/tenants', { token: platformToken })).body.find((t) => t.id === tid);
+  assert.deepEqual([row.country, row.users, row.max_users, row.leads, row.expired, Boolean(row.last_seen_at)], ['EG', 1, 5, 0, false, true]);
+
+  // the trial runs out: the company is locked out with a clear reason, until a paid period is set
+  const past = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10);
+  const future = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  await api('PATCH', `/api/platform/tenants/${tid}`, { token: platformToken, body: { trial_ends_at: past } });
+  const locked = await api('GET', '/api/leads', { token });
+  assert.deepEqual([locked.status, locked.body.error], [402, 'Subscription expired']);
+  assert.equal((await api('GET', '/api/auth/me', { token })).status, 402);
+  assert.equal((await api('GET', '/api/platform/tenants', { token: platformToken })).body.find((t) => t.id === tid).expired, true);
+  await api('PATCH', `/api/platform/tenants/${tid}`, { token: platformToken, body: { paid_until: future } });
+  assert.equal((await api('GET', '/api/leads', { token })).status, 200);
+  await api('PATCH', `/api/platform/tenants/${tid}`, { token: platformToken, body: { paid_until: past } });
+  assert.equal((await api('GET', '/api/leads', { token })).status, 402);
+  await api('PATCH', `/api/platform/tenants/${tid}`, { token: platformToken, body: { paid_until: null, trial_ends_at: null } }); // no dates = not time-limited
+  assert.equal((await api('GET', '/api/leads', { token })).status, 200);
+  const ov = (await api('GET', '/api/platform/overview', { token: platformToken })).body;
+  assert.ok(ov.total >= 2 && ov.new_30d >= 2 && typeof ov.on_trial === 'number');
+
+  // a plan in use cannot be deleted; an unused one can
+  assert.equal((await api('DELETE', `/api/platform/plans/${made.body.id}`, { token: platformToken })).status, 409);
+  assert.equal((await api('DELETE', `/api/platform/plans/${hidden.body.id}`, { token: platformToken })).status, 204);
+
+  // a second platform admin: invited by email, chooses a password, can then sign in; companies cannot reach any of it
+  const mail = `admin2-${uniq}@example.com`;
+  assert.equal((await api('POST', '/api/platform/admins', { token, body: { name: 'Second', email: mail } })).status, 403);
+  const inv = await api('POST', '/api/platform/admins', { token: platformToken, body: { name: 'Second Admin', email: mail } });
+  assert.equal(inv.status, 201);
+  const { outbox } = await import('../src/lib/mailer.js');
+  const link = inv.body.link || outbox.at(-1).text.match(/https?:\S+/)[0];
+  const inviteToken = new URL(link).searchParams.get('admin_invite');
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: mail, password } })).status, 401); // no password yet
+  assert.equal((await api('POST', '/api/auth/admin-invite', { body: { token: inviteToken, password } })).status, 200);
+  assert.equal((await api('POST', '/api/auth/admin-invite', { body: { token: inviteToken, password } })).status, 400); // once only
+  const second = (await api('POST', '/api/auth/login', { body: { email: mail, password } })).body.token;
+  const admins = (await api('GET', '/api/platform/admins', { token: second })).body;
+  const self = admins.find((a) => a.me);
+  assert.deepEqual([self.email, self.invite_pending], [mail, false]);
+  assert.equal((await api('DELETE', `/api/platform/admins/${self.id}`, { token: second })).status, 400); // not yourself
+  assert.equal((await api('DELETE', `/api/platform/admins/${self.id}`, { token: platformToken })).status, 204);
+  assert.equal((await api('GET', '/api/platform/admins', { token: second })).status, 401); // removed admins are out at once
+
+  const log = (await api('GET', '/api/platform/audit', { token: platformToken })).body;
+  assert.ok(['plan.create', 'company.update', 'admin.invite', 'admin.remove', 'plan.delete', 'signup.mode'].every((a) => log.some((l) => l.action === a)));
+  assert.equal((await api('GET', '/api/platform/audit', { token })).status, 403);
 });

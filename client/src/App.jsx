@@ -17,11 +17,12 @@ import ChangePasswordModal from './pages/ChangePasswordModal.jsx';
 import NotificationsBell from './pages/NotificationsBell.jsx';
 import LegalPage from './pages/LegalPage.jsx';
 import IntakePage from './pages/IntakePage.jsx';
+import LandingPage from './pages/LandingPage.jsx';
 import { hasSignupReturn } from './lib/facebook.js';
 
 const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
-const linkFromUrl = () => { const p = new URLSearchParams(window.location.search); return p.get('invite') ? { token: p.get('invite'), invite: true } : p.get('reset') ? { token: p.get('reset') } : null; };
+const linkFromUrl = () => { const p = new URLSearchParams(window.location.search); return p.get('admin_invite') ? { token: p.get('admin_invite'), invite: true, admin: true } : p.get('invite') ? { token: p.get('invite'), invite: true } : p.get('reset') ? { token: p.get('reset') } : null; };
 const resetTokenFromUrl = () => linkFromUrl()?.token || null;
 
 export default function App() {
@@ -39,7 +40,9 @@ export default function App() {
   // Open (or start) the WhatsApp conversation with a contact from anywhere in the app.
   const openChat = async (contactId) => { const r = await api('/conversations', { method: 'POST', body: { contact_id: contactId } }); setChatId(r.id); setTab('inbox'); };
 
-  const loadMe = () => api('/auth/me').then(setUser).catch(() => setToken(null)).finally(() => setLoading(false));
+  const [expired, setExpired] = useState(false);   // the company's trial or paid period ended
+  const [entry, setEntry] = useState(null);         // visitor left the public page for sign-in or sign-up: { start, plan, country }
+  const loadMe = () => api('/auth/me').then((u) => { setExpired(false); setUser(u); }).catch((err) => { if (err.status === 402) setExpired(true); else setToken(null); }).finally(() => setLoading(false));
   useEffect(() => { if (getToken() && !resetToken) loadMe(); }, []);
 
   const toggleLang = () => { const next = lang === 'ar' ? 'en' : 'ar'; setLang(next); setLangState(next); };
@@ -49,15 +52,33 @@ export default function App() {
   const legal = { '/privacy': 'privacy', '/terms': 'terms' }[window.location.pathname.replace(/\/$/, '')];
   if (legal) return <LegalPage key={lang} kind={legal} langButton={langButton} />;
   if (loading) return <div className="center muted">{t('app.loading')}</div>;
-  if (!user || resetToken) {
+  if (expired && !resetToken) {
     return (
-      <AuthPage key={lang} langButton={langButton} resetToken={resetToken} isInvite={Boolean(linkFromUrl()?.invite)} onResetDone={clearReset}
+      <div className="center">
+        <div className="card auth">
+          <h1>{t('sub.expiredTitle')}</h1>
+          <p>{t('sub.expiredBody')}</p>
+          <button className="primary" onClick={() => { setLoading(true); loadMe(); }}>{t('sub.retry')}</button>
+          <button className="link" onClick={() => { setToken(null); setExpired(false); }}>{t('app.logout')}</button>
+        </div>
+      </div>
+    );
+  }
+  if (!user || resetToken) {
+    // Visitors see the public page first; sign-in and sign-up open from it.
+    if (!resetToken && !entry && !hasSignupReturn) return <LandingPage key={lang} langButton={langButton} onEnter={setEntry} />;
+    return (
+      <AuthPage key={lang} langButton={langButton} resetToken={resetToken} isInvite={Boolean(linkFromUrl()?.invite)} isAdminInvite={Boolean(linkFromUrl()?.admin)} onResetDone={clearReset}
+        start={entry?.start} plan={entry?.plan} country={entry?.country} onBack={resetToken ? null : () => setEntry(null)}
         onAuth={(token) => { setToken(token); setLoading(true); loadMe(); }} />
     );
   }
 
   const can = (p) => !user.platform && user.permissions.includes(p);
-  const logout = () => { setToken(null); setUser(null); };
+  const logout = () => { setToken(null); setUser(null); setEntry(null); };
+  // Days left of a free trial that has not been followed by a paid period.
+  const sub = user.subscription;
+  const trialDays = sub?.trial_ends_at && !sub.paid_until ? Math.max(0, Math.ceil((new Date(sub.trial_ends_at) - Date.now()) / 864e5)) : null;
   const pages = {
     dashboard: <DashboardPage user={user} can={can} goTo={setTab} />,
     pipeline: <PipelinePage user={user} can={can} openChat={openChat} />,
@@ -98,6 +119,7 @@ export default function App() {
           <h1>{user.platform ? t('plat.title') : t(`nav.${tab}`)}</h1>
           {!user.platform && <NotificationsBell goTo={setTab} />}
         </header>
+        {trialDays !== null && <p className="trial-bar">{t('sub.trial')} {trialDays} {t('sub.days')}</p>}
         <main>{user.platform ? <PlatformPage /> : pages[tab]}</main>
       </div>
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}

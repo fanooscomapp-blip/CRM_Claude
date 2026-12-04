@@ -16,6 +16,7 @@ const publicUser = (u) => ({
   tenant: { id: u.tenant_id, name: u.tenant_name },
   plan: u.plan?.name ? u.plan : null,
   scope: u.scope,
+  subscription: { trial_ends_at: u.trial_ends_at, paid_until: u.paid_until },
 });
 
 const registerSchema = z.object({
@@ -24,6 +25,8 @@ const registerSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   password: z.string().min(8).max(200),
   lang: z.enum(['ar', 'en']).default('ar'),
+  plan_id: z.string().uuid().optional(),                 // a plan chosen on the public page
+  country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/).optional(),
 });
 
 // Company signup: creates the tenant (pending approval), its default roles and pipeline, and the
@@ -36,9 +39,16 @@ router.post('/register', async (req, res) => {
     const exists = await client.query(
       'SELECT 1 FROM users WHERE lower(email) = $1 UNION ALL SELECT 1 FROM platform_admins WHERE lower(email) = $1', [body.email]);
     if (exists.rowCount) throw new HttpError(409, 'Email already registered');
+    // The platform decides how signups start: a free trial that begins at once, or waiting for an admin's approval.
+    const mode = (await client.query("SELECT value FROM platform_settings WHERE key = 'signup'")).rows[0]?.value?.mode || 'trial';
+    const plan = (await client.query(
+      'SELECT id, trial_days FROM plans WHERE (id = $1 AND is_public) OR (is_default AND $1::uuid IS NULL) ORDER BY is_default LIMIT 1', [body.plan_id || null])).rows[0]
+      || (await client.query('SELECT id, trial_days FROM plans WHERE is_default')).rows[0];
+    const trial = mode === 'trial';
     const tenant = (await client.query(
-      `INSERT INTO tenants (name, status, plan_id) VALUES ($1, 'pending', (SELECT id FROM plans WHERE is_default))
-       RETURNING id`, [body.company])).rows[0];
+      `INSERT INTO tenants (name, status, plan_id, country, trial_ends_at)
+       VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() + make_interval(days => $6) END) RETURNING id`,
+      [body.company, trial ? 'active' : 'pending', plan?.id || null, body.country || null, trial, plan?.trial_days ?? 14])).rows[0];
     let adminRoleId;
     for (const role of DEFAULT_ROLES) {
       const r = await client.query(
@@ -56,7 +66,9 @@ router.post('/register', async (req, res) => {
       'INSERT INTO users (tenant_id, role_id, name, email, password_hash) VALUES ($1,$2,$3,$4,$5)',
       [tenant.id, adminRoleId, body.name, body.email, await bcrypt.hash(body.password, 10)]);
     await client.query('COMMIT');
-    res.status(201).json({ status: 'pending' });
+    if (!trial) return res.status(201).json({ status: 'pending' });
+    const user = (await systemQuery('SELECT id, tenant_id FROM users WHERE lower(email) = $1', [body.email])).rows[0];
+    res.status(201).json({ status: 'active', token: signToken(user) }); // signed in straight away
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     if (err.code === '23505') throw new HttpError(409, 'Email already registered');
@@ -73,7 +85,7 @@ router.post('/login', async (req, res) => {
 
   const admin = (await systemQuery('SELECT id, password_hash FROM platform_admins WHERE lower(email) = $1', [body.email])).rows[0];
   if (admin) {
-    if (!(await bcrypt.compare(body.password, admin.password_hash))) throw new HttpError(401, 'Invalid email or password');
+    if (!admin.password_hash || !(await bcrypt.compare(body.password, admin.password_hash))) throw new HttpError(401, 'Invalid email or password');
     return res.json({ token: signPlatformToken(admin) });
   }
 
@@ -109,6 +121,16 @@ router.post('/forgot', async (req, res) => {
     `SELECT u.id, u.email FROM users u JOIN tenants t ON t.id = u.tenant_id
       WHERE lower(u.email) = $1 AND u.is_active AND t.status = 'active'`, [body.email]);
   if (rows[0]) await issueLink(req, { userId: rows[0].id, email: rows[0].email, kind: 'reset', lang: body.lang });
+  res.json({ ok: true });
+});
+
+// An invited platform admin chooses a password; the invitation works once.
+router.post('/admin-invite', async (req, res) => {
+  const body = z.object({ token: z.string().min(20).max(200), password: newPassword }).parse(req.body);
+  const { rows } = await systemQuery(
+    `UPDATE platform_admins SET password_hash = $2, invite_hash = NULL, invite_expires_at = NULL
+      WHERE invite_hash = $1 AND invite_expires_at > now() RETURNING id`, [sha256(body.token), await bcrypt.hash(body.password, 10)]);
+  if (!rows[0]) throw new HttpError(400, 'Reset link is invalid or expired');
   res.json({ ok: true });
 });
 
