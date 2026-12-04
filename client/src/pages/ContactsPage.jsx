@@ -37,8 +37,9 @@ function ContactModal({ contact, pipelines, users, user, can, openChat, onClose,
   };
 
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <div className={`card modal ${isNew ? '' : 'large'}`} onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <div className={isNew ? '' : 'lead-layout'}>
           <form onSubmit={save}>
             <h2>{isNew ? t('con.new') : contact.name}</h2>
@@ -112,8 +113,9 @@ function CompanyModal({ company, can, onClose, onChanged }) {
     try { await api(`/companies/${company.id}`, { method: 'DELETE' }); onChanged(); onClose(); } catch (err) { setError(err.message); }
   };
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <form className="card modal" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{isNew ? t('co.new') : company.name}</h2>
         <label>{t('lead.company')}<input value={form.name} onChange={set('name')} required /></label>
         <div className="row">

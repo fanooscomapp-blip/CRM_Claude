@@ -25,8 +25,9 @@ function ProductModal({ product, onClose, onSaved }) {
     try { await api(`/products/${product.id}`, { method: 'DELETE' }); onSaved(); } catch (err) { setError(err.message); }
   };
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <form className="card modal wide" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{isNew ? t('p.new').replace('+ ', '') : product.name}</h2>
         <div className="row">
           <label>{t('p.nameAr')}<input dir="rtl" value={f.name} onChange={set('name')} required autoFocus /></label>

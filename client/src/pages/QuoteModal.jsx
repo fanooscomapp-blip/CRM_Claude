@@ -68,8 +68,9 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
   };
 
   return (
-    <div className="overlay top" onClick={onClose}>
+    <div className="overlay top">
       <form className="card modal quote-modal" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{t('q.title')} {isNew ? '' : `#${q.seq}`} {!isNew && <span className="muted">· {q.contact_name}</span>}</h2>
         <fieldset disabled={!editable}>
           <div className="row">
@@ -132,8 +133,9 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
       {/* Rendered straight under <body> so that printing can hide the whole app and show only this sheet. */}
       {!isNew && createPortal(<div className="print-area"><QuoteDoc q={docQ} company={company} totals={totals} template={template} /></div>, document.body)}
       {showing && (
-        <div className="overlay top" onClick={(e) => { e.stopPropagation(); setShowing(false); }}>
+        <div className="overlay top">
           <div className="card modal large doc-preview" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="modal-x" onClick={() => setShowing(false)} aria-label={t('common.close')}>✕</button>
             <QuoteDoc q={docQ} company={company} totals={totals} template={template} />
             <div className="actions"><button type="button" className="primary" onClick={() => window.print()}>{t('q.print')}</button><button type="button" onClick={() => setShowing(false)}>{t('common.close')}</button></div>
           </div>

@@ -12,8 +12,9 @@ export default function ChangePasswordModal({ onClose }) {
     catch (err) { setError(err.message); }
   };
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <form className="card modal small" onClick={(e) => e.stopPropagation()} onSubmit={submit}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{t('acct.changePassword')}</h2>
         {done ? <p>{t('acct.changed')}</p> : (
           <>

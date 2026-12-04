@@ -11,8 +11,9 @@ function LeavesModal({ person, onClose }) {
   useEffect(() => { load(); }, []);
   const run = async (fn) => { try { setError(''); await fn(); await load(); } catch (err) { setError(err.message); } };
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <div className="card modal" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{t('avail.leaves')} · {person.name}</h2>
         {error && <div className="error">{error}</div>}
         {leaves.length === 0 && <p className="muted">{t('avail.noLeaves')}</p>}
@@ -215,8 +216,9 @@ export default function TeamPage({ user, can }) {
       </section>
       {leavesFor && <LeavesModal person={leavesFor} onClose={() => { setLeavesFor(null); load(); }} />}
       {inviteLink && (
-        <div className="overlay" onClick={() => setInviteLink(null)}>
+        <div className="overlay">
           <div className="card modal" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="modal-x" onClick={() => setInviteLink(null)} aria-label={t('common.close')}>✕</button>
             <h2>{t('team.inviteLinkTitle')}</h2>
             <p>{t('team.inviteLinkBody')}</p>
             <input readOnly dir="ltr" value={inviteLink} onFocus={(e) => e.target.select()} />
@@ -228,12 +230,13 @@ export default function TeamPage({ user, can }) {
         </div>
       )}
       {resetting && (
-        <div className="overlay" onClick={() => setResetting(null)}>
+        <div className="overlay">
           <form className="card modal small" onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => {
               e.preventDefault();
               run(async () => { await api(`/users/${resetting.id}`, { method: 'PATCH', body: { password: newPassword } }); setResetting(null); setNewPassword(''); });
             }}>
+            <button type="button" className="modal-x" onClick={() => setResetting(null)} aria-label={t('common.close')}>✕</button>
             <h2>{t('team.resetPassword')} · {resetting.name}</h2>
             <label>{t('team.resetPrompt')}<input type="password" dir="ltr" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required minLength={8} autoFocus /></label>
             <div className="actions">

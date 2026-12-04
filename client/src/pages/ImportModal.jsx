@@ -45,8 +45,9 @@ export default function ImportModal({ pipelines, users, user, can, onClose, onDo
 
   const headers = rows?.[0] || [];
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <div className="card modal wide" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{t('imp.title')}</h2>
         {result ? (
           <>

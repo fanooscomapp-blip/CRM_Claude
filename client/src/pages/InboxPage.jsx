@@ -144,8 +144,9 @@ function StartModal({ onClose, onStarted }) {
   useEffect(() => { const timer = setTimeout(() => api(`/contacts${q ? `?q=${encodeURIComponent(q)}` : ''}`).then((all) => setContacts(all.filter((c) => c.phone).slice(0, 30))).catch(() => {}), 200); return () => clearTimeout(timer); }, [q]);
   const start = (c) => api('/conversations', { method: 'POST', body: { contact_id: c.id } }).then((r) => onStarted(r.id)).catch((e) => setError(e.message));
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <div className="card modal small" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{t('wa.startTitle')}</h2>
         <input placeholder={t('con.search')} value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
         <p className="muted spaced-top">{t('wa.chooseContact')}</p>

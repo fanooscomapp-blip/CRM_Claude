@@ -72,8 +72,9 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
   const toggleTask = (task) => api(`/tasks/${task.id}`, { method: 'PATCH', body: { done: !task.done_at } }).then(loadSide).catch((err) => setError(err.message));
 
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <div className={`card modal ${isNew ? '' : 'large'}`} onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <div className={isNew ? '' : 'lead-layout'}>
           <form onSubmit={save}>
             <h2>{isNew ? t('lead.new') : lead.name}</h2>

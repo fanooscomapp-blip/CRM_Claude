@@ -382,8 +382,9 @@ function QuoteTemplateCard() {
         {f.sections.length > 0 && <button type="button" className="link" onClick={() => { if (window.confirm(t('qt.resetConfirm'))) { setF({ ...f, sections: [] }); setOpen(null); } }}>{t('qt.reset')}</button>}
       </div>
       {showing && (
-        <div className="overlay top" onClick={() => setShowing(false)}>
+        <div className="overlay top">
           <div className="card modal large doc-preview" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="modal-x" onClick={() => setShowing(false)} aria-label={t('common.close')}>✕</button>
             <QuoteDoc q={{ ...SAMPLE, lang }} company={company} totals={SAMPLE_TOTALS} template={f} />
             <div className="actions"><button type="button" onClick={() => setShowing(false)}>{t('common.close')}</button></div>
           </div>

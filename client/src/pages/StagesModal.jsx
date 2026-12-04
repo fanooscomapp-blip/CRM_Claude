@@ -22,8 +22,9 @@ export default function StagesModal({ pipeline, canDelete, onClose, onChanged, o
   };
 
   return (
-    <div className="overlay" onClick={onClose}>
+    <div className="overlay">
       <div className="card modal" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{t('pipe.manageStages')}</h2>
         {error && <div className="error">{error}</div>}
         <div className="stage-row">

@@ -32,8 +32,9 @@ export default function TaskModal({ task, lead, leads, users, user, can, initial
   };
 
   return (
-    <div className="overlay top" onClick={onClose}>
+    <div className="overlay top">
       <form className="card modal small" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{isNew ? t('task.new') : t('task.edit')}</h2>
         <label>{t('task.title')}<input value={form.title} onChange={set('title')} required autoFocus /></label>
         <div className="row">

@@ -108,7 +108,7 @@ main { padding:14px 24px 28px; flex:1; min-width:0; }
 /* Modals */
 .overlay { position:fixed; inset:0; background:rgba(14,58,69,.42); display:grid; place-items:center; padding:12px; z-index:40; }
 .overlay.top { z-index:50; }
-.modal { width:100%; max-width:560px; max-height:92vh; overflow:auto; box-shadow:0 18px 50px rgba(14,58,69,.25); }
+.modal { position:relative; width:100%; max-width:560px; max-height:92vh; overflow:auto; box-shadow:0 18px 50px rgba(14,58,69,.25); }
 .modal.small { max-width:420px; } .modal.large { max-width:1020px; } .modal.wide { max-width:820px; }
 .row { display:flex; gap:10px; align-items:flex-end; } .row > button { flex:0 0 auto; }
 .actions { display:flex; gap:8px; margin-top:8px; }
@@ -342,3 +342,8 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 .feat-tools { display:flex; gap:4px; margin-top:4px; justify-content:flex-end; }
 @media (max-width:640px) { .feat-fields { grid-template-columns:1fr; } }
 .items td select[aria-label] { min-width:124px; }
+
+/* Popups close only from their own controls (the corner button or Close), never by a stray click outside. */
+.modal-x { position:absolute; top:10px; inset-inline-end:10px; width:32px; height:32px; padding:0; border:0; background:none; color:var(--muted); font-size:16px; border-radius:8px; z-index:2; }
+.modal-x:hover { background:var(--line-soft); color:var(--ink, #111); }
+.modal > h2:first-of-type { padding-inline-end:36px; }
