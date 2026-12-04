@@ -1019,10 +1019,18 @@ test('review queue: forwarded email becomes an item, repeats merge, and it conve
   await assert.rejects(send('leads-000000000000@in.crm.test', 'x', 'x'), /No such address|550/);
   await assert.rejects(send('someone@in.crm.test', 'x', 'x'), /No such address|550/);
 
+  await send(mine.address, 'Re: Price request', 'Our branches list is attached.', { messageId: '<m4@client.test>',
+    attachments: [{ filename: '../فروعنا.pdf', content: Buffer.from('%PDF-1.4 fake'), contentType: 'application/pdf' }, { filename: 'logo.png', content: Buffer.from('png'), cid: 'logo@sig' }],
+    html: '<p>Our branches list is attached.</p><img src="cid:logo@sig">' });
   let list = (await api('GET', '/api/intake', { token })).body;
   assert.deepEqual([list.waiting, list.items.length], [1, 1]);
+  // the attachment is kept (the embedded signature picture is not), under a safe name, and only this company can fetch it
+  assert.deepEqual(list.items[0].files.map((f) => [f.name, f.size]), [['.._فروعنا.pdf', 13]]);
+  const fileRes = await fetch(`${base}/api/intake/files/${list.items[0].files[0].id}`, { headers: { authorization: `Bearer ${token}` } });
+  assert.deepEqual([fileRes.status, fileRes.headers.get('content-type'), fileRes.headers.get('content-disposition').startsWith('attachment'), await fileRes.text()], [200, 'application/octet-stream', true, '%PDF-1.4 fake']);
+  assert.equal((await fetch(`${base}/api/intake/files/${list.items[0].files[0].id}`, { headers: { authorization: `Bearer ${other}` } })).status, 404);
   const it = list.items[0];
-  assert.deepEqual([it.channel, it.name, it.email, it.messages, it.source_label], ['email', 'Mona Adel', 'mona@client.test', 2, 'Re: Price request']);
+  assert.deepEqual([it.channel, it.name, it.email, it.messages, it.source_label], ['email', 'Mona Adel', 'mona@client.test', 3, 'Re: Price request']);
   assert.match(it.body, /How much for 40 users\?[\s\S]*do you support shifts/);
   assert.equal((await api('GET', '/api/intake', { token: other })).body.items.length, 0); // other companies see nothing
   assert.equal((await api('GET', '/api/intake/count', { token })).body.waiting, 1);

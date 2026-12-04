@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { SMTPServer } from 'smtp-server';
 import { simpleParser } from 'mailparser';
 import { systemQuery, withTenant } from '../db/index.js';
-import { addIntake } from './intake.js';
+import { addIntake, saveIntakeFiles } from './intake.js';
 
 export const inboundDomain = () => (process.env.INBOUND_EMAIL_DOMAIN || '').trim().toLowerCase();
 export const DEFAULT_EMAIL_INTAKE = { enabled: true, subject_filter: '' };
@@ -37,15 +37,19 @@ export async function fileEmail(tenantId, mail) {
   const from = mail.replyTo?.value?.[0] || mail.from?.value?.[0];
   if (!from?.address) return 'no sender';
   const text = (mail.text || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
-  return addIntake(tenantId, { channel: 'email', name: from.name || from.address.split('@')[0], email: from.address, body: text, source_label: subject,
+  const out = await addIntake(tenantId, { channel: 'email', name: from.name || from.address.split('@')[0], email: from.address, body: text, source_label: subject,
     sender_key: from.address.toLowerCase(), external_id: mail.messageId });
+  // Real attachments only: pictures embedded in the message body (signatures, logos) are left out.
+  const files = (mail.attachments || []).filter((a) => !a.related);
+  if (out.id && files.length) await saveIntakeFiles(tenantId, out.id, files);
+  return out.result;
 }
 
 export function startInboundMail() {
   if (!inboundDomain()) return null;
   const port = Number(process.env.INBOUND_SMTP_PORT || 2525);
   const server = new SMTPServer({
-    name: inboundDomain(), banner: 'inbound', authOptional: true, disabledCommands: ['AUTH', 'STARTTLS'], size: 10 * 1024 * 1024, maxClients: 30,
+    name: inboundDomain(), banner: 'inbound', authOptional: true, disabledCommands: ['AUTH', 'STARTTLS'], size: 25 * 1024 * 1024, maxClients: 30,
     // Mail for an address that is not a company's is refused at the door, so nothing is stored for strangers.
     async onRcptTo(address, session, cb) {
       try {

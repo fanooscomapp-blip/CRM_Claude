@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { api } from '../lib/api.js';
+import { api, download } from '../lib/api.js';
 import { t, relTime } from '../lib/i18n.js';
 import Icon from '../lib/icons.jsx';
 
@@ -72,6 +72,7 @@ export default function IntakePage({ can, onChanged }) {
   const [status, setStatus] = useState('new');
   const [data, setData] = useState(null);
   const [converting, setConverting] = useState(null);
+  const [open, setOpen] = useState({}); // which long messages are expanded
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     try { setData(await api(`/intake?status=${status}`)); setError(''); onChanged?.(); } catch (err) { setError(err.message); }
@@ -97,11 +98,17 @@ export default function IntakePage({ can, onChanged }) {
           <li key={it.id} className="card rv-item">
             <span className={`int-icon tone-${it.channel === 'email' ? 'sky' : it.channel.startsWith('instagram') ? 'pink' : 'blue'}`}><Icon name={CHANNEL_ICON[it.channel] || 'plug'} size={20} /></span>
             <div className="rv-main">
+              {/* Name and actions share the first line, so the buttons are reachable however long the message is. */}
               <div className="rv-head">
                 <strong dir="auto">{it.name || t('rv.unknown')}</strong>
                 <span className="badge stage-open">{t(`rv.ch.${it.channel}`)}</span>
                 {it.messages > 1 && <span className="badge">{it.messages} {t('rv.messages')}</span>}
                 <span className="muted rv-time">{relTime(it.updated_at)}</span>
+                <span className="rv-actions">
+                  {it.status === 'new' && <button className="primary" onClick={() => setConverting(it)}>{t('rv.convert')}</button>}
+                  {it.status === 'new' && <button onClick={() => act(it.id, 'ignore')}>{t('rv.ignore')}</button>}
+                  {it.status === 'ignored' && <button onClick={() => act(it.id, 'restore')}>{t('rv.restore')}</button>}
+                </span>
               </div>
               <div className="rv-contact">
                 {it.email && <span dir="ltr">{it.email}</span>}{it.phone && <span dir="ltr">{it.phone}</span>}
@@ -110,13 +117,24 @@ export default function IntakePage({ can, onChanged }) {
                 <p className="rv-source">{t('rv.from')}: <bdi>{it.source_label}</bdi>{' '}
                   {it.source_url && <a href={it.source_url} target="_blank" rel="noreferrer noopener">{t('rv.open')}</a>}</p>
               )}
-              {it.body && <p className="rv-body" dir="auto">{it.body}</p>}
+              {it.body && (
+                <>
+                  <p className={`rv-body${open[it.id] ? ' open' : ''}`} dir="auto">{it.body}</p>
+                  {(it.body.length > 220 || it.body.split('\n').length > 3) && (
+                    <button type="button" className="link" onClick={() => setOpen({ ...open, [it.id]: !open[it.id] })}>{open[it.id] ? t('rv.less') : t('rv.more')}</button>
+                  )}
+                </>
+              )}
+              {it.files?.length > 0 && (
+                <div className="rv-files">
+                  {it.files.map((f) => (
+                    <button key={f.id} type="button" className="file-chip" onClick={() => download(`/intake/files/${f.id}`, f.name).catch((e) => setError(e.message))}>
+                      <Icon name="clip" size={14} /><bdi>{f.name}</bdi><small>{f.size > 1048576 ? `${(f.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(f.size / 1024))} KB`}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
               {it.status !== 'new' && <p className="muted">{t(`rv.status.${it.status}`)}{it.handled_by_name ? ` · ${it.handled_by_name}` : ''}</p>}
-            </div>
-            <div className="rv-actions">
-              {it.status === 'new' && <button className="primary" onClick={() => setConverting(it)}>{t('rv.convert')}</button>}
-              {it.status === 'new' && <button onClick={() => act(it.id, 'ignore')}>{t('rv.ignore')}</button>}
-              {it.status === 'ignored' && <button onClick={() => act(it.id, 'restore')}>{t('rv.restore')}</button>}
             </div>
           </li>
         ))}

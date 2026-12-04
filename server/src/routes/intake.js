@@ -1,6 +1,9 @@
 // Review queue: incoming people from channels that do not give enough to be a deal yet. A user completes the
 // details and moves one to a pipeline (keeping where it came from), or dismisses it.
+import fs from 'node:fs';
+import path from 'node:path';
 import { Router } from 'express';
+import { MEDIA_DIR } from '../lib/media.js';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
@@ -13,7 +16,8 @@ import { inboundDomain, inboundCode, DEFAULT_EMAIL_INTAKE } from '../lib/inbound
 const router = Router();
 const uuid = z.string().uuid();
 const text = (max) => z.string().trim().max(max).nullish();
-const COLS = `i.id, i.channel, i.status, i.name, i.phone, i.email, i.body, i.source_label, i.source_url, i.messages, i.lead_id, i.created_at, i.updated_at, i.handled_at, u.name AS handled_by_name`;
+const COLS = `i.id, i.channel, i.status, i.name, i.phone, i.email, i.body, i.source_label, i.source_url, i.messages, i.lead_id, i.created_at, i.updated_at, i.handled_at, u.name AS handled_by_name,
+  COALESCE((SELECT json_agg(json_build_object('id', f.id, 'name', f.name, 'size', f.size) ORDER BY f.created_at) FROM intake_files f WHERE f.item_id = i.id), '[]') AS files`;
 const review = requirePermission('leads.create');
 
 router.get('/intake', review, async (req, res) => {
@@ -58,7 +62,8 @@ router.post('/intake/:id/convert', review, async (req, res) => {
       const leadId = await insertLead(q, req, contact.id, b.name, { title: b.title, source: CHANNEL_SOURCE[item.channel], value: b.value, stage_id: b.stage_id, pipeline_id: b.pipeline_id }, owner);
       await q('UPDATE leads SET source_detail = $2, source_url = $3 WHERE id = $1', [leadId, item.source_label, item.source_url]);
       // What they wrote stays on the deal as its first note.
-      const note = [item.source_label, item.source_url, item.body].filter(Boolean).join('\n\n');
+      const files = (await q('SELECT name FROM intake_files WHERE item_id = $1 ORDER BY created_at', [id])).rows.map((f) => f.name);
+      const note = [item.source_label, item.source_url, item.body, files.length ? `📎 ${files.join(', ')}` : ''].filter(Boolean).join('\n\n');
       if (note) await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'note',$4)", [req.user.tenant_id, leadId, req.user.id, note.slice(0, 5000)]);
       await q("UPDATE intake_items SET status = 'converted', lead_id = $2, handled_by = $3, handled_at = now(), name = $4, phone = $5, email = $6 WHERE id = $1",
         [id, leadId, req.user.id, b.name, b.phone || null, b.email || null]);
@@ -81,6 +86,17 @@ router.post('/intake/:id/ignore', review, mark('new', 'ignored'));
 router.post('/intake/:id/restore', review, async (req, res, next) => {
   try { await mark('ignored', 'new')(req, res); }
   catch (err) { next(err.code === '23505' ? new HttpError(409, 'This person already has a newer message waiting for review') : err); }
+});
+
+// A file that came with a message. Always sent as a download, never opened inside the app, whatever its type.
+router.get('/intake/files/:id', review, async (req, res) => {
+  const f = (await req.db((q) => q('SELECT name, path FROM intake_files WHERE id = $1', [uuid.parse(req.params.id)]))).rows[0];
+  const file = path.join(MEDIA_DIR, f?.path || '');
+  if (!f || !f.path.startsWith(`${req.user.tenant_id}${path.sep}`) || !fs.existsSync(file)) throw notFound();
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  fs.createReadStream(file).pipe(res);
 });
 
 // ---- Email as a source: the company's private forwarding address ----
