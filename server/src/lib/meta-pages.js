@@ -3,11 +3,7 @@
 import { systemQuery, withTenant } from '../db/index.js';
 import { decrypt } from './crypto.js';
 import { graph } from './whatsapp.js';
-import { addIntake } from './intake.js';
-import { assertLeadSlot } from './limits.js';
-import { findOrCreateContact } from './contacts.js';
-import { pickOwner } from './distribution.js';
-import { insertLead } from '../routes/crm.js';
+import { deliver } from './intake-pipeline.js';
 
 const pageBy = async (col, id) => (await systemQuery(`SELECT * FROM meta_pages WHERE ${col} = $1`, [String(id)])).rows[0];
 const soft = async (fn) => { try { return await fn(); } catch { return null; } }; // detail lookups are nice-to-have
@@ -26,8 +22,8 @@ export function readLeadFields(fieldData) {
   return out;
 }
 
-// A lead ad form was submitted. The form has a real name and phone, so by default it goes straight into the
-// pipeline and is handed out by the company's distribution rules; anything that prevents that sends it to review instead.
+// A lead ad form was submitted. It carries a real name and phone; the company chooses whether it becomes a deal
+// straight away (handed out by its distribution rules) or waits for review.
 async function onLeadgen(v) {
   const page = await pageBy('page_id', v.page_id);
   if (!page?.leads_enabled) return 'ignored';
@@ -38,32 +34,13 @@ async function onLeadgen(v) {
   const form = await soft(() => graph(`${lead.form_id || v.form_id}?fields=name`, { token }));
   const f = readLeadFields(lead.field_data);
   const instagram = String(lead.platform || '').toLowerCase().startsWith('ig');
-  const channel = instagram ? 'instagram_lead' : 'facebook_lead';
-  const label = [lead.campaign_name, lead.ad_name, form?.name].filter(Boolean).join(' › ') || `${page.name}`;
-  const body = f.extra.join('\n');
-  const review = () => addIntake(page.tenant_id, { channel, name: f.name, phone: f.phone, email: f.email, body, source_label: label, sender_key: `lead:${v.leadgen_id}`, external_id: v.leadgen_id });
-  if (page.leads_mode === 'review' || !f.name) return (await review()).result;
-  try {
-    return await withTenant(page.tenant_id, async (q) => {
-      const seen = await q('INSERT INTO intake_seen (tenant_id, channel, external_id) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [page.tenant_id, channel, v.leadgen_id]);
-      if (!seen.rowCount) return 'duplicate';
-      await assertLeadSlot(q);
-      const req = { user: { tenant_id: page.tenant_id, id: null } }; // created by the system, not by a user
-      const source = instagram ? 'instagram' : 'facebook';
-      const contact = await findOrCreateContact(q, req, { name: f.name, phone: f.phone, email: f.email, company: f.company });
-      const leadId = await insertLead(q, req, contact.id, f.name, { title: form?.name ? `${f.name} · ${form.name}` : null, source }, await pickOwner(q, source));
-      await q('UPDATE leads SET source_detail = $2 WHERE id = $1', [leadId, label]);
-      if (body) await q("INSERT INTO activities (tenant_id, lead_id, type, body) VALUES ($1,$2,'note',$3)", [page.tenant_id, leadId, `${label}\n\n${body}`.slice(0, 5000)]);
-      return 'lead';
-    });
-  } catch (err) {
-    console.warn(`meta lead to pipeline failed, sent to review: ${err.message}`);
-    await systemQuery('DELETE FROM intake_seen WHERE tenant_id = $1 AND channel = $2 AND external_id = $3', [page.tenant_id, channel, v.leadgen_id]);
-    return (await review()).result;
-  }
+  return (await deliver(page.tenant_id, page.leads_mode, {
+    channel: instagram ? 'instagram_lead' : 'facebook_lead', name: f.name, phone: f.phone, email: f.email, company: f.company, body: f.extra.join('\n'),
+    source_label: [lead.campaign_name, lead.ad_name, form?.name].filter(Boolean).join(' › ') || page.name,
+    title: f.name && form?.name ? `${f.name} · ${form.name}` : null, sender_key: `lead:${v.leadgen_id}`, external_id: v.leadgen_id })).result;
 }
 
-// Someone commented on a Page post. A comment has a name and a text, no phone: it waits in the review queue.
+// Someone commented on a Page post. A comment has a name and a text, no phone.
 async function onPageComment(pageId, v) {
   if (v.item !== 'comment' || v.verb !== 'add') return 'ignored';
   const page = await pageBy('page_id', pageId);
@@ -71,7 +48,7 @@ async function onPageComment(pageId, v) {
   if (page.post_ids && !page.post_ids.includes(String(v.post_id))) return 'other post';
   const post = await soft(() => graph(`${v.post_id}?fields=message,permalink_url`, { token: decrypt(page.token_enc) }));
   const label = [page.name, (post?.message || '').replace(/\s+/g, ' ').slice(0, 90)].filter(Boolean).join(' · ');
-  return (await addIntake(page.tenant_id, { channel: 'facebook_comment', name: v.from.name, body: v.message, source_label: label,
+  return (await deliver(page.tenant_id, page.comments_mode, { channel: 'facebook_comment', name: v.from.name, body: v.message, source_label: label,
     source_url: v.permalink_url || v.post?.permalink_url || post?.permalink_url, sender_key: v.from.id, external_id: v.comment_id })).result;
 }
 
@@ -80,7 +57,7 @@ async function onInstagramComment(igId, v) {
   if (!page?.ig_comments_enabled || !v.from?.id || String(v.from.id) === String(igId)) return 'ignored';
   const media = v.media?.id ? await soft(() => graph(`${v.media.id}?fields=permalink,caption`, { token: decrypt(page.token_enc) })) : null;
   const label = [`@${page.ig_username || page.name}`, (media?.caption || '').replace(/\s+/g, ' ').slice(0, 90)].filter(Boolean).join(' · ');
-  return (await addIntake(page.tenant_id, { channel: 'instagram_comment', name: v.from.username ? `@${v.from.username}` : null, body: v.text, source_label: label,
+  return (await deliver(page.tenant_id, page.ig_comments_mode, { channel: 'instagram_comment', name: v.from.username ? `@${v.from.username}` : null, body: v.text, source_label: label,
     source_url: media?.permalink, sender_key: v.from.id, external_id: v.id })).result;
 }
 

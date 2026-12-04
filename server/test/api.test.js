@@ -1071,6 +1071,15 @@ test('review queue: forwarded email becomes an item, repeats merge, and it conve
   const done = (await api('GET', '/api/intake?status=converted', { token })).body.items;
   assert.deepEqual([done.length, done[0].lead_id], [1, lead.id]);
 
+  // email straight to the pipeline when the company chooses so
+  await api('PUT', '/api/settings/email-intake', { token, body: { enabled: true, subject_filter: '', mode: 'pipeline' } });
+  await send(mine.address, 'Urgent order', 'Need 5 licenses', { from: '"Karim Zaki" <karim@fast.test>', attachments: [{ filename: 'po.pdf', content: Buffer.from('%PDF') }] });
+  const karim = (await api('GET', '/api/leads', { token })).body.find((l) => /Karim Zaki/.test(l.name));
+  assert.deepEqual([karim.source, karim.source_detail], ['email', 'Urgent order']);
+  const kItem = (await api('GET', '/api/intake?status=converted', { token })).body.items.find((i) => i.lead_id === karim.id);
+  assert.deepEqual(kItem.files.map((f) => f.name), ['po.pdf']); // the attachment is still reachable
+  await api('PUT', '/api/settings/email-intake', { token, body: { enabled: false, subject_filter: '', mode: 'review' } });
+
   // dismiss and bring back
   const omar = list.items.find((x) => x.email === 'omar@y.test');
   assert.equal((await api('POST', `/api/intake/${omar.id}/ignore`, { token })).status, 200);
@@ -1136,10 +1145,23 @@ test('facebook and instagram: connect a page, lead ads go to the pipeline or rev
   assert.match(fb.source_label, /Peking Page · Winter offer/);
   assert.equal((await api('GET', '/api/intake', { token: other })).body.waiting, 0);
 
+  // comments straight to the pipeline when the company chooses so: one deal per person, later comments join it
+  await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: { ...settings, comments_mode: 'pipeline' } });
+  await hook(comment('c10', '111', { id: 'u9', name: 'Laila Samir' }, 'Interested'));
+  await hook(comment('c11', '111', { id: 'u9', name: 'Laila Samir' }, 'Please call me'));
+  await hook(comment('c11', '111', { id: 'u9', name: 'Laila Samir' }, 'Please call me')); // redelivery
+  const all = (await api('GET', '/api/leads', { token })).body;
+  const laila = all.filter((l) => /Laila Samir/.test(l.name));
+  assert.deepEqual([all.length, laila.length, laila[0].source, laila[0].source_url], [2, 1, 'facebook', 'https://facebook.com/p/111']);
+  const notes = (await api('GET', `/api/leads/${laila[0].id}/activities`, { token })).body.filter((a) => a.type === 'note').map((a) => a.body).join('|');
+  assert.match(notes, /Interested/); assert.match(notes, /Please call me/);
+  assert.equal((await api('GET', '/api/intake', { token })).body.waiting, 3); // nothing new is waiting
+  assert.equal((await api('GET', '/api/intake?status=converted', { token })).body.items.filter((i) => i.lead_id === laila[0].id)[0].messages, 2);
+
   // review mode for forms, then disconnect
   await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: { ...settings, leads_mode: 'review' } });
   await hook(leadEvent('lead-2'));
-  assert.equal((await api('GET', '/api/leads', { token })).body.length, 1);
+  assert.equal((await api('GET', '/api/leads', { token })).body.length, 2);
   assert.equal((await api('GET', '/api/intake', { token })).body.items.filter((i) => i.channel === 'facebook_lead').length, 1);
   assert.equal((await api('DELETE', `/api/meta/pages/${page.id}`, { token })).status, 204);
   await hook(leadEvent('lead-3'));

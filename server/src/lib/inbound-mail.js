@@ -5,10 +5,11 @@ import { randomBytes } from 'node:crypto';
 import { SMTPServer } from 'smtp-server';
 import { simpleParser } from 'mailparser';
 import { systemQuery, withTenant } from '../db/index.js';
-import { addIntake, saveIntakeFiles } from './intake.js';
+import { saveIntakeFiles } from './intake.js';
+import { deliver } from './intake-pipeline.js';
 
 export const inboundDomain = () => (process.env.INBOUND_EMAIL_DOMAIN || '').trim().toLowerCase();
-export const DEFAULT_EMAIL_INTAKE = { enabled: true, subject_filter: '' };
+export const DEFAULT_EMAIL_INTAKE = { enabled: true, subject_filter: '', mode: 'review' };
 
 // The company's code, created the first time it is asked for. Lowercase letters and digits, unguessable.
 export async function inboundCode(tenantId) {
@@ -37,7 +38,7 @@ export async function fileEmail(tenantId, mail) {
   const from = mail.replyTo?.value?.[0] || mail.from?.value?.[0];
   if (!from?.address) return 'no sender';
   const text = (mail.text || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
-  const out = await addIntake(tenantId, { channel: 'email', name: from.name || from.address.split('@')[0], email: from.address, body: text, source_label: subject,
+  const out = await deliver(tenantId, cfg.mode, { channel: 'email', name: from.name || from.address.split('@')[0], email: from.address, body: text, source_label: subject,
     sender_key: from.address.toLowerCase(), external_id: mail.messageId });
   // Real attachments only: pictures embedded in the message body (signatures, logos) are left out.
   const files = (mail.attachments || []).filter((a) => !a.related);

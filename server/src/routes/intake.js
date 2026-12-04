@@ -103,11 +103,11 @@ router.get('/intake/files/:id', review, async (req, res) => {
 const emailView = async (req) => {
   const domain = inboundDomain();
   const cfg = await req.db(async (q) => ({ ...DEFAULT_EMAIL_INTAKE, ...((await q("SELECT value FROM tenant_settings WHERE key = 'email_intake'")).rows[0]?.value || {}) }));
-  return { available: Boolean(domain), address: domain ? `leads-${await inboundCode(req.user.tenant_id)}@${domain}` : null, enabled: cfg.enabled, subject_filter: cfg.subject_filter };
+  return { available: Boolean(domain), address: domain ? `leads-${await inboundCode(req.user.tenant_id)}@${domain}` : null, enabled: cfg.enabled, subject_filter: cfg.subject_filter, mode: cfg.mode };
 };
 router.get('/settings/email-intake', async (req, res) => res.json(await emailView(req)));
 router.put('/settings/email-intake', requirePermission('integrations.manage'), async (req, res) => {
-  const b = z.object({ enabled: z.boolean(), subject_filter: z.string().trim().max(120).default('') }).parse(req.body);
+  const b = z.object({ enabled: z.boolean(), subject_filter: z.string().trim().max(120).default(''), mode: z.enum(['review', 'pipeline']).default('review') }).parse(req.body);
   await req.db((q) => q(
     `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'email_intake', $2)
      ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(b)]));

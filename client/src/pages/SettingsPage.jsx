@@ -197,6 +197,13 @@ function Integrations({ can }) {
   );
 }
 
+// Where a source's messages go: every company decides this for itself, per source.
+const Destination = ({ value, onChange }) => (
+  <label className="mp-sub">{t('mp.leadsTo')}
+    <select value={value} onChange={(e) => onChange(e.target.value)}><option value="review">{t('mp.toReview')}</option><option value="pipeline">{t('mp.toPipeline')}</option></select>
+  </label>
+);
+
 // Facebook Pages and Instagram as lead sources: connect once, then choose per Page what to receive.
 function MetaPagesCard() {
   const [cfg, setCfg] = useState(null);
@@ -226,7 +233,7 @@ function MetaPagesCard() {
   const patch = (id, change) => setPages((cur) => cur.map((p) => (p.id === id ? { ...p, ...change, dirty: true } : p)));
   const save = async (p) => {
     try {
-      const saved = await api(`/meta/pages/${p.id}`, { method: 'PATCH', body: { leads_enabled: p.leads_enabled, leads_mode: p.leads_mode, comments_enabled: p.comments_enabled, ig_comments_enabled: p.ig_comments_enabled, post_ids: p.post_ids } });
+      const saved = await api(`/meta/pages/${p.id}`, { method: 'PATCH', body: { leads_enabled: p.leads_enabled, leads_mode: p.leads_mode, comments_enabled: p.comments_enabled, comments_mode: p.comments_mode, ig_comments_enabled: p.ig_comments_enabled, ig_comments_mode: p.ig_comments_mode, post_ids: p.post_ids } });
       setPages((cur) => cur.map((x) => (x.id === p.id ? saved : x))); setMsg({ ok: true, text: t('mp.saved') });
     } catch (err) { setMsg({ ok: false, text: err.message }); }
   };
@@ -252,11 +259,7 @@ function MetaPagesCard() {
             <div className="mp-head"><strong>{p.name}</strong>{p.ig_username && <span className="muted" dir="ltr">@{p.ig_username}</span>}</div>
             {p.last_error && <p className="error">{p.last_error}</p>}
             <label className="check"><input type="checkbox" checked={p.leads_enabled} onChange={(e) => patch(p.id, { leads_enabled: e.target.checked })} />{t('mp.leads')}</label>
-            {p.leads_enabled && (
-              <label className="mp-sub">{t('mp.leadsTo')}
-                <select value={p.leads_mode} onChange={(e) => patch(p.id, { leads_mode: e.target.value })}><option value="pipeline">{t('mp.toPipeline')}</option><option value="review">{t('mp.toReview')}</option></select>
-              </label>
-            )}
+            {p.leads_enabled && <Destination value={p.leads_mode} onChange={(v) => patch(p.id, { leads_mode: v })} />}
             <label className="check"><input type="checkbox" checked={p.comments_enabled} onChange={(e) => patch(p.id, { comments_enabled: e.target.checked })} />{t('mp.comments')}</label>
             {p.comments_enabled && (
               <div className="mp-sub row">
@@ -266,7 +269,9 @@ function MetaPagesCard() {
                 {p.post_ids && <button type="button" onClick={() => choosePosts(p)}>{p.post_ids.length} {t('mp.postsChosen')}</button>}
               </div>
             )}
+            {p.comments_enabled && <Destination value={p.comments_mode} onChange={(v) => patch(p.id, { comments_mode: v })} />}
             <label className="check"><input type="checkbox" disabled={!p.ig_id} checked={p.ig_comments_enabled} onChange={(e) => patch(p.id, { ig_comments_enabled: e.target.checked })} />{t('mp.ig')}</label>
+            {p.ig_id && p.ig_comments_enabled && <Destination value={p.ig_comments_mode} onChange={(v) => patch(p.id, { ig_comments_mode: v })} />}
             {!p.ig_id ? <p className="muted mp-sub">{t('mp.noIg')}</p> : p.ig_comments_enabled && <p className="muted mp-sub">{t('mp.igNote')}</p>}
             <div className="actions">
               <button type="button" className="primary" disabled={!p.dirty} onClick={() => save(p)}>{t('common.save')}</button>
@@ -309,7 +314,7 @@ function EmailCard() {
   if (!f) return msg ? <div className="error">{msg.text}</div> : null;
   const save = async (e) => {
     e.preventDefault();
-    try { setF(await api('/settings/email-intake', { method: 'PUT', body: { enabled: f.enabled, subject_filter: f.subject_filter } })); setMsg({ ok: true, text: t('ai.saved') }); }
+    try { setF(await api('/settings/email-intake', { method: 'PUT', body: { enabled: f.enabled, subject_filter: f.subject_filter, mode: f.mode } })); setMsg({ ok: true, text: t('ai.saved') }); }
     catch (err) { setMsg({ ok: false, text: err.message }); }
   };
   const copy = async () => { try { await navigator.clipboard.writeText(f.address); setMsg({ ok: true, text: t('em.copied') }); } catch { setMsg({ ok: false, text: f.address }); } };
@@ -326,6 +331,9 @@ function EmailCard() {
             <li>{t('em.step1')}</li><li>{t('em.step2')}</li><li>{t('em.step3')}</li>
           </ol>
           <label className="check"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} />{t('em.enabled')}</label>
+          <label>{t('mp.leadsTo')}
+            <select value={f.mode || 'review'} onChange={(e) => setF({ ...f, mode: e.target.value })}><option value="review">{t('mp.toReview')}</option><option value="pipeline">{t('mp.toPipeline')}</option></select>
+          </label>
           <label>{t('em.filter')}<input value={f.subject_filter} onChange={(e) => setF({ ...f, subject_filter: e.target.value })} placeholder={t('em.filterHint')} maxLength={120} /></label>
           {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
           <button className="primary">{t('common.save')}</button>
