@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, SOURCES, sourceLabel, getLang } from '../lib/i18n.js';
 import { startSignup, signupRedirectUri, takeSignupReturn } from '../lib/facebook.js';
+import { hasSignupReturn } from '../lib/facebook.js';
+import Icon from '../lib/icons.jsx';
 import RichEditor from './RichEditor.jsx';
 import QuoteDoc from './QuoteDoc.jsx';
 import { defaultSections } from '../lib/quoteTemplate.js';
@@ -130,6 +132,67 @@ function UserChecks({ users, value, onChange, disabled }) {
         <label key={u.id} className="check"><input type="checkbox" disabled={disabled} checked={value.includes(u.id)} onChange={() => toggle(u.id)} />{u.name}</label>
       ))}
     </div>
+  );
+}
+
+// Integrations as a catalogue: one tile per app, opened one at a time, so the page stays short as more are added.
+// `ready: false` tiles are announced but not built yet.
+const CATALOG = [
+  { id: 'whatsapp', icon: 'inbox', tone: 'green', ready: true },
+  { id: 'ai', icon: 'spark', tone: 'violet', ready: true },
+  { id: 'fbleads', icon: 'megaphone', tone: 'blue' },
+  { id: 'instagram', icon: 'camera', tone: 'pink' },
+  { id: 'tiktok', icon: 'video', tone: 'ink' },
+  { id: 'email', icon: 'mail', tone: 'sky' },
+  { id: 'api', icon: 'plug', tone: 'amber' },
+];
+function Integrations({ can }) {
+  const [open, setOpen] = useState(hasSignupReturn ? 'whatsapp' : null); // back from Meta: finish inside the WhatsApp page
+  const [st, setSt] = useState(null);
+  const [error, setError] = useState('');
+  const manage = can('integrations.manage');
+  const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai')])
+    .then(([wa, ai]) => setSt({ whatsapp: { allowed: wa.allowed, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key } }))
+    .catch((e) => setError(e.message));
+  useEffect(() => { if (!open) load(); }, [open]);
+
+  if (open) {
+    return (
+      <>
+        <button type="button" className="link back-link" onClick={() => setOpen(null)}><Icon name="back" size={16} />{t('int.all')}</button>
+        {open === 'whatsapp' && <WhatsAppCard can={can} />}
+        {open === 'ai' && <AiCard />}
+      </>
+    );
+  }
+  return (
+    <section className="card">
+      <h2>{t('int.title')}</h2>
+      <p className="muted">{t('int.help')}</p>
+      {error && <div className="error">{error}</div>}
+      <ul className="int-grid">
+        {CATALOG.map((x) => {
+          const s = st?.[x.id];
+          const locked = x.ready && s && !s.allowed;
+          const state = !x.ready ? 'soon' : locked ? 'locked' : s?.on ? 'on' : 'off';
+          return (
+            <li key={x.id} className={`int-tile ${state}`}>
+              <span className={`int-icon tone-${x.tone}`}><Icon name={x.icon} size={24} /></span>
+              <div className="int-body">
+                <strong>{t(`int.${x.id}`)}</strong>
+                <p>{t(`int.${x.id}.d`)}</p>
+              </div>
+              <div className="int-foot">
+                <span className={`badge int-${state}`}>{t(`int.state.${state}`)}</span>
+                {x.ready && !locked && (manage || x.id === 'whatsapp') && (
+                  <button type="button" className={s?.on ? '' : 'primary'} disabled={!st} onClick={() => setOpen(x.id)}>{s?.on ? t('int.manage') : t('int.connect')}</button>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -372,15 +435,28 @@ export default function SettingsPage({ can }) {
     });
   };
 
+  const tabs = [
+    ['integrations', true],
+    ['company', can('settings.manage')],
+    ['quoteTemplate', can('settings.manage')],
+    ['distribution', can('settings.manage')],
+    ['fields', can('settings.manage')],
+  ].filter(([, ok]) => ok).map(([k]) => k);
+  const [tab, setTab] = useState('integrations');
+
   return (
     <div className="page">
+      {tabs.length > 1 && (
+        <nav className="subnav" aria-label={t('nav.settings')}>
+          {tabs.map((k) => <button key={k} type="button" className={tab === k ? 'active' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t(`set.tab.${k}`)}</button>)}
+        </nav>
+      )}
       {error && <div className="error">{error}</div>}
-      <WhatsAppCard can={can} />
-      {can('integrations.manage') && <AiCard />}
-      {can('settings.manage') && <DistributionCard can={can} />}
-      {can('settings.manage') && <CompanyCard />}
-      {can('settings.manage') && <QuoteTemplateCard />}
-      {can('settings.manage') && (
+      {tab === 'integrations' && <Integrations can={can} />}
+      {tab === 'distribution' && <DistributionCard can={can} />}
+      {tab === 'company' && <CompanyCard />}
+      {tab === 'quoteTemplate' && <QuoteTemplateCard />}
+      {tab === 'fields' && (
       <section className="card">
         <h2>{t('set.fields')}</h2>
         <p className="muted">{t('set.fieldsHelp')}</p>

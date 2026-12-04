@@ -315,3 +315,17 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 .ai-note { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:baseline; padding:8px 14px; border-top:1px solid var(--line); background:var(--line-soft); font-size:13px; line-height:1.6; }
 .ai-note .ai-next { flex-basis:100%; }
 .badge.ai-hot { background:var(--danger-soft); color:var(--danger); } .badge.ai-warm { background:var(--saffron-soft); color:#8A5800; } .badge.ai-cold { background:#DDEAF6; color:#1F4E82; }
+
+/* Settings sub-navigation and the integrations catalogue */
+.subnav { display:flex; gap:4px; flex-wrap:wrap; border-bottom:1px solid var(--line); }
+.subnav button { border:0; background:none; border-radius:0; padding:10px 14px; color:var(--muted); border-bottom:2px solid transparent; margin-bottom:-1px; }
+.subnav button.active { color:var(--petrol); font-weight:600; border-bottom-color:var(--saffron); }
+.back-link { display:inline-flex; align-items:center; gap:4px; justify-self:start; } [dir=rtl] .back-link svg { transform:scaleX(-1); }
+.int-grid { list-style:none; margin:14px 0 0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:12px; }
+.int-tile { display:grid; grid-template-columns:auto 1fr; gap:10px 12px; border:1px solid var(--line); border-radius:var(--radius); padding:14px; background:#fff; }
+.int-tile.soon, .int-tile.locked { background:var(--line-soft); } .int-tile.soon .int-icon, .int-tile.locked .int-icon { filter:grayscale(1); opacity:.7; }
+.int-icon { width:44px; height:44px; border-radius:10px; display:grid; place-items:center; color:#fff; }
+.tone-green { background:#1F9D55; } .tone-violet { background:#6D4AC7; } .tone-blue { background:#2563C9; } .tone-pink { background:#C2377E; } .tone-ink { background:#1F2933; } .tone-sky { background:#1681B8; } .tone-amber { background:#B7770A; }
+.int-body strong { display:block; } .int-body p { margin:2px 0 0; color:var(--muted); font-size:13px; line-height:1.6; }
+.int-foot { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:36px; }
+.badge.int-on { background:var(--brand-soft); color:var(--brand); } .badge.int-off, .badge.int-soon { background:var(--line-soft); color:var(--muted); border:1px solid var(--line); } .badge.int-locked { background:var(--saffron-soft); color:#8A5800; }
