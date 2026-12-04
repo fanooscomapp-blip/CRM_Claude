@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, getLang } from '../lib/i18n.js';
+import Logo from '../lib/Logo.jsx';
 
 // modes: login | register | pending | forgot | forgotSent | reset | resetDone
 export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isAdminInvite, onResetDone, start = 'login', plan, country, onBack }) {
@@ -37,6 +38,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
     return (
       <div className="center">
         <div className="card auth">
+          <span className="auth-logo"><Logo size={30} /></span>
           <h1>{t(message[0])}</h1>
           <p>{t(message[1])}</p>
           <button className="link" onClick={backToLogin}>{t('auth.back')}</button>
@@ -50,6 +52,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
   return (
     <div className="center">
       <form className="card auth" onSubmit={submit}>
+        <span className="auth-logo"><Logo size={30} /></span>
         <div className="auth-head"><h1>{t(title)}</h1>{langButton}</div>
         {mode === 'register' && plan && <p className="chosen-plan">{t('land.chosenPlan')}: <strong>{getLang() === 'en' ? (plan.name_en || plan.name) : plan.name}</strong>{plan.trial_days > 0 && ` · ${plan.trial_days} ${t('land.trialDays')}`}</p>}
         {mode === 'register' && (

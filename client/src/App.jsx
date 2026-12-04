@@ -18,6 +18,7 @@ import NotificationsBell from './pages/NotificationsBell.jsx';
 import LegalPage from './pages/LegalPage.jsx';
 import IntakePage from './pages/IntakePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
+import Logo from './lib/Logo.jsx';
 import { hasSignupReturn } from './lib/facebook.js';
 
 const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
@@ -94,6 +95,7 @@ export default function App() {
   return (
     <div className="shell" key={lang}>
       <aside className="sidebar">
+        <div className="side-logo"><Logo size={26} onDark /></div>
         <div className="brand">{user.platform ? t('plat.title') : user.tenant.name}</div>
         <nav>
           {!user.platform && TABS.filter((k) => (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (

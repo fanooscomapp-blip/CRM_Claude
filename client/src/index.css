@@ -1,8 +1,10 @@
-/* Tokens: petrol ink for structure, saffron for "needs attention", graded stage hues on the board. */
+/* Tokens (brand palette): ink for structure, lagoon for actions, honey for "needs attention", mist as the ground.
+   Variable names are kept from the first palette (petrol = ink, saffron = honey). --brand is lagoon a shade deeper
+   than the logo's #1F8A84 so white text on it and brand text on white both pass contrast. */
 :root {
-  --canvas:#F1F4F3; --surface:#FFFFFF; --ink:#12262B; --muted:#5F7177; --line:#DCE3E2; --line-soft:#EAEFEE;
-  --petrol:#0E3A45; --petrol-2:#14505C; --brand:#0F766E; --brand-soft:#E3F1EF;
-  --saffron:#D98A00; --saffron-soft:#FCF1D9; --danger:#B3372B; --danger-soft:#FBE9E6; --good:#1E7A46; --good-soft:#E1F3E8;
+  --canvas:#F2F8F6; --surface:#FFFFFF; --ink:#17313A; --muted:#56707A; --line:#DCEBE7; --line-soft:#EAF3F0;
+  --petrol:#17313A; --petrol-2:#22515B; --brand:#1A7D77; --brand-soft:#DDF1EC;
+  --saffron:#F2A63B; --saffron-soft:#FDEFD3; --danger:#B3372B; --danger-soft:#FBE9E6; --good:#1E7A46; --good-soft:#E1F3E8;
   --radius:10px; --shadow:0 1px 2px rgba(18,38,43,.06), 0 4px 14px rgba(18,38,43,.05);
 }
 * { box-sizing:border-box; }
@@ -361,7 +363,7 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 .rv-body.open { display:block; }
 .rv-files { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
 .file-chip { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; font-size:13px; max-width:100%; } .file-chip bdi { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:240px; } .file-chip small { color:var(--muted); }
-.nav-count { margin-inline-start:auto; background:var(--saffron); color:#fff; border-radius:999px; font-size:12px; font-weight:600; padding:0 7px; line-height:20px; }
+.nav-count { margin-inline-start:auto; background:var(--saffron); color:var(--ink); border-radius:999px; font-size:12px; font-weight:600; padding:0 7px; line-height:20px; }
 .copy-row { display:flex; gap:6px; } .copy-row input { margin:0; } .steps { margin:4px 0 14px; padding-inline-start:20px; color:var(--muted); font-size:13.5px; line-height:1.8; }
 .empty-state { text-align:center; padding:36px 16px; }
 @media (max-width:640px) { .rv-actions { margin-inline-start:0; flex-basis:100%; } .rv-actions button { flex:1; } }
@@ -375,7 +377,7 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 .lp { background:var(--surface); color:var(--ink); }
 .lp a { color:inherit; }
 .lp-top { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px clamp(16px, 5vw, 64px); background:var(--petrol); color:#fff; }
-.lp-brand { font-size:20px; font-weight:700; text-decoration:none; letter-spacing:.2px; } .lp-brand span { color:var(--saffron); }
+.lp-brand { text-decoration:none; }
 .lp-top nav { display:flex; align-items:center; gap:6px 16px; flex-wrap:wrap; justify-content:flex-end; }
 .lp-top nav a { text-decoration:none; opacity:.9; } .lp-top nav a:hover { opacity:1; text-decoration:underline; }
 .lp-top nav .link { color:#fff; } .lp-top nav button:not(.link):not(.primary) { background:transparent; color:#fff; border-color:rgba(255,255,255,.45); }
@@ -437,3 +439,12 @@ html { scroll-behavior:smooth; } @media (prefers-reduced-motion:reduce) { html {
 .page > * { min-width:0; }
 .lp-brand { white-space:nowrap; }
 .prices td:first-child select { min-width:128px; }
+
+/* Logo lockup */
+.logo { display:inline-flex; align-items:center; gap:.5em; vertical-align:middle; white-space:nowrap; }
+.logo-word { font-weight:700; letter-spacing:-.3px; color:var(--ink); line-height:1; } .logo-word span { color:var(--brand); font-weight:600; }
+.logo.on-dark .logo-word { color:#fff; } .logo.on-dark .logo-word span { color:#7FD9CD; }
+.side-logo { padding:2px 8px 10px; } .brand { padding-top:0; font-size:15px; font-weight:600; opacity:.92; }
+.auth-logo { align-self:center; margin-bottom:10px; }
+@media (max-width:860px) { .side-logo { padding:0 6px 4px; } }
+.lp-foot-brand { display:inline-flex; align-items:center; gap:10px; }

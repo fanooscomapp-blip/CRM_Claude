@@ -3,6 +3,7 @@ import { api } from '../lib/api.js';
 import { t, getLang } from '../lib/i18n.js';
 import { COUNTRIES, guessCountry, priceFor } from '../lib/countries.js';
 import Icon from '../lib/icons.jsx';
+import Logo from '../lib/Logo.jsx';
 
 // The product's own pipeline, drawn small: what a visitor is signing up for, shown rather than described.
 function PipelinePreview() {
@@ -48,7 +49,7 @@ export default function LandingPage({ langButton, onEnter }) {
   return (
     <div className="lp">
       <header className="lp-top">
-        <a className="lp-brand" href="/">TalentLink <span>CRM</span></a>
+        <a className="lp-brand" href="/" aria-label="TalentLink CRM"><Logo size={34} onDark /></a>
         <nav>
           <a href="#features">{t('land.navFeatures')}</a>
           <a href="#pricing">{t('land.navPricing')}</a>
@@ -138,7 +139,7 @@ export default function LandingPage({ langButton, onEnter }) {
       </section>
 
       <footer className="lp-foot">
-        <span>© {new Date().getFullYear()} TalentLink CRM</span>
+        <span className="lp-foot-brand"><Logo size={22} /> © {new Date().getFullYear()}</span>
         <span><a href="/privacy">{t('land.privacy')}</a> · <a href="/terms">{t('land.terms')}</a></span>
       </footer>
     </div>
