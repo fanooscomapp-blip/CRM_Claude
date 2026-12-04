@@ -3,14 +3,21 @@ import { api } from '../lib/api.js';
 import { t, money2 } from '../lib/i18n.js';
 import QuoteModal from './QuoteModal.jsx';
 
+const FEATURE = { name: '', name_en: '', description: '', description_en: '' };
+// A product in two languages, with the features that print on quotes. The list price is only a starting point:
+// the real price, quantity and unit are set per client on each quote.
 function ProductModal({ product, onClose, onSaved }) {
   const isNew = !product.id;
-  const [f, setF] = useState({ name: product.name || '', sku: product.sku || '', description: product.description || '', unit_price: product.unit_price ?? 0, is_active: product.is_active ?? true });
+  const [f, setF] = useState({ name: product.name || '', name_en: product.name_en || '', sku: product.sku || '', description: product.description || '', description_en: product.description_en || '',
+    unit_price: product.unit_price ?? 0, is_active: product.is_active ?? true, billing: product.billing || 'recurring', features: product.features || [] });
   const [error, setError] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
+  const setFeat = (i, k) => (e) => setF({ ...f, features: f.features.map((x, j) => (j === i ? { ...x, [k]: e.target.value } : x)) });
+  const move = (i, d) => { const next = [...f.features]; const j = i + d; if (j < 0 || j >= next.length) return; [next[i], next[j]] = [next[j], next[i]]; setF({ ...f, features: next }); };
   const save = async (e) => {
     e.preventDefault();
-    try { await api(isNew ? '/products' : `/products/${product.id}`, { method: isNew ? 'POST' : 'PATCH', body: { ...f, unit_price: Number(f.unit_price) || 0 } }); onSaved(); }
+    const body = { ...f, unit_price: Number(f.unit_price) || 0, features: f.features.filter((x) => x.name.trim() || x.name_en.trim()) };
+    try { await api(isNew ? '/products' : `/products/${product.id}`, { method: isNew ? 'POST' : 'PATCH', body }); onSaved(); }
     catch (err) { setError(err.message); }
   };
   const remove = async () => {
@@ -19,14 +26,42 @@ function ProductModal({ product, onClose, onSaved }) {
   };
   return (
     <div className="overlay" onClick={onClose}>
-      <form className="card modal small" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+      <form className="card modal wide" onClick={(e) => e.stopPropagation()} onSubmit={save}>
         <h2>{isNew ? t('p.new').replace('+ ', '') : product.name}</h2>
-        <label>{t('p.name')}<input value={f.name} onChange={set('name')} required autoFocus /></label>
+        <div className="row">
+          <label>{t('p.nameAr')}<input dir="rtl" value={f.name} onChange={set('name')} required autoFocus /></label>
+          <label>{t('p.nameEn')}<input dir="ltr" value={f.name_en} onChange={set('name_en')} /></label>
+        </div>
+        <div className="row">
+          <label>{t('p.descAr')}<textarea dir="rtl" rows="2" value={f.description} onChange={set('description')} /></label>
+          <label>{t('p.descEn')}<textarea dir="ltr" rows="2" value={f.description_en} onChange={set('description_en')} /></label>
+        </div>
         <div className="row">
           <label>{t('p.sku')}<input dir="ltr" value={f.sku} onChange={set('sku')} /></label>
           <label>{t('p.price')}<input dir="ltr" type="number" min="0" step="0.01" value={f.unit_price} onChange={set('unit_price')} required /></label>
+          <label>{t('p.billing')}<select value={f.billing} onChange={set('billing')}><option value="recurring">{t('q.recurring')}</option><option value="one_time">{t('q.one_time')}</option></select></label>
         </div>
-        <label>{t('p.description')}<textarea rows="2" value={f.description} onChange={set('description')} /></label>
+        <h3>{t('p.features')}</h3>
+        <p className="muted">{t('p.featuresHelp')}</p>
+        {f.features.length === 0 && <p className="muted">{t('p.noFeatures')}</p>}
+        <ol className="feat-list">
+          {f.features.map((x, i) => (
+            <li key={i}>
+              <div className="feat-fields">
+                <input dir="rtl" value={x.name} onChange={setFeat(i, 'name')} placeholder={t('p.nameAr')} aria-label={t('p.nameAr')} maxLength={200} />
+                <input dir="ltr" value={x.name_en} onChange={setFeat(i, 'name_en')} placeholder={t('p.nameEn')} aria-label={t('p.nameEn')} maxLength={200} />
+                <textarea dir="rtl" rows="2" value={x.description} onChange={setFeat(i, 'description')} placeholder={t('p.descAr')} aria-label={t('p.descAr')} maxLength={1000} />
+                <textarea dir="ltr" rows="2" value={x.description_en} onChange={setFeat(i, 'description_en')} placeholder={t('p.descEn')} aria-label={t('p.descEn')} maxLength={1000} />
+              </div>
+              <div className="feat-tools">
+                <button type="button" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t('qt.up')}>↑</button>
+                <button type="button" onClick={() => move(i, 1)} disabled={i === f.features.length - 1} aria-label={t('qt.down')}>↓</button>
+                <button type="button" className="danger" onClick={() => setF({ ...f, features: f.features.filter((_, j) => j !== i) })} aria-label={t('common.delete')}>✕</button>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <button type="button" onClick={() => setF({ ...f, features: [...f.features, { ...FEATURE }] })}>{t('p.addFeature')}</button>
         <label className="check"><input type="checkbox" checked={f.is_active} onChange={set('is_active')} />{t('p.active')}</label>
         {error && <div className="error">{error}</div>}
         <div className="actions">

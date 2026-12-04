@@ -776,7 +776,7 @@ test('distribution: manual by default; automatic round-robin skips unavailable p
 test('products and quotes: totals are computed on the server; acceptance updates the deal; visibility follows the deal', async () => {
   const { computeTotals } = await import('../src/routes/quotes.js');
   // 3 x 19.99 less 10% = 53.97 ; 1 x 100 = 100 ; subtotal 153.97 ; 5% discount 7.70 ; 14% tax on 146.27 = 20.48 ; total 166.75
-  assert.deepEqual(computeTotals([{ unit_price: 19.99, quantity: 3, discount_pct: 10 }, { unit_price: 100, quantity: 1, discount_pct: 0 }], 5, 14),
+  assert.deepEqual((({ groups, ...flat }) => flat)(computeTotals([{ unit_price: 19.99, quantity: 3, discount_pct: 10 }, { unit_price: 100, quantity: 1, discount_pct: 0 }], 5, 14)),
     { lines: [53.97, 100], subtotal: 153.97, discount_total: 7.7, tax_total: 20.48, total: 166.75 });
 
   const admin = await signup('u1');
@@ -954,4 +954,45 @@ test('quote template: sections are saved with unsafe HTML removed', async () => 
   assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { sections: [sections[1], { ...sections[1], id: 'f2' }] } })).status, 400);
   assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { sections: [sections[0]] } })).status, 400);
   assert.deepEqual((await api('GET', '/api/settings/quote-template', { token: await signup('qt2') })).body.sections, []);
+});
+
+test('bilingual products with features; quotes split one-time and yearly lines and freeze features when sent', async () => {
+  const token = await signup('bp1');
+  const stages = (await api('GET', '/api/pipeline', { token })).body.stages;
+  const lead = (await api('POST', '/api/leads', { token, body: { name: 'Peking', phone: '+201005550001', stage_id: stages[0].id } })).body;
+  const prod = (await api('POST', '/api/products', { token, body: { name: 'الحضور والانصراف', name_en: 'Attendance', description: 'وصف', description_en: 'Desc', unit_price: 50, billing: 'recurring',
+    features: [{ name: 'بصمة الوجه', name_en: 'Face check-in', description: 'تسجيل بالوجه', description_en: 'Check in by face' }] } })).body;
+  assert.equal((await api('POST', '/api/products', { token, body: { name: 'x', features: [{ description: 'no name' }] } })).status, 400);
+  const listed = (await api('GET', '/api/products?q=attend', { token })).body;
+  assert.deepEqual([listed.length, listed[0].name_en, listed[0].billing, listed[0].features[0].name_en], [1, 'Attendance', 'recurring', 'Face check-in']);
+
+  const items = [
+    { product_id: prod.id, description: 'Attendance', quantity: 40, unit_price: 50, unit: 'user', billing: 'recurring' },
+    { description: 'Setup and training', quantity: 1, unit_price: 3333.33, billing: 'one_time' },
+  ];
+  const made = await api('POST', '/api/quotes', { token, body: { lead_id: lead.id, lang: 'en', discount_pct: 10, tax_rate: 14, items } });
+  assert.equal(made.status, 201);
+  let q = (await api('GET', `/api/quotes/${made.body.id}`, { token })).body;
+  // yearly 2000 -> 1800 + 252 tax = 2052; one-time 3333.33 -> 3000.00 (333.33 off) + 420.00 tax = 3420.00; first year = both
+  assert.deepEqual([q.lang, q.subtotal, q.discount_total, q.tax_total, q.total], ['en', 5333.33, 533.33, 672, 5472]);
+  assert.deepEqual(q.items.map((i) => [i.billing, i.unit]), [['recurring', 'user'], ['one_time', null]]);
+  assert.deepEqual(q.product_features.map((p) => [p.name_en, p.features.length]), [['Attendance', 1]]);
+
+  // while it is a draft the features follow the product; once sent they stay as sent
+  const two = [{ name: 'بصمة الوجه', name_en: 'Face check-in' }, { name: 'تقارير', name_en: 'Reports' }];
+  await api('PATCH', `/api/products/${prod.id}`, { token, body: { name: 'الحضور والانصراف', name_en: 'Attendance', features: two } });
+  assert.equal((await api('GET', `/api/quotes/${made.body.id}`, { token })).body.product_features[0].features.length, 2);
+  assert.equal((await api('PATCH', `/api/quotes/${made.body.id}`, { token, body: { status: 'sent', discount_pct: 10, tax_rate: 14, items } })).status, 200);
+  await api('PATCH', `/api/products/${prod.id}`, { token, body: { name: 'الحضور والانصراف', name_en: 'Attendance', features: [] } });
+  q = (await api('GET', `/api/quotes/${made.body.id}`, { token })).body;
+  assert.deepEqual([q.lang, q.product_features[0].features.length], ['en', 2]);
+  // back to draft: live again (the product has no features now)
+  await api('PATCH', `/api/quotes/${made.body.id}`, { token, body: { status: 'draft', discount_pct: 10, tax_rate: 14, items } });
+  assert.deepEqual((await api('GET', `/api/quotes/${made.body.id}`, { token })).body.product_features, []);
+
+  // the template keeps both language versions, cleaned
+  const tpl = await api('PUT', '/api/settings/quote-template', { token, body: { sections: [
+    { id: 'terms', kind: 'text', title: 'الشروط', title_en: 'Terms', html: '<p>عربي</p>', html_en: '<p onclick="x()">English</p><script>1</script>' },
+    { id: 'pf', kind: 'product_features', title: 'خصائص المنتجات' }, { id: 'financial', kind: 'financial', title: 'المالي' }] } });
+  assert.deepEqual([tpl.status, tpl.body.sections[0].html_en, tpl.body.sections[0].title_en], [200, '<p>English</p>', 'Terms']);
 });

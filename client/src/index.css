@@ -329,3 +329,16 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 .int-body strong { display:block; } .int-body p { margin:2px 0 0; color:var(--muted); font-size:13px; line-height:1.6; }
 .int-foot { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:36px; }
 .badge.int-on { background:var(--brand-soft); color:var(--brand); } .badge.int-off, .badge.int-soon { background:var(--line-soft); color:var(--muted); border:1px solid var(--line); } .badge.int-locked { background:var(--saffron-soft); color:#8A5800; }
+
+/* Quote: billing groups, payment summary, product features; product editor feature rows */
+.quote-doc .doc-group { font-size:15px; margin:16px 0 8px; color:var(--doc-accent); }
+.quote-doc .doc-summary { width:auto; min-width:60%; margin-inline-start:auto; } .quote-doc .doc-summary td:not(:first-child), .quote-doc .doc-summary th:not(:first-child) { text-align:end; direction:ltr; font-variant-numeric:tabular-nums; }
+.quote-doc .doc-summary .grand-row td { font-weight:700; border-top:2px solid var(--doc-accent); border-bottom:0; }
+.quote-doc .doc-pf + .doc-pf { margin-top:8px; }
+.qt-lang { align-items:center; gap:10px; margin:6px 0 0; } .qt-lang > span { color:var(--muted); font-size:13px; }
+.feat-list { list-style:decimal; margin:8px 0; padding-inline-start:22px; display:grid; gap:8px; } .feat-list li { padding-inline-start:4px; }
+.feat-list li > * { vertical-align:top; } .feat-list li { display:list-item; }
+.feat-fields { display:grid; grid-template-columns:1fr 1fr; gap:6px; } .feat-fields input, .feat-fields textarea { margin:0; }
+.feat-tools { display:flex; gap:4px; margin-top:4px; justify-content:flex-end; }
+@media (max-width:640px) { .feat-fields { grid-template-columns:1fr; } }
+.items td select[aria-label] { min-width:124px; }

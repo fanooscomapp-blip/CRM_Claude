@@ -57,13 +57,15 @@ router.put('/settings/quote-template', requirePermission('settings.manage'), asy
     accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).default('#0E3A45'),
     logo: z.string().max(600000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'The logo must be a PNG, JPG or WebP image').nullable().default(null),
     sections: z.array(z.object({
-      id: z.string().regex(/^[a-z0-9-]{1,40}$/), kind: z.enum(['text', 'financial']), title: z.string().trim().max(120).default(''),
-      enabled: z.boolean().default(true), new_page: z.boolean().default(true), center: z.boolean().default(false), html: z.string().max(100000).default(''),
+      id: z.string().regex(/^[a-z0-9-]{1,40}$/), kind: z.enum(['text', 'financial', 'product_features']), title: z.string().trim().max(120).default(''), title_en: z.string().trim().max(120).default(''),
+      enabled: z.boolean().default(true), new_page: z.boolean().default(true), center: z.boolean().default(false),
+      html: z.string().max(100000).default(''), html_en: z.string().max(100000).default(''), // Arabic and English versions of the same section
     })).max(12),
   }).parse(req.body);
   if (b.sections.length && b.sections.filter((x) => x.kind === 'financial').length !== 1) throw new HttpError(400, 'The template needs exactly one financial section');
+  if (b.sections.filter((x) => x.kind === 'product_features').length > 1) throw new HttpError(400, 'The template can have one product features section');
   if (new Set(b.sections.map((x) => x.id)).size !== b.sections.length) throw new HttpError(400, 'Duplicate section');
-  const value = { ...b, sections: b.sections.map((x) => ({ ...x, html: cleanHtml(x.html) })) };
+  const value = { ...b, sections: b.sections.map((x) => ({ ...x, html: cleanHtml(x.html), html_en: cleanHtml(x.html_en) })) };
   await req.db((q) => q(
     `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'quote_template', $2)
      ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(value)]));
@@ -71,26 +73,33 @@ router.put('/settings/quote-template', requirePermission('settings.manage'), asy
 });
 
 // ---- Products ----
+const BILLING = z.enum(['recurring', 'one_time']);
+// Arabic (or the company's main language) is the primary text; the English fields are optional translations.
 const productSchema = z.object({
-  name: z.string().trim().min(1).max(200), sku: text(60), description: text(1000),
-  unit_price: z.coerce.number().min(0).max(1e11).default(0), is_active: z.boolean().default(true),
+  name: z.string().trim().min(1).max(200), name_en: text(200), sku: text(60), description: text(1000), description_en: text(1000),
+  unit_price: z.coerce.number().min(0).max(1e11).default(0), is_active: z.boolean().default(true), billing: BILLING.default('recurring'),
+  features: z.array(z.object({
+    name: z.string().trim().max(200).default(''), name_en: z.string().trim().max(200).default(''),
+    description: z.string().trim().max(1000).default(''), description_en: z.string().trim().max(1000).default(''),
+  }).refine((f) => f.name || f.name_en, 'A feature needs a name')).max(60).default([]),
 });
+const PRODUCT_COLS = 'id, name, name_en, sku, description, description_en, unit_price::float AS unit_price, is_active, billing, features';
 
 router.get('/products', async (req, res) => {
   const f = z.object({ q: z.string().trim().max(80).optional(), active: z.enum(['1']).optional() }).parse(req.query);
   const { rows } = await req.db((q) => q(
-    `SELECT id, name, sku, description, unit_price::float AS unit_price, is_active FROM products
-      WHERE ($1::text IS NULL OR name ILIKE '%' || $1 || '%' OR sku ILIKE '%' || $1 || '%') AND ($2::boolean IS NOT TRUE OR is_active)
+    `SELECT ${PRODUCT_COLS} FROM products
+      WHERE ($1::text IS NULL OR name ILIKE '%' || $1 || '%' OR name_en ILIKE '%' || $1 || '%' OR sku ILIKE '%' || $1 || '%') AND ($2::boolean IS NOT TRUE OR is_active)
       ORDER BY name LIMIT 1000`, [f.q || null, f.active === '1']));
   res.json(rows);
 });
 
 const saveProduct = async (req, id) => {
   const b = productSchema.parse(req.body);
-  const vals = [b.name, b.sku || null, b.description || null, b.unit_price, b.is_active];
+  const vals = [b.name, b.sku || null, b.description || null, b.unit_price, b.is_active, b.name_en || null, b.description_en || null, b.billing, JSON.stringify(b.features)];
   const { rows } = await req.db((q) => (id
-    ? q('UPDATE products SET name = $1, sku = $2, description = $3, unit_price = $4, is_active = $5 WHERE id = $6 RETURNING id', [...vals, id])
-    : q('INSERT INTO products (name, sku, description, unit_price, is_active, tenant_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [...vals, req.user.tenant_id])));
+    ? q('UPDATE products SET name = $1, sku = $2, description = $3, unit_price = $4, is_active = $5, name_en = $6, description_en = $7, billing = $8, features = $9 WHERE id = $10 RETURNING id', [...vals, id])
+    : q('INSERT INTO products (name, sku, description, unit_price, is_active, name_en, description_en, billing, features, tenant_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id', [...vals, req.user.tenant_id])));
   if (!rows[0]) throw notFound();
   return rows[0];
 };
@@ -104,7 +113,7 @@ router.delete('/products/:id', requirePermission('products.manage'), async (req,
 
 // ---- Quotes ----
 const quoteSchema = z.object({
-  status: z.enum(['draft', 'sent', 'accepted', 'rejected']).default('draft'),
+  status: z.enum(['draft', 'sent', 'accepted', 'rejected']).default('draft'), lang: z.enum(['ar', 'en']).optional(),
   issue_date: day.optional(), valid_until: day.nullish(),
   currency: z.string().trim().min(1).max(8).optional(),
   discount_pct: z.coerce.number().min(0).max(100).default(0),
@@ -114,21 +123,31 @@ const quoteSchema = z.object({
     product_id: uuid.nullish(), description: z.string().trim().min(1).max(500),
     quantity: z.coerce.number().positive().max(1e9), unit_price: z.coerce.number().min(0).max(1e11),
     discount_pct: z.coerce.number().min(0).max(100).default(0),
+    billing: BILLING.default('recurring'), unit: text(40), // one-time fee or yearly subscription; the unit is free text (user, branch, month...)
   })).min(1).max(200),
 });
 
 // All money maths happens here, in whole cents, so the stored totals never depend on the browser.
 const cents = (n) => Math.round(n * 100);
+// Lines fall into two groups, one-time fees and the yearly subscription. Discount and tax are worked out per group so
+// each group's column adds up on its own; the quote total is the first year (both groups), renewal is the subscription alone.
 export function computeTotals(items, discountPct, taxRate) {
   const lines = items.map((it) => Math.round(cents(it.unit_price) * it.quantity * (1 - it.discount_pct / 100)));
-  const subtotal = lines.reduce((a, b) => a + b, 0);
-  const discount = Math.round(subtotal * discountPct / 100);
-  const tax = Math.round((subtotal - discount) * taxRate / 100);
-  return { lines: lines.map((c) => c / 100), subtotal: subtotal / 100, discount_total: discount / 100, tax_total: tax / 100, total: (subtotal - discount + tax) / 100 };
+  const group = (billing) => {
+    const subtotal = lines.reduce((a, c, i) => a + ((items[i].billing || 'recurring') === billing ? c : 0), 0);
+    const discount = Math.round(subtotal * discountPct / 100);
+    const tax = Math.round((subtotal - discount) * taxRate / 100);
+    return { subtotal, discount, tax, total: subtotal - discount + tax };
+  };
+  const g = { one_time: group('one_time'), recurring: group('recurring') };
+  const sum = (k) => (g.one_time[k] + g.recurring[k]) / 100;
+  const money = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v / 100]));
+  return { lines: lines.map((c) => c / 100), subtotal: sum('subtotal'), discount_total: sum('discount'), tax_total: sum('tax'), total: sum('total'),
+    groups: { one_time: money(g.one_time), recurring: money(g.recurring) } };
 }
 
 const QUOTE_COLS = `qt.id, qt.lead_id, qt.seq, qt.status, to_char(qt.issue_date, 'YYYY-MM-DD') AS issue_date, to_char(qt.valid_until, 'YYYY-MM-DD') AS valid_until,
-  qt.currency, qt.discount_pct::float AS discount_pct, qt.tax_rate::float AS tax_rate, qt.notes,
+  qt.currency, qt.lang, qt.discount_pct::float AS discount_pct, qt.tax_rate::float AS tax_rate, qt.notes,
   qt.subtotal::float AS subtotal, qt.discount_total::float AS discount_total, qt.tax_total::float AS tax_total, qt.total::float AS total, qt.created_at,
   c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, co.name AS company_name, l.name AS lead_title, u.name AS created_by_name`;
 const QUOTE_FROM = `quotes qt JOIN leads l ON l.id = qt.lead_id JOIN contacts c ON c.id = l.contact_id
@@ -146,12 +165,25 @@ router.get('/quotes', async (req, res) => {
   res.json(rows);
 });
 
+// The features of each product on the quote, in line order, each product once.
+const liveFeatures = async (q, quoteId) => (await q(
+  `SELECT p.id AS product_id, p.name, p.name_en, p.features FROM products p
+     JOIN (SELECT product_id, min(position) AS pos FROM quote_items WHERE quote_id = $1 AND product_id IS NOT NULL GROUP BY product_id) i ON i.product_id = p.id
+    WHERE jsonb_array_length(p.features) > 0 ORDER BY i.pos`, [quoteId])).rows;
+const freeze = async (q, quoteId, status) => {
+  if (status === 'draft') return q('UPDATE quotes SET snapshot = NULL WHERE id = $1', [quoteId]);
+  return q('UPDATE quotes SET snapshot = $2 WHERE id = $1 AND snapshot IS NULL', [quoteId, JSON.stringify({ product_features: await liveFeatures(q, quoteId) })]);
+};
+
 const loadQuote = async (q, req, id) => {
   const quote = (await q(`SELECT ${QUOTE_COLS} FROM ${QUOTE_FROM} WHERE qt.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
   if (!quote) throw notFound();
   quote.items = (await q(
-    `SELECT id, product_id, description, quantity::float AS quantity, unit_price::float AS unit_price, discount_pct::float AS discount_pct, line_total::float AS line_total
+    `SELECT id, product_id, description, quantity::float AS quantity, unit_price::float AS unit_price, discount_pct::float AS discount_pct, line_total::float AS line_total, billing, unit
        FROM quote_items WHERE quote_id = $1 ORDER BY position`, [id])).rows;
+  // A draft shows the products' features as they are now; once sent, the quote keeps the ones it went out with.
+  const frozen = (await q('SELECT snapshot FROM quotes WHERE id = $1', [id])).rows[0].snapshot;
+  quote.product_features = frozen?.product_features || await liveFeatures(q, id);
   return quote;
 };
 
@@ -164,9 +196,9 @@ const writeItems = async (q, req, quoteId, items, lines) => {
   await q('DELETE FROM quote_items WHERE quote_id = $1', [quoteId]);
   for (const [i, it] of items.entries()) {
     await q(
-      `INSERT INTO quote_items (tenant_id, quote_id, product_id, description, quantity, unit_price, discount_pct, line_total, position)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [req.user.tenant_id, quoteId, it.product_id || null, it.description, it.quantity, it.unit_price, it.discount_pct, lines[i], i]);
+      `INSERT INTO quote_items (tenant_id, quote_id, product_id, description, quantity, unit_price, discount_pct, line_total, position, billing, unit)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [req.user.tenant_id, quoteId, it.product_id || null, it.description, it.quantity, it.unit_price, it.discount_pct, lines[i], i, it.billing, it.unit || null]);
   }
 };
 
@@ -188,11 +220,12 @@ router.post('/quotes', requirePermission('leads.edit'), async (req, res) => {
       // One number at a time per company, so two people saving together cannot get the same quote number.
       await q('SELECT pg_advisory_xact_lock(hashtext($1))', [`quote-seq-${req.user.tenant_id}`]);
       const quote = (await q(
-        `INSERT INTO quotes (tenant_id, lead_id, seq, status, issue_date, valid_until, currency, discount_pct, tax_rate, notes, subtotal, discount_total, tax_total, total, created_by)
-         VALUES ($1,$2,(SELECT COALESCE(max(seq), 0) + 1 FROM quotes),$3,COALESCE($4::date, CURRENT_DATE),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id, seq`,
+        `INSERT INTO quotes (tenant_id, lead_id, seq, status, issue_date, valid_until, currency, discount_pct, tax_rate, notes, subtotal, discount_total, tax_total, total, created_by, lang)
+         VALUES ($1,$2,(SELECT COALESCE(max(seq), 0) + 1 FROM quotes),$3,COALESCE($4::date, CURRENT_DATE),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id, seq`,
         [req.user.tenant_id, b.lead_id, b.status, b.issue_date || null, b.valid_until || null, b.currency || company.currency, b.discount_pct, taxRate,
-          b.notes ?? (company.quote_terms || null), t.subtotal, t.discount_total, t.tax_total, t.total, req.user.id])).rows[0];
+          b.notes ?? (company.quote_terms || null), t.subtotal, t.discount_total, t.tax_total, t.total, req.user.id, b.lang || 'ar'])).rows[0];
       await writeItems(q, req, quote.id, b.items, t.lines);
+      await freeze(q, quote.id, b.status);
       await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'quote_created',$4)", [req.user.tenant_id, b.lead_id, req.user.id, `#${quote.seq}`]);
       if (b.status === 'accepted') await onAccepted(q, req, b.lead_id, quote.seq, t.total);
       return quote;
@@ -214,11 +247,12 @@ router.patch('/quotes/:id', requirePermission('leads.edit'), async (req, res) =>
       const t = computeTotals(b.items, b.discount_pct, taxRate);
       await q(
         `UPDATE quotes SET status = $2, issue_date = COALESCE($3::date, issue_date), valid_until = $4, currency = COALESCE($5, currency),
-                discount_pct = $6, tax_rate = $7, notes = $8, subtotal = $9, discount_total = $10, tax_total = $11, total = $12, updated_at = now()
+                discount_pct = $6, tax_rate = $7, notes = $8, subtotal = $9, discount_total = $10, tax_total = $11, total = $12, lang = COALESCE($13, lang), updated_at = now()
           WHERE id = $1`,
         [id, b.status, b.issue_date || null, b.valid_until || null, b.currency || null, b.discount_pct, taxRate, b.notes || null,
-          t.subtotal, t.discount_total, t.tax_total, t.total]);
+          t.subtotal, t.discount_total, t.tax_total, t.total, b.lang || null]);
       await writeItems(q, req, id, b.items, t.lines);
+      await freeze(q, id, b.status);
       if (b.status === 'accepted' && cur.status !== 'accepted') await onAccepted(q, req, cur.lead_id, cur.seq, t.total);
     });
     res.json({ id });

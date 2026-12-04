@@ -159,6 +159,12 @@ const DICT = {
     'int.whatsapp': 'واتساب بيزنس', 'int.whatsapp.d': 'استقبل رسائل العملاء ورُدّ عليها من صندوق الوارد.', 'int.ai': 'مساعد الذكاء الاصطناعي (Claude)', 'int.ai.d': 'يقيّم المحادثة ويقترح الرد ليراجعه الموظف.',
     'int.fbleads': 'إعلانات فيسبوك (Lead Ads)', 'int.fbleads.d': 'العملاء من نماذج إعلانات فيسبوك يدخلون تلقائياً.', 'int.instagram': 'إنستغرام', 'int.instagram.d': 'رسائل ونماذج إنستغرام كمصدر للعملاء.',
     'int.tiktok': 'تيك توك', 'int.tiktok.d': 'العملاء من نماذج إعلانات تيك توك.', 'int.email': 'البريد الإلكتروني', 'int.email.d': 'اربط Outlook أو Gmail لمتابعة المراسلات مع العميل.', 'int.api': 'أنظمة أخرى (API و Webhooks)', 'int.api.d': 'اربط موقعك أو أي نظام خارجي لإرسال العملاء واستقبال الأحداث.',
+    'q.lang': 'لغة العرض', 'q.lang.ar': 'العربية', 'q.lang.en': 'English', 'q.billing': 'النوع', 'q.recurring': 'اشتراك سنوي', 'q.one_time': 'مرة واحدة', 'q.unit': 'الوحدة', 'q.unitHint': 'موظف، فرع…',
+    'q.group.one_time': 'رسوم تُدفع مرة واحدة', 'q.group.recurring': 'الاشتراك السنوي', 'q.firstYear': 'السنة الأولى', 'q.renewal': 'التجديد السنوي', 'q.summary': 'ملخص الدفع',
+    'q.featuresOf': 'خصائص', 'q.feature': 'الخاصية', 'q.featureDesc': 'الوصف',
+    'p.nameAr': 'الاسم بالعربية', 'p.nameEn': 'الاسم بالإنجليزية', 'p.descAr': 'الوصف بالعربية', 'p.descEn': 'الوصف بالإنجليزية', 'p.billing': 'نوع التسعير الافتراضي', 'p.features': 'خصائص المنتج',
+    'p.featuresHelp': 'تظهر تلقائياً في عرض السعر عند إضافة هذا المنتج، بلغة العرض.', 'p.addFeature': 'إضافة خاصية', 'p.noFeatures': 'لا توجد خصائص بعد.',
+    'qt.editLang': 'لغة التحرير', 'qt.pfHelp': 'هنا تظهر تلقائياً خصائص كل منتج موجود في العرض. ما تكتبه في المحرر يظهر فوقها كمقدمة.', 'qt.translate': 'لم تُكتب النسخة الإنجليزية لهذا القسم بعد؛ سيُستخدم النص العربي إلى أن تكتبها.',
     'es.button': 'ربط حساب واتساب للأعمال', 'es.state': 'انتهت صلاحية محاولة الربط. اضغط زر الربط من جديد.', 'es.help': 'ينقلك إلى صفحة ميتا لتسجيل الدخول واختيار الرقم ثم يعيدك إلى هنا. إذا كان الرقم يعمل على تطبيق واتساب بيزنس يبقى التطبيق يعمل مع النظام.',
     'es.notReady': 'الربط بزر واحد غير مفعّل بعد من إدارة المنصة.', 'es.cancelled': 'تم إلغاء الربط قبل اكتماله.', 'es.blocked': 'تعذّر تحميل نافذة ميتا. عطّل مانع الإعلانات لهذه الصفحة وحاول مرة أخرى.',
     'es.noSession': 'اكتمل تسجيل الدخول لكن لم تصل بيانات الحساب من ميتا. حاول مرة أخرى.', 'es.connecting': 'جارٍ إتمام الربط…',
@@ -340,6 +346,12 @@ const DICT = {
     'int.whatsapp': 'WhatsApp Business', 'int.whatsapp.d': 'Receive customer messages and reply from the inbox.', 'int.ai': 'AI assistant (Claude)', 'int.ai.d': 'Assesses a conversation and drafts a reply for your agent to review.',
     'int.fbleads': 'Facebook Lead Ads', 'int.fbleads.d': 'Leads from Facebook ad forms arrive automatically.', 'int.instagram': 'Instagram', 'int.instagram.d': 'Instagram messages and forms as a lead source.',
     'int.tiktok': 'TikTok', 'int.tiktok.d': 'Leads from TikTok ad forms.', 'int.email': 'Email', 'int.email.d': 'Connect Outlook or Gmail to keep customer email with the deal.', 'int.api': 'Other systems (API and webhooks)', 'int.api.d': 'Connect your website or any outside system to send leads and receive events.',
+    'q.lang': 'Quote language', 'q.lang.ar': 'العربية', 'q.lang.en': 'English', 'q.billing': 'Type', 'q.recurring': 'Yearly subscription', 'q.one_time': 'One-time', 'q.unit': 'Unit', 'q.unitHint': 'user, branch…',
+    'q.group.one_time': 'One-time fees', 'q.group.recurring': 'Yearly subscription', 'q.firstYear': 'First year', 'q.renewal': 'Yearly renewal', 'q.summary': 'Payment summary',
+    'q.featuresOf': 'Features of', 'q.feature': 'Feature', 'q.featureDesc': 'Description',
+    'p.nameAr': 'Name in Arabic', 'p.nameEn': 'Name in English', 'p.descAr': 'Description in Arabic', 'p.descEn': 'Description in English', 'p.billing': 'Default pricing type', 'p.features': 'Product features',
+    'p.featuresHelp': 'Shown automatically on a quote when this product is added, in the language of the quote.', 'p.addFeature': 'Add a feature', 'p.noFeatures': 'No features yet.',
+    'qt.editLang': 'Editing language', 'qt.pfHelp': 'The features of each product on the quote appear here automatically. What you write in the editor appears above them as an introduction.', 'qt.translate': 'This section has no English version yet; the Arabic text is used until you write one.',
     'es.button': 'Connect a WhatsApp Business account', 'es.state': 'This connection attempt expired. Press the connect button again.', 'es.help': 'Takes you to Meta to sign in and choose the number, then brings you back here. A number that runs on the WhatsApp Business app keeps working there alongside the CRM.',
     'es.notReady': 'One-click connection has not been enabled by the platform admin yet.', 'es.cancelled': 'The connection was cancelled before it finished.', 'es.blocked': 'Could not load the Meta window. Turn off your ad blocker for this page and try again.',
     'es.noSession': 'Sign-in finished but Meta did not send the account details. Please try again.', 'es.connecting': 'Finishing the connection…',
@@ -375,6 +387,8 @@ apply();
 export const getLang = () => lang;
 export const setLang = (l) => { lang = l; try { localStorage.setItem(KEY, l); } catch { /* ignore */ } apply(); };
 export const t = (key) => DICT[lang][key] ?? DICT.en[key] ?? key;
+// A translator for a fixed language, for documents written in a language other than the screen's (an English quote on an Arabic screen).
+export const tl = (l) => (key) => DICT[l]?.[key] ?? DICT.en[key] ?? key;
 // Server errors arrive as English sentences; show a translation when we have one.
 export const errorText = (msg) => DICT[lang][`err.${msg}`] ?? ((lang === 'en' || /^(WhatsApp|Email failed)/.test(msg || '')) && msg ? msg : DICT[lang]['err.generic']);
 export const roleLabel = (name) => DICT[lang][`role.${name}`] ?? name;
