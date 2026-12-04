@@ -1,0 +1,12 @@
+/* TalentLink CRM brand colours */
+:root {
+  --tl-lagoon: #1F8A84;
+  --tl-lagoon-deep: #1A7D77;
+  --tl-ink: #17313A;
+  --tl-honey: #F2A63B;
+  --tl-mint: #BFE5DD;
+  --tl-honey-soft: #FDEFD3;
+  --tl-mist: #F2F8F6;
+  --tl-lagoon-light: #2FB3A6; /* the mark on dark backgrounds */
+  --tl-mint-text: #7FD9CD;    /* "CRM" on dark backgrounds */
+}
