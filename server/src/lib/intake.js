@@ -38,11 +38,14 @@ export async function addIntake(tenantId, m) {
 export const CHANNEL_SOURCE = { email: 'email', facebook_comment: 'facebook', facebook_lead: 'facebook', instagram_comment: 'instagram', instagram_lead: 'instagram', api: 'website' };
 
 // Keeps the files that came with a message. Names from the sender are only labels: the stored path is random.
+// Programs, scripts, installers and shortcuts are never kept: a sales inbox has no use for them and they are how malware travels.
+const RISKY = /\.(exe|msi|msix|bat|cmd|com|scr|pif|cpl|js|jse|vbs|vbe|wsf|wsh|ps1|psm1|hta|jar|lnk|reg|dll|sys|iso|img|vhd|apk|app|dmg|pkg|sh|bash|py|php|html?|svg|xhtml|docm|xlsm|pptm|dotm|xlam)$/i;
 const MAX_FILES = 10; const MAX_FILE_BYTES = 15 * 1024 * 1024;
 export async function saveIntakeFiles(tenantId, itemId, files) {
   let saved = 0;
   for (const f of files.slice(0, MAX_FILES)) {
     if (!Buffer.isBuffer(f.content) || !f.content.length || f.content.length > MAX_FILE_BYTES) continue;
+    if (RISKY.test(f.filename || '')) { console.warn(`intake: refused attachment type ${String(f.filename).split('.').pop().toLowerCase()}`); continue; }
     const rel = path.join(tenantId, crypto.randomUUID());
     await fs.promises.mkdir(path.join(MEDIA_DIR, tenantId), { recursive: true });
     await fs.promises.writeFile(path.join(MEDIA_DIR, rel), f.content);

@@ -1020,7 +1020,8 @@ test('review queue: forwarded email becomes an item, repeats merge, and it conve
   await assert.rejects(send('someone@in.crm.test', 'x', 'x'), /No such address|550/);
 
   await send(mine.address, 'Re: Price request', 'Our branches list is attached.', { messageId: '<m4@client.test>',
-    attachments: [{ filename: '../فروعنا.pdf', content: Buffer.from('%PDF-1.4 fake'), contentType: 'application/pdf' }, { filename: 'logo.png', content: Buffer.from('png'), cid: 'logo@sig' }],
+    attachments: [{ filename: '../فروعنا.pdf', content: Buffer.from('%PDF-1.4 fake'), contentType: 'application/pdf' }, { filename: 'logo.png', content: Buffer.from('png'), cid: 'logo@sig' },
+      { filename: 'invoice.pdf.exe', content: Buffer.from('MZ') }, { filename: 'offer.HTML', content: Buffer.from('<script>1</script>') }, { filename: 'prices.xlsm', content: Buffer.from('x') }],
     html: '<p>Our branches list is attached.</p><img src="cid:logo@sig">' });
   let list = (await api('GET', '/api/intake', { token })).body;
   assert.deepEqual([list.waiting, list.items.length], [1, 1]);
