@@ -7,6 +7,8 @@ import QuoteDoc from './QuoteDoc.jsx';
 
 const STATUSES = ['draft', 'sent', 'accepted', 'rejected'];
 const num = (v) => Number(v) || 0;
+// A unit is a word; a bare number in that box is a slip and is not kept.
+const unitWord = (u) => { const v = (u || '').trim(); return v && !/^[\d.,\s]+$/.test(v) ? v : null; };
 const blank = () => ({ product_id: '', description: '', quantity: 1, unit: '', unit_price: 0, discount_pct: 0, billing: 'recurring' });
 
 export default function QuoteModal({ quote, can, onClose, onSaved }) {
@@ -55,7 +57,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
     e?.preventDefault();
     setBusy(true); setError('');
     const body = { status: q.status, lang: q.lang, issue_date: q.issue_date, valid_until: q.valid_until || null, currency: q.currency, discount_pct: num(q.discount_pct), tax_rate: num(q.tax_rate), notes: q.notes || null,
-      items: q.items.filter((it) => it.description.trim()).map((it) => ({ product_id: it.product_id || null, description: it.description, quantity: num(it.quantity), unit_price: num(it.unit_price), discount_pct: num(it.discount_pct), billing: it.billing || 'recurring', unit: it.unit || null })) };
+      items: q.items.filter((it) => it.description.trim()).map((it) => ({ product_id: it.product_id || null, description: it.description, quantity: num(it.quantity), unit_price: num(it.unit_price), discount_pct: num(it.discount_pct), billing: it.billing || 'recurring', unit: unitWord(it.unit) })) };
     try {
       if (isNew) await api('/quotes', { method: 'POST', body: { ...body, lead_id: q.lead_id } });
       else await api(`/quotes/${quote.id}`, { method: 'PATCH', body });
@@ -80,6 +82,8 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
             <label className="narrow-field">{t('q.currency')}<input dir="ltr" value={q.currency} onChange={set('currency')} maxLength={8} required /></label>
             <label className="narrow-field">{t('q.lang')}<select value={q.lang || 'ar'} onChange={(e) => setLangTo(e.target.value)}><option value="ar">{t('q.lang.ar')}</option><option value="en">{t('q.lang.en')}</option></select></label>
           </div>
+          {/* The unit is a word that names what is being counted (user, branch...), never a number. */}
+          <datalist id="quote-units">{t('q.units').split(',').map((u) => <option key={u} value={u} />)}</datalist>
           <div className="table-wrap">
             <table className="items">
               <thead><tr><th>{t('q.item')}</th><th>{t('q.billing')}</th><th>{t('q.qty')}</th><th>{t('q.unit')}</th><th>{t('q.price')}</th><th>{t('q.disc')}</th><th>{t('q.lineTotal')}</th><th /></tr></thead>
@@ -97,7 +101,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
                     </td>
                     <td><select value={it.billing || 'recurring'} onChange={(e) => setItem(i, { billing: e.target.value })} aria-label={t('q.billing')}><option value="recurring">{t('q.recurring')}</option><option value="one_time">{t('q.one_time')}</option></select></td>
                     <td><input type="number" min="0.01" step="0.01" dir="ltr" value={it.quantity} onChange={(e) => setItem(i, { quantity: e.target.value })} aria-label={t('q.qty')} /></td>
-                    <td><input value={it.unit || ''} onChange={(e) => setItem(i, { unit: e.target.value })} placeholder={t('q.unitHint')} maxLength={40} aria-label={t('q.unit')} /></td>
+                    <td><input list="quote-units" value={it.unit || ''} onChange={(e) => setItem(i, { unit: e.target.value })} placeholder={t('q.unitHint')} maxLength={40} aria-label={t('q.unit')} /></td>
                     <td><input type="number" min="0" step="0.01" dir="ltr" value={it.unit_price} onChange={(e) => setItem(i, { unit_price: e.target.value })} aria-label={t('q.price')} /></td>
                     <td><input type="number" min="0" max="100" step="0.01" dir="ltr" value={it.discount_pct} onChange={(e) => setItem(i, { discount_pct: e.target.value })} aria-label={t('q.disc')} /></td>
                     <td className="num line-total">{money2(totals.lines[i])}</td>

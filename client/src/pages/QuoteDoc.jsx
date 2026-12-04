@@ -11,7 +11,7 @@ function ItemsTable({ q, totals, rows, T }) {
         {rows.map((i, n) => {
           const it = q.items[i];
           return (
-            <tr key={i}><td>{n + 1}</td><td>{it.description}</td><td>{num(it.quantity)}{it.unit ? ` ${it.unit}` : ''}</td><td>{money2(it.unit_price)}</td>
+            <tr key={i}><td>{n + 1}</td><td>{it.description}</td><td>{num(it.quantity)}{it.unit && !/^[\d.,\s]+$/.test(it.unit) ? ` ${it.unit}` : ''}</td><td>{money2(it.unit_price)}</td>
               <td>{num(it.discount_pct) ? `${num(it.discount_pct)}%` : ''}</td><td>{money2(totals.lines[i])}</td></tr>
           );
         })}
