@@ -346,6 +346,7 @@ export default function PlatformPage() {
                             <option value="">{t('plat.noPlan')}</option>
                             {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                           </select>
+                          {c.requested_plan_id && <div className="plan-ask">{t('plat.asks')} <strong>{plans.find((p) => p.id === c.requested_plan_id)?.name || '—'}</strong> ({t(c.requested_cycle === 'yearly' ? 'land.yearly' : 'land.monthly')})</div>}
                         </td>
                         <td><Usage used={c.users} max={c.max_users} /></td>
                         <td><Usage used={c.leads} max={c.max_leads} /></td>

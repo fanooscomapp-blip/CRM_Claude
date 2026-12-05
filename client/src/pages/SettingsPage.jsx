@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import SubscriptionPanel from './SubscriptionPanel.jsx';
 import { api } from '../lib/api.js';
 import { t, SOURCES, sourceLabel, getLang } from '../lib/i18n.js';
 import { startSignup, signupRedirectUri, takeSignupReturn } from '../lib/facebook.js';
@@ -583,7 +584,7 @@ function CompanyCard() {
   );
 }
 
-export default function SettingsPage({ can }) {
+export default function SettingsPage({ can, startTab }) {
   const [fields, setFields] = useState([]);
   const [form, setForm] = useState({ entity: 'lead', label: '', type: 'text', options: '' });
   const [error, setError] = useState('');
@@ -603,12 +604,13 @@ export default function SettingsPage({ can }) {
 
   const tabs = [
     ['integrations', true],
+    ['subscription', can('settings.manage')],
     ['company', can('settings.manage')],
     ['quoteTemplate', can('settings.manage')],
     ['distribution', can('settings.manage')],
     ['fields', can('settings.manage')],
   ].filter(([, ok]) => ok).map(([k]) => k);
-  const [tab, setTab] = useState('integrations');
+  const [tab, setTab] = useState(tabs.includes(startTab) ? startTab : 'integrations');
 
   return (
     <div className="page">
@@ -619,6 +621,7 @@ export default function SettingsPage({ can }) {
       )}
       {error && <div className="error">{error}</div>}
       {tab === 'integrations' && <Integrations can={can} />}
+      {tab === 'subscription' && <SubscriptionPanel />}
       {tab === 'distribution' && <DistributionCard can={can} />}
       {tab === 'company' && <CompanyCard />}
       {tab === 'quoteTemplate' && <QuoteTemplateCard />}

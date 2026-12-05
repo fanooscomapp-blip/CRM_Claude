@@ -1359,3 +1359,41 @@ test('signup asks "are you a person" once the platform sets the keys', async () 
   }
   assert.equal((await register('capoff')).status, 201);
 });
+
+test('a company sees its subscription and asks for another plan, even after it ended', async () => {
+  const { outbox } = await import('../src/lib/mailer.js');
+  const mk = (name, extra) => api('POST', '/api/platform/plans', { token: platformToken, body: { name, max_users: 3, max_leads: 100, features: { whatsapp: true, meta: false }, is_public: true, trial_days: 7, prices: { default: { currency: 'USD', monthly: 10, yearly: 100 } }, ...extra } });
+  const small = (await mk(`Small ${uniq}`)).body; const big = (await mk(`Big ${uniq}`, { max_users: 50 })).body;
+  const hidden = (await mk(`Private ${uniq}`, { is_public: false })).body;
+  const token = await signup('subv');
+  const tid = await tenantIdOf('subv');
+  await api('PATCH', `/api/platform/tenants/${tid}`, { token: platformToken, body: { plan_id: small.id, trial_ends_at: new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10) } });
+
+  const view = (await api('GET', '/api/subscription', { token })).body;
+  assert.deepEqual([view.plan.name, view.plan.max_users, view.usage.users, view.expired, view.can_request, view.request], [`Small ${uniq}`, 3, 1, false, true, null]);
+  assert.ok(view.plans.some((p) => p.id === big.id) && !view.plans.some((p) => p.id === hidden.id));
+
+  // asking: only public plans, and the platform admins hear about it
+  assert.equal((await api('POST', '/api/subscription/request', { token, body: { plan_id: hidden.id, cycle: 'monthly' } })).status, 400);
+  const before = outbox.length;
+  const asked = await api('POST', '/api/subscription/request', { token, body: { plan_id: big.id, cycle: 'yearly' } });
+  assert.deepEqual([asked.status, asked.body.plan_id, asked.body.cycle], [201, big.id, 'yearly']);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.ok(outbox.slice(before).some((m) => m.to === adminEmail && m.subject.includes(`Big ${uniq}`)));
+  assert.equal((await api('GET', '/api/subscription', { token })).body.request.plan_id, big.id);
+  const row = (await api('GET', '/api/platform/tenants', { token: platformToken })).body.find((c) => c.id === tid);
+  assert.deepEqual([row.requested_plan_id, row.requested_cycle], [big.id, 'yearly']);
+
+  // the period ends: everything else closes, the subscription page stays, and asking still works
+  await pool.query("UPDATE tenants SET trial_ends_at = now() - interval '1 day' WHERE id = $1", [tid]);
+  assert.equal((await api('GET', '/api/leads', { token })).status, 402);
+  assert.equal((await api('GET', '/api/subscription', { token })).body.expired, true);
+  assert.equal((await api('POST', '/api/subscription/request', { token, body: { plan_id: big.id, cycle: 'monthly' } })).status, 201);
+  assert.equal((await api('GET', '/api/subscription/anything', { token })).status, 404);
+
+  // the admin activates it: the request is answered and the company is back in
+  await api('PATCH', `/api/platform/tenants/${tid}`, { token: platformToken, body: { plan_id: big.id, paid_until: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10) } });
+  const after = (await api('GET', '/api/subscription', { token })).body;
+  assert.deepEqual([after.plan.name, after.request, after.expired], [`Big ${uniq}`, null, false]);
+  assert.equal((await api('GET', '/api/leads', { token })).status, 200);
+});

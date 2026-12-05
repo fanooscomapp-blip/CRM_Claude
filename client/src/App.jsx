@@ -18,6 +18,7 @@ import NotificationsBell from './pages/NotificationsBell.jsx';
 import LegalPage from './pages/LegalPage.jsx';
 import IntakePage from './pages/IntakePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
+import SubscriptionPanel from './pages/SubscriptionPanel.jsx';
 import Logo from './lib/Logo.jsx';
 import { hasSignupReturn } from './lib/facebook.js';
 
@@ -41,6 +42,7 @@ export default function App() {
   // Open (or start) the WhatsApp conversation with a contact from anywhere in the app.
   const openChat = async (contactId) => { const r = await api('/conversations', { method: 'POST', body: { contact_id: contactId } }); setChatId(r.id); setTab('inbox'); };
 
+  const [settingsStart, setSettingsStart] = useState('integrations'); // which settings tab opens (the trial bar opens the subscription)
   const [expired, setExpired] = useState(false);   // the company's trial or paid period ended
   const [entry, setEntry] = useState(null);         // visitor left the public page for sign-in or sign-up: { start, plan, country }
   const loadMe = () => api('/auth/me').then((u) => { setExpired(false); setUser(u); }).catch((err) => { if (err.status === 402) setExpired(true); else setToken(null); }).finally(() => setLoading(false));
@@ -66,13 +68,17 @@ export default function App() {
   if (loading) return <div className="center muted">{t('app.loading')}</div>;
   if (expired && !resetToken) {
     return (
-      <div className="center">
-        <div className="card auth">
+      <div className="expired-page" key={lang}>
+        <div className="card">
           <h1>{t('sub.expiredTitle')}</h1>
           <p>{t('sub.expiredBody')}</p>
-          <button className="primary" onClick={() => { setLoading(true); loadMe(); }}>{t('sub.retry')}</button>
-          <button className="link" onClick={() => { setToken(null); setExpired(false); }}>{t('app.logout')}</button>
+          <div className="actions">
+            <button className="primary" onClick={() => { setLoading(true); loadMe(); }}>{t('sub.retry')}</button>
+            {langButton}
+            <button className="link" onClick={() => { setToken(null); setExpired(false); }}>{t('app.logout')}</button>
+          </div>
         </div>
+        <SubscriptionPanel />
       </div>
     );
   }
@@ -101,7 +107,7 @@ export default function App() {
     quotes: <QuotesPage user={user} can={can} />,
     tasks: <TasksPage user={user} can={can} />,
     team: <TeamPage user={user} can={can} />,
-    settings: <SettingsPage user={user} can={can} />,
+    settings: <SettingsPage key={settingsStart} startTab={settingsStart} user={user} can={can} />,
   };
   return (
     <div className="shell" key={lang}>
@@ -132,7 +138,7 @@ export default function App() {
           <h1>{user.platform ? t('plat.title') : t(`nav.${tab}`)}</h1>
           {!user.platform && <NotificationsBell goTo={setTab} />}
         </header>
-        {trialDays !== null && <p className="trial-bar">{t('sub.trial')} {trialDays} {t('sub.days')}</p>}
+        {trialDays !== null && <p className="trial-bar">{t('sub.trial')} {trialDays} {t('sub.days')}{can('settings.manage') && <button type="button" className="link" onClick={() => { setSettingsStart('subscription'); setTab('settings'); }}>{t('subs.see')}</button>}</p>}
         <main>{user.platform ? <PlatformPage /> : pages[tab]}</main>
       </div>
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}

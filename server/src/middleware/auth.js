@@ -51,7 +51,7 @@ export async function requireAuth(req, _res, next) {
   });
   if (!user || !user.is_active || user.tenant_status !== 'active') throw new HttpError(401, 'Unauthorized');
   // The trial ran out or the paid period ended: the session stays valid so the person sees why, but nothing else opens.
-  if (user.subscription_expired) throw new HttpError(402, 'Subscription expired');
+  if (user.subscription_expired && !req.allowExpired) throw new HttpError(402, 'Subscription expired');
   // When the company was last active, for the platform's usage view (at most one write per ten minutes).
   systemQuery("UPDATE tenants SET last_seen_at = now() WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < now() - interval '10 minutes')", [user.tenant_id]).catch(() => {});
   req.user = user;
@@ -62,6 +62,9 @@ export async function requireAuth(req, _res, next) {
   req.db = (fn) => withTenant(user.tenant_id, fn);
   next();
 }
+
+// The few routes an expired company may still use (its own subscription page).
+export const requireAuthEvenExpired = (req, res, next) => { req.allowExpired = true; return requireAuth(req, res, next); };
 
 // Platform (super) admins: manage companies and plans across all tenants.
 export async function requirePlatform(req, _res, next) {

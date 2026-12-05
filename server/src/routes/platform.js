@@ -40,6 +40,7 @@ router.get('/overview', async (_req, res) => {
 router.get('/tenants', async (_req, res) => {
   const { rows } = await systemQuery(
     `SELECT t.id, t.name, t.status, t.plan_id, t.created_at, t.country, t.trial_ends_at, t.paid_until, t.last_seen_at,
+            t.requested_plan_id, t.requested_cycle, t.plan_requested_at,
             (${EXPIRED}) AS expired, p.max_users, p.max_leads,
             (SELECT count(*)::int FROM users u WHERE u.tenant_id = t.id AND u.is_active) AS users,
             (SELECT count(*)::int FROM leads l WHERE l.tenant_id = t.id) AS leads,
@@ -64,6 +65,7 @@ router.patch('/tenants/:id', async (req, res) => {
     const { rows } = await systemQuery(
       `UPDATE tenants SET status = COALESCE($2, status),
               plan_id = CASE WHEN $3::boolean THEN $4::uuid ELSE plan_id END,
+              requested_plan_id = CASE WHEN $3::boolean THEN NULL ELSE requested_plan_id END, -- choosing a plan answers the company's request
               trial_ends_at = CASE WHEN $5::boolean THEN ($6::date + interval '1 day' - interval '1 second') ELSE trial_ends_at END,
               paid_until = CASE WHEN $7::boolean THEN $8::date ELSE paid_until END
         WHERE id = $1 RETURNING id, name, status, plan_id, trial_ends_at, paid_until`,

@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
 import { config } from './lib/config.js';
-import { requireAuth, requirePlatform } from './middleware/auth.js';
+import { requireAuth, requireAuthEvenExpired, requirePlatform } from './middleware/auth.js';
+import subscriptionRoutes from './routes/subscription.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/users.js';
 import crmRoutes from './routes/crm.js';
@@ -51,6 +52,7 @@ export function createApp() {
   app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: Number(process.env.AUTH_RATE_LIMIT || 100), skip: (req) => req.path === '/me' }), authRoutes);
   app.use('/api/public', publicRoutes);
   app.use('/api/platform', requirePlatform, platformRoutes);
+  app.use('/api/subscription', requireAuthEvenExpired, (req, _res, next) => { req.url = `/subscription${req.url === '/' ? '' : req.url}`; next(); }, subscriptionRoutes);
   app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes, settingsRoutes, whatsappRoutes, quoteRoutes, intakeRoutes, metaRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
