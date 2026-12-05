@@ -16,6 +16,8 @@ process.env.PUBLIC_URL = 'https://crm.test';
 const http = await import('node:http');
 const graphCalls = [];
 let graphFail = null;
+let noTargets = false; // the token stops listing the shared WhatsApp account, as Meta now does for many apps
+let seenWabas = ['7700000001'];
 const graphStub = http.createServer((req, res) => {
   let raw = ''; req.on('data', (c) => { raw += c; });
   req.on('end', () => {
@@ -44,6 +46,10 @@ const graphStub = http.createServer((req, res) => {
     // "strict" codes are only accepted with the page address as redirect_uri, like Meta's 36008 behaviour
     if (req.url.startsWith('/oauth/access_token') && req.url.includes('code=strict') && !req.url.includes('redirect_uri=https%3A%2F%2Fcrm.test%2F')) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'Error validating verification code. Please make sure your redirect_uri is identical', code: 100, error_subcode: 36008 } })); }
     if (req.url.startsWith('/oauth/access_token')) { if (!req.url.includes('client_secret=meta-secret') || req.url.includes('code=bad')) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'This authorization code has expired' } })); } return res.end(JSON.stringify({ access_token: 'business-token-abcdefghijklmnop' })); }
+    if (req.url.startsWith('/debug_token') && noTargets) return res.end(JSON.stringify({ data: { type: 'USER', scopes: ['whatsapp_business_management', 'whatsapp_business_messaging', 'business_management'], granular_scopes: [{ scope: 'business_management' }] } }));
+    if (u.pathname === '/me/businesses') return res.end(JSON.stringify({ data: [{ id: 'biz900' }] }));
+    if (u.pathname === '/biz900/owned_whatsapp_business_accounts') return res.end(JSON.stringify({ data: seenWabas.map((id) => ({ id })) }));
+    if (u.pathname === '/biz900/client_whatsapp_business_accounts') return res.end(JSON.stringify({ data: [] }));
     if (req.url.startsWith('/debug_token')) return res.end(JSON.stringify({ data: { granular_scopes: [{ scope: 'whatsapp_business_management', target_ids: ['7700000001'] }] } }));
     if (req.url.includes('/phone_numbers')) return res.end(JSON.stringify({ data: [{ id: '4400110011', display_phone_number: '+20 100 000 0000' }] }));
     if (req.url.startsWith('/4400110011?')) return res.end(JSON.stringify({ display_phone_number: '+20 100 000 0000', verified_name: 'My Shop', is_on_biz_app: true, platform_type: 'CLOUD_API' }));
@@ -1396,4 +1402,22 @@ test('a company sees its subscription and asks for another plan, even after it e
   const after = (await api('GET', '/api/subscription', { token })).body;
   assert.deepEqual([after.plan.name, after.request, after.expired], [`Big ${uniq}`, null, false]);
   assert.equal((await api('GET', '/api/leads', { token })).status, 200);
+});
+
+test('whatsapp signup still finds the account when the token no longer lists it', async () => {
+  const token = await signup('wanot');
+  await pool.query("DELETE FROM whatsapp_connections WHERE phone_number_id = '4400110011'"); // the stand-in number, freed from earlier tests
+  const go = () => api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'strict-code-123456', redirect_uri: 'https://crm.test/connect/whatsapp' } });
+  noTargets = true;
+  try {
+    // exactly one account under the portfolios the token can see: taken
+    const one = await go();
+    assert.deepEqual([one.status, one.body.waba_id || (await api('GET', '/api/whatsapp/connection', { token })).body.waba_id], [200, '7700000001']);
+    // two candidates: not guessed
+    seenWabas = ['7700000001', '7700000002'];
+    const two = await go();
+    assert.deepEqual([two.status, two.body.error], [400, 'WhatsApp: the sign-in finished without sharing a WhatsApp account']);
+    // the window reported the account: used as is
+    assert.equal((await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'strict-code-123456', redirect_uri: 'https://crm.test/connect/whatsapp', waba_id: '7700000001', phone_number_id: '4400110011' } })).status, 200);
+  } finally { noTargets = false; seenWabas = ['7700000001']; }
 });

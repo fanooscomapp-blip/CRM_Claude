@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import SubscriptionPanel from './SubscriptionPanel.jsx';
 import { api } from '../lib/api.js';
 import { t, SOURCES, sourceLabel, getLang } from '../lib/i18n.js';
-import { startSignup, signupRedirectUri, takeSignupReturn } from '../lib/facebook.js';
+import { startSignup, startWhatsAppSignup, signupRedirectUri, takeSignupReturn } from '../lib/facebook.js';
 import { signupReturnKind } from '../lib/facebook.js';
 import Icon from '../lib/icons.jsx';
 import RichEditor from './RichEditor.jsx';
@@ -41,25 +41,28 @@ function WhatsAppCard({ can }) {
     return () => clearInterval(id);
   }, [st?.connected, st?.sync_status]);
 
-  const connectWithMeta = () => { setMsg({ ok: true, text: t('es.waiting') }); setBusy(true); startSignup(signup); };
-  // Back from Meta with a one-time code: finish the connection.
-  useEffect(() => {
-    const back = takeSignupReturn();
-    if (!back) return;
-    (async () => {
-      setBusy(true);
-      try {
-        if (back.error) throw new Error(back.error);
-        setMsg({ ok: true, text: t('es.connecting') });
-        const r = await api('/whatsapp/embedded-signup', { method: 'POST', body: { code: back.code, redirect_uri: signupRedirectUri() } });
-        setMsg(r.sync_error ? { ok: false, text: `${t('es.syncWarn')} ${r.sync_error}` } : null);
-        await load();
-      } catch (err) {
-        const known = { cancelled: 'es.cancelled', state: 'es.state' }[err.message];
-        setMsg({ ok: false, text: known ? t(known) : err.message });
-      } finally { setBusy(false); }
-    })();
-  }, []);
+  // Finish the connection with what Meta returned: the one-time code and, when its window reported them, the chosen account and number.
+  const finishSignup = async (back) => {
+    setBusy(true);
+    try {
+      if (back.error) throw new Error(back.error);
+      setMsg({ ok: true, text: t('es.connecting') });
+      const { code, redirect_uri: redirectUri, waba_id: wabaId, phone_number_id: phoneId, business_id: businessId, coexistence } = back;
+      const r = await api('/whatsapp/embedded-signup', { method: 'POST', body: { code, redirect_uri: redirectUri || signupRedirectUri(), ...(wabaId ? { waba_id: wabaId } : {}), ...(phoneId ? { phone_number_id: phoneId } : {}), ...(businessId ? { business_id: businessId } : {}), ...(coexistence ? { coexistence: true } : {}) } });
+      setMsg(r.sync_error ? { ok: false, text: `${t('es.syncWarn')} ${r.sync_error}` } : null);
+      await load();
+    } catch (err) {
+      const known = { cancelled: 'es.cancelled', state: 'es.state' }[err.message];
+      setMsg({ ok: false, text: known ? t(known) : err.message });
+    } finally { setBusy(false); }
+  };
+  const connectWithMeta = async () => {
+    setMsg({ ok: true, text: t('es.waiting') }); setBusy(true);
+    const back = await startWhatsAppSignup(signup); // null = the browser blocked the window and the page is leaving for Meta instead
+    if (back) await finishSignup(back);
+  };
+  // Back from Meta through the full-page trip (used when the browser blocks the small window).
+  useEffect(() => { const back = takeSignupReturn(); if (back) finishSignup(back); }, []);
 
   if (!st) return null;
   const manage = can('integrations.manage');

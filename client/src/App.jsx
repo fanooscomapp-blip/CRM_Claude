@@ -20,7 +20,7 @@ import IntakePage from './pages/IntakePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import SubscriptionPanel from './pages/SubscriptionPanel.jsx';
 import Logo from './lib/Logo.jsx';
-import { hasSignupReturn } from './lib/facebook.js';
+import { hasSignupReturn, isPopupReturn } from './lib/facebook.js';
 
 const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
@@ -29,7 +29,7 @@ const resetTokenFromUrl = () => linkFromUrl()?.token || null;
 
 export default function App() {
   const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(Boolean(getToken()) && !resetTokenFromUrl());
+  const [loading, setLoading] = useState(Boolean(getToken()) && !resetTokenFromUrl() && !isPopupReturn);
   const [tab, setTab] = useState(hasSignupReturn ? 'settings' : 'pipeline'); // returning from Meta's WhatsApp sign-in lands on settings
   const [lang, setLangState] = useState(getLang());
   const [changingPassword, setChangingPassword] = useState(false);
@@ -64,6 +64,7 @@ export default function App() {
   const clearReset = () => { window.history.replaceState(null, '', window.location.pathname); setResetToken(null); };
 
   const legal = { '/privacy': 'privacy', '/terms': 'terms' }[window.location.pathname.replace(/\/$/, '')];
+  if (isPopupReturn) return <div className="center muted">{t('es.popupDone')}</div>; // the small Meta sign-in window, on its way to closing
   if (legal) return <LegalPage key={lang} kind={legal} langButton={langButton} />;
   if (loading) return <div className="center muted">{t('app.loading')}</div>;
   if (expired && !resetToken) {

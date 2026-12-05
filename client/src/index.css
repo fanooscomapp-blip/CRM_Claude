@@ -314,7 +314,6 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
   .doc-center { min-height:240mm; }
   .quote-doc tr, .quote-doc li { break-inside:avoid; }
 }
-}
 .es-box { border:1px solid var(--line); border-radius:var(--radius); padding:14px; margin:10px 0; } .es-box p { margin:8px 0 0; }
 .manual-connect { margin:10px 0; } .manual-connect summary { cursor:pointer; color:var(--muted); font-size:13px; margin-bottom:10px; }
 

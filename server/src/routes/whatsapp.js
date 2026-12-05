@@ -143,7 +143,21 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
   if (!b.waba_id) {
     const dbg = await graph(`debug_token?input_token=${encodeURIComponent(token)}`, { token: `${meta.appId}|${meta.appSecret}` });
     const scopes = dbg.data?.granular_scopes || [];
-    const ids = (scopes.find((x) => x.scope === 'whatsapp_business_management') || scopes.find((x) => x.scope === 'whatsapp_business_messaging'))?.target_ids || [];
+    let ids = scopes.filter((x) => x.scope.startsWith('whatsapp_business')).flatMap((x) => x.target_ids || []);
+    // Meta has stopped listing the shared account in the token for many apps. Try the business portfolios the
+    // token can see, and take an account only when there is no doubt which one (exactly one).
+    if (!ids.length) {
+      const businesses = new Set(scopes.filter((x) => x.scope === 'business_management').flatMap((x) => x.target_ids || []));
+      try { for (const x of (await graph('me/businesses?fields=id&limit=50', { token })).data || []) businesses.add(x.id); } catch (err) { console.warn(`whatsapp signup: businesses lookup refused: ${err.message}`); }
+      const found = new Set();
+      for (const biz of [...businesses].slice(0, 10)) {
+        for (const edge of ['owned_whatsapp_business_accounts', 'client_whatsapp_business_accounts']) {
+          try { for (const x of (await graph(`${biz}/${edge}?fields=id&limit=50`, { token })).data || []) found.add(String(x.id)); } catch { /* this token may not read that list */ }
+        }
+      }
+      console.warn(`whatsapp signup: token lists no account; ${businesses.size} portfolio(s) visible, ${found.size} WhatsApp account(s) found`);
+      if (found.size === 1) ids = [...found];
+    }
     if (!ids.length) {
       // Say what the token does carry, so the Meta-side cause (login configuration vs. no account chosen) is visible in the log.
       console.warn(`whatsapp signup: token type ${dbg.data?.type || '?'}, scopes ${JSON.stringify(dbg.data?.scopes || [])}, granular ${JSON.stringify(scopes.map((x) => `${x.scope}:${(x.target_ids || []).length}`))}`);
