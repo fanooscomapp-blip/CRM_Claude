@@ -9,6 +9,7 @@ import { requireAnySession, requireAuth, signToken, signPlatformToken } from '..
 import { config } from '../lib/config.js';
 import { issueLink, sha256 } from '../lib/tokens.js';
 import { isDisposable } from '../lib/disposable.js';
+import { verifyHuman } from '../lib/captcha.js';
 import { mailConfigured, sendMail } from '../lib/mailer.js';
 
 const router = Router();
@@ -30,6 +31,7 @@ const registerSchema = z.object({
   plan_id: z.string().uuid().optional(),                 // a plan chosen on the public page
   country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/).optional(),
   website: z.string().max(200).optional(),               // not a real field: hidden from people, filled in by scripts
+  captcha: z.string().max(4000).optional(),              // the answer from the "are you a person" check, when it is on
 });
 
 // Company signup: creates the tenant (pending approval), its default roles and pipeline, and the
@@ -39,6 +41,7 @@ router.post('/register', async (req, res) => {
   // A script filled the hidden field: answer as if it worked and create nothing.
   if (body.website) return res.status(201).json({ status: 'pending' });
   if (isDisposable(body.email)) throw new HttpError(400, 'Please use a permanent email address');
+  if (!(await verifyHuman(body.captcha, req.ip))) throw new HttpError(400, 'Please confirm you are not a robot');
   const mustVerify = await mailConfigured(); // with email set up, the address has to be confirmed before the account opens
   const client = await pool.connect();
   try {

@@ -1,7 +1,30 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, getLang } from '../lib/i18n.js';
 import Logo from '../lib/Logo.jsx';
+
+// Cloudflare's "are you a person" box, shown on signup when the platform has switched it on.
+function HumanCheck({ siteKey, onToken, resetKey }) {
+  const box = useRef(null);
+  const id = useRef(null);
+  useEffect(() => {
+    let gone = false;
+    const draw = () => {
+      if (gone || !box.current || id.current !== null) return;
+      id.current = window.turnstile.render(box.current, { sitekey: siteKey, language: getLang(), size: 'flexible', callback: onToken, 'expired-callback': () => onToken(''), 'error-callback': () => onToken('') });
+    };
+    if (window.turnstile) draw();
+    else {
+      let tag = document.getElementById('cf-turnstile-js');
+      if (!tag) { tag = document.createElement('script'); tag.id = 'cf-turnstile-js'; tag.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit'; tag.async = true; document.head.appendChild(tag); }
+      tag.addEventListener('load', draw);
+    }
+    return () => { gone = true; if (id.current !== null && window.turnstile) { window.turnstile.remove(id.current); id.current = null; } };
+  }, [siteKey]);
+  // An answer works once: after a refused signup, ask again.
+  useEffect(() => { if (resetKey && id.current !== null && window.turnstile) window.turnstile.reset(id.current); }, [resetKey]);
+  return <div ref={box} className="human-check" />;
+}
 
 // modes: login | register | pending | verify | forgot | forgotSent | reset | resetDone
 export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isAdminInvite, onResetDone, start = 'login', plan, country, onBack, notice }) {
@@ -9,6 +32,10 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
   const [form, setForm] = useState({ company: '', name: '', email: '', password: '', website: '' });
   const [error, setError] = useState(notice || '');
   const [resent, setResent] = useState(false);
+  const [siteKey, setSiteKey] = useState(null);
+  const [human, setHuman] = useState('');
+  const [tries, setTries] = useState(0);
+  useEffect(() => { api('/public/plans').then((r) => setSiteKey(r.captcha_site_key || null)).catch(() => {}); }, []);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const go = (m) => { setMode(m); setError(''); };
@@ -21,7 +48,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
         const { token } = await api('/auth/login', { method: 'POST', body: { email: form.email, password: form.password } });
         onAuth(token);
       } else if (mode === 'register') {
-        const r = await api('/auth/register', { method: 'POST', body: { ...form, lang: getLang(), ...(plan ? { plan_id: plan.id } : {}), ...(country && country !== 'OTHER' ? { country } : {}) } });
+        const r = await api('/auth/register', { method: 'POST', body: { ...form, ...(human ? { captcha: human } : {}), lang: getLang(), ...(plan ? { plan_id: plan.id } : {}), ...(country && country !== 'OTHER' ? { country } : {}) } });
         if (r.token) onAuth(r.token); else setMode(r.status === 'verify' ? 'verify' : 'pending'); // confirm the email first, or wait for approval
       } else if (mode === 'forgot') {
         await api('/auth/forgot', { method: 'POST', body: { email: form.email, lang: getLang() } });
@@ -32,6 +59,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
       }
     } catch (err) {
       if (mode === 'login' && err.message === t('err.Email not verified')) { setError(''); setMode('verify'); } else setError(err.message);
+      if (mode === 'register') { setHuman(''); setTries((n) => n + 1); }
     } finally { setBusy(false); }
   };
   const resend = async () => {
@@ -84,7 +112,8 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
           </label>
         )}
         {error && <div className="error">{error}</div>}
-        <button className="primary" disabled={busy}>{t(action)}</button>
+        {mode === 'register' && siteKey && <HumanCheck siteKey={siteKey} onToken={setHuman} resetKey={tries} />}
+        <button className="primary" disabled={busy || (mode === 'register' && siteKey && !human)}>{t(action)}</button>
         {mode === 'register' && <p className="no-card">{t('land.noCard')}</p>}
         {mode === 'login' && <button type="button" className="link" onClick={() => go('forgot')}>{t('auth.forgot')}</button>}
         {mode === 'login' && <button type="button" className="link" onClick={() => go('register')}>{t('auth.toRegister')}</button>}

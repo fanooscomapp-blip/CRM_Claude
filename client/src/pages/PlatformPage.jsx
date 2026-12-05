@@ -161,6 +161,32 @@ function ChannelsCard() {
   );
 }
 
+// Keys for the "are you a person" check on signup. The secret is stored encrypted and never shown again.
+function CaptchaCard() {
+  const [f, setF] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const load = () => api('/platform/settings/captcha').then((v) => setF({ ...v, secret: '' })).catch((e) => setMsg({ ok: false, text: e.message }));
+  useEffect(() => { load(); }, []);
+  if (!f) return msg ? <section className="card"><p className="error">{msg.text}</p></section> : null;
+  const save = async (e) => {
+    e.preventDefault();
+    try { await api('/platform/settings/captcha', { method: 'PUT', body: { site_key: f.site_key, ...(f.secret ? { secret: f.secret } : {}) } }); setMsg({ ok: true, text: t('ai.saved') }); load(); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <section className="card">
+      <h2>{t('cap.title')} <span className={`badge ${f.on ? 'active' : 'pending'}`}>{t(f.on ? 'cap.on' : 'cap.off')}</span></h2>
+      <p className="muted">{t('cap.help')}</p>
+      <form onSubmit={save}>
+        <label>Site key<input dir="ltr" value={f.site_key} onChange={(e) => setF({ ...f, site_key: e.target.value })} /></label>
+        <label>Secret key<input dir="ltr" type="password" autoComplete="off" value={f.secret} placeholder={f.has_secret ? '••••••••' : ''} onChange={(e) => setF({ ...f, secret: e.target.value })} /></label>
+        <div className="actions"><button className="primary">{t('common.save')}</button></div>
+      </form>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
 function AuditCard() {
   const [rows, setRows] = useState(null);
   useEffect(() => { api('/platform/audit').then(setRows).catch(() => setRows([])); }, []);
@@ -359,7 +385,7 @@ export default function PlatformPage() {
       )}
 
       {tab === 'admins' && <AdminsCard />}
-      {tab === 'setup' && <><SignupCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
+      {tab === 'setup' && <><SignupCard /><CaptchaCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
       {tab === 'log' && <AuditCard />}
     </div>
   );

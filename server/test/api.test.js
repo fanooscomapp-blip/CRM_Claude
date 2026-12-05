@@ -35,6 +35,7 @@ const graphStub = http.createServer((req, res) => {
     if (u.pathname === '/psid-1') return res.end(JSON.stringify({ first_name: 'Nour', last_name: 'Hassan' }));
     if (u.pathname === '/igsid-1') return res.end(JSON.stringify({ username: 'ali.k' }));
     if (u.pathname === '/media77') return res.end(JSON.stringify({ permalink: 'https://instagram.com/p/abc', caption: 'New branch' }));
+    if (u.pathname === '/turnstile/v0/siteverify') return res.end(JSON.stringify({ success: JSON.parse(raw).secret === 'ts-secret-000' && JSON.parse(raw).response === 'human-ok' }));
     if (req.url === '/v1/messages') {
       if (req.headers['x-api-key'] !== 'sk-ant-test-key-0000000000') { res.statusCode = 401; return res.end(JSON.stringify({ error: { type: 'authentication_error', message: 'invalid x-api-key' } })); }
       return res.end(JSON.stringify({ content: [{ type: 'text', text: 'Here you go:\n{"reply":"نعم متوفر، تحب أحجزه لك؟","rating":"hot","summary":"يسأل عن مقاس 42","next_step":"تأكيد الحجز","extra":1}' }] }));
@@ -56,6 +57,7 @@ const graphStub = http.createServer((req, res) => {
   });
 }).listen(0);
 process.env.META_GRAPH_BASE = `http://127.0.0.1:${graphStub.address().port}`;
+process.env.TURNSTILE_BASE = process.env.META_GRAPH_BASE;
 process.env.ANTHROPIC_BASE = process.env.META_GRAPH_BASE; // the same stand-in answers for Claude
 process.env.MEDIA_DIR = (await import('node:fs')).mkdtempSync('/tmp/crm-media-');
 
@@ -1333,4 +1335,27 @@ test('signup protection and channels that are not open yet', async () => {
   assert.equal((await api('PUT', '/api/platform/settings/channels', { token, body: { whatsapp: true, meta: true } })).status, 403);
   await api('PUT', '/api/platform/settings/channels', { token: platformToken, body: { whatsapp: true, meta: true } });
   assert.equal((await api('GET', '/api/whatsapp/connection', { token })).body.available, true);
+});
+
+test('signup asks "are you a person" once the platform sets the keys', async () => {
+  const set = (body) => api('PUT', '/api/platform/settings/captcha', { token: platformToken, body });
+  assert.equal((await api('GET', '/api/public/plans')).body.captcha_site_key, null);
+  // a site key alone does not switch it on
+  assert.equal((await set({ site_key: '0x4AAA-site' })).body.on, false);
+  const on = await set({ site_key: '0x4AAA-site', secret: 'ts-secret-000' });
+  assert.deepEqual(on.body, { site_key: '0x4AAA-site', has_secret: true, on: true });
+  try {
+    assert.equal((await api('GET', '/api/public/plans')).body.captcha_site_key, '0x4AAA-site');
+    assert.equal(JSON.stringify((await api('GET', '/api/platform/settings/captcha', { token: platformToken })).body).includes('ts-secret'), false); // never sent back
+    for (const captcha of [undefined, 'a-bot']) {
+      const r = await register(`cap${captcha || 0}`, captcha ? { captcha } : {});
+      assert.deepEqual([r.status, r.body.error], [400, 'Please confirm you are not a robot']);
+    }
+    assert.equal((await register('capok', { captcha: 'human-ok' })).status, 201);
+    // saving without the secret keeps it
+    assert.equal((await set({ site_key: '0x4AAA-site' })).body.on, true);
+  } finally {
+    assert.equal((await set({ site_key: '' })).body.on, false);
+  }
+  assert.equal((await register('capoff')).status, 201);
 });

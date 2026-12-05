@@ -32,10 +32,10 @@ export function createApp() {
       ...helmet.contentSecurityPolicy.getDefaultDirectives(),
       'img-src': ["'self'", 'data:', 'blob:', 'https://www.facebook.com'],
       'media-src': ["'self'", 'blob:'],
-      // Only Meta's SDK may be loaded from elsewhere, and only it may be talked to or framed.
-      'script-src': ["'self'", 'https://connect.facebook.net'],
+      // Only Meta's SDK and Cloudflare's signup check may be loaded from elsewhere, and only they may be framed.
+      'script-src': ["'self'", 'https://connect.facebook.net', 'https://challenges.cloudflare.com'],
       'connect-src': ["'self'", 'https://www.facebook.com', 'https://web.facebook.com', 'https://graph.facebook.com', 'https://connect.facebook.net'],
-      'frame-src': ['https://www.facebook.com', 'https://web.facebook.com'],
+      'frame-src': ['https://www.facebook.com', 'https://web.facebook.com', 'https://challenges.cloudflare.com'],
     } },
   }));
   if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin.split(',') }));

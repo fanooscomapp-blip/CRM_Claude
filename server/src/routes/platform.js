@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { sha256 } from '../lib/tokens.js';
 import { config } from '../lib/config.js';
 import { channelSettings } from '../lib/channels.js';
+import { captchaSettings } from '../lib/captcha.js';
 
 // Platform (super admin) API: approve/suspend companies, assign plans, manage plans.
 // Every route here is behind requirePlatform and deliberately works across tenants.
@@ -146,6 +147,21 @@ router.put('/settings/signup', async (req, res) => {
   await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('signup', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(b)]);
   audit(req, 'signup.mode', b.mode);
   res.json(b);
+});
+
+// ---- "Are you a person?" check on signup (Cloudflare Turnstile): on once both keys are saved ----
+router.get('/settings/captcha', async (_req, res) => { const c = await captchaSettings(); res.json({ site_key: c.site_key, has_secret: Boolean(c.secret_enc), on: c.on }); });
+router.put('/settings/captcha', async (req, res) => {
+  const b = z.object({ site_key: z.string().trim().max(200), secret: z.string().trim().max(500).optional() }).parse(req.body); // secret omitted = keep the stored one
+  const cur = await captchaSettings();
+  let secretEnc = cur.secret_enc;
+  if (b.secret !== undefined) {
+    try { secretEnc = b.secret ? encrypt(b.secret) : null; } catch { throw new HttpError(400, 'ENCRYPTION_KEY is not set on the server'); }
+  }
+  if (!b.site_key) secretEnc = null; // clearing the site key turns the check off
+  await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('captcha', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify({ site_key: b.site_key, secret_enc: secretEnc })]);
+  audit(req, 'captcha.update', b.site_key && secretEnc ? 'on' : 'off');
+  res.json({ site_key: b.site_key, has_secret: Boolean(secretEnc), on: Boolean(b.site_key && secretEnc) });
 });
 
 // ---- Which Meta channels are open to every company (off = shown as "coming soon") ----
