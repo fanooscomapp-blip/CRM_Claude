@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { systemQuery } from '../db/index.js';
 import { captchaSettings } from '../lib/captcha.js';
+import { channelSettings } from '../lib/channels.js';
 
 const router = Router();
 
@@ -11,7 +12,8 @@ router.get('/plans', async (_req, res) => {
        FROM plans WHERE is_public ORDER BY sort_order, created_at`);
   const mode = (await systemQuery("SELECT value FROM platform_settings WHERE key = 'signup'")).rows[0]?.value?.mode || 'trial';
   const captcha = await captchaSettings();
-  res.set('Cache-Control', 'public, max-age=60').json({ signup_mode: mode, captcha_site_key: captcha.on ? captcha.site_key : null, plans: rows });
+  const ch = await channelSettings(); // lets the landing page mark a channel "coming soon" instead of promising it
+  res.set('Cache-Control', 'public, max-age=60').json({ signup_mode: mode, captcha_site_key: captcha.on ? captcha.site_key : null, channels: { whatsapp: ch.whatsapp === true, meta: ch.meta === true }, plans: rows });
 });
 
 export default router;

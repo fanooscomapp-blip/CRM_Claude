@@ -4,27 +4,10 @@ import { t, getLang } from '../lib/i18n.js';
 import { COUNTRIES, guessCountry, priceFor } from '../lib/countries.js';
 import Icon from '../lib/icons.jsx';
 import Logo from '../lib/Logo.jsx';
+import { COPY } from '../lib/landingCopy.js';
+import { LiveBoard, ReviewScene, DistributeScene, ChatScene, QuoteScene } from './LandingScenes.jsx';
 
-// The product's own pipeline, drawn small: what a visitor is signing up for, shown rather than described.
-function PipelinePreview() {
-  const cols = [
-    { stage: t('land.stageNew'), deals: [[t('land.dealA'), 'whatsapp'], [t('land.dealB'), 'facebook']] },
-    { stage: t('land.stageTalk'), deals: [[t('land.dealC'), 'email']] },
-    { stage: t('land.stageQuote'), deals: [[t('land.dealD'), 'instagram'], [t('land.dealE'), 'whatsapp']] },
-  ];
-  return (
-    <div className="lp-board" aria-hidden="true">
-      {cols.map((c) => (
-        <div key={c.stage} className="lp-col">
-          <div className="lp-stage">{c.stage}</div>
-          {c.deals.map(([name, src]) => (
-            <div key={name} className="lp-deal"><strong>{name}</strong><span className={`lp-src lp-${src}`}>{t(`src.${src}`)}</span></div>
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
+const SCENES = [ReviewScene, DistributeScene, ChatScene, QuoteScene];
 
 const GROUPS = [
   { key: 'in', items: [['inbox', 'wa'], ['megaphone', 'meta'], ['mail', 'email'], ['review', 'review']] },
@@ -34,6 +17,7 @@ const GROUPS = [
 
 export default function LandingPage({ langButton, onEnter }) {
   const ar = getLang() === 'ar';
+  const c = COPY[ar ? 'ar' : 'en'];
   const [data, setData] = useState(null);
   const [country, setCountry] = useState(guessCountry());
   const [yearly, setYearly] = useState(false);
@@ -51,8 +35,10 @@ export default function LandingPage({ langButton, onEnter }) {
       <header className="lp-top">
         <a className="lp-brand" href="/" aria-label="TalentLink CRM"><Logo size={34} onDark /></a>
         <nav>
+          <a href="#how">{c.navHow}</a>
           <a href="#features">{t('land.navFeatures')}</a>
           <a href="#pricing">{t('land.navPricing')}</a>
+          <a href="#faq">{c.navFaq}</a>
           {langButton}
           <button type="button" onClick={() => enter('login')}>{t('auth.signIn')}</button>
           <button type="button" className="primary" onClick={() => enter('register')}>{t('land.start')}</button>
@@ -61,19 +47,57 @@ export default function LandingPage({ langButton, onEnter }) {
 
       <section className="lp-hero">
         <div className="lp-hero-text">
-          <h1>{t('land.heroTitle')}</h1>
-          <p>{t('land.heroBody')}</p>
+          <h1>{c.heroTitle}</h1>
+          <p>{c.heroBody}</p>
           <div className="lp-cta">
             <button type="button" className="lp-go" onClick={() => enter('register')}>{t('land.start')}</button>
-            <a href="#pricing">{t('land.seePricing')}</a>
+            <a href="#how">{c.navHow}</a>
           </div>
           <p className="lp-note">{data?.signup_mode === 'approval' ? t('land.noteApproval') : t('land.noteTrial')}</p>
         </div>
-        <PipelinePreview />
+        <LiveBoard c={c} />
+      </section>
+
+      <section className="lp-channels" aria-labelledby="lp-ch">
+        <h2 id="lp-ch">{c.channelsTitle}</h2>
+        <ul>
+          {c.channels.map(([kind, name]) => {
+            const soon = data && data.channels && data.channels[kind] === false;
+            return <li key={name} className={soon ? 'soon' : ''}>{name}{soon && <span>{c.soon}</span>}</li>;
+          })}
+        </ul>
+      </section>
+
+      <section id="how" className="lp-section lp-how">
+        <h2>{c.howTitle}</h2>
+        <ol>
+          {c.steps.map((st, i) => {
+            const Scene = SCENES[i];
+            return (
+              <li key={st.title}>
+                <div className="lp-step-text">
+                  <span className="lp-step-n">{i + 1}</span>
+                  <h3>{st.title}</h3>
+                  <p>{st.body}</p>
+                  <ul className="lp-points">{st.points.map((x) => <li key={x}>{x}</li>)}</ul>
+                </div>
+                <Scene c={c.sc} />
+              </li>
+            );
+          })}
+        </ol>
+      </section>
+
+      <section className="lp-compare" aria-labelledby="lp-cmp">
+        <h2 id="lp-cmp">{c.compareTitle}</h2>
+        <div className="lp-compare-grid">
+          <div className="before"><h3>{c.before}</h3><ul>{c.beforeList.map((x) => <li key={x}>{x}</li>)}</ul></div>
+          <div className="after"><h3>{c.after}</h3><ul>{c.afterList.map((x) => <li key={x}>{x}</li>)}</ul></div>
+        </div>
       </section>
 
       <section id="features" className="lp-section">
-        <h2>{t('land.featuresTitle')}</h2>
+        <h2>{c.featuresTitle}</h2>
         {GROUPS.map((g) => (
           <div key={g.key} className="lp-group">
             <div className="lp-group-head"><h3>{t(`land.g.${g.key}`)}</h3><p>{t(`land.g.${g.key}.d`)}</p></div>
@@ -134,9 +158,15 @@ export default function LandingPage({ langButton, onEnter }) {
         )}
       </section>
 
+      <section id="faq" className="lp-section lp-faq">
+        <h2>{c.faqTitle}</h2>
+        {c.faq.map(([q, a]) => <details key={q}><summary>{q}</summary><p>{a}</p></details>)}
+      </section>
+
       <section className="lp-close">
         <h2>{t('land.closeTitle')}</h2>
         <button type="button" className="lp-go" onClick={() => enter('register')}>{t('land.start')}</button>
+        {data?.signup_mode !== 'approval' && <p className="lp-note">{t('land.noCard')}</p>}
       </section>
 
       <footer className="lp-foot">
