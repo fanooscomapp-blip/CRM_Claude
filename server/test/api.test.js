@@ -121,7 +121,7 @@ before(async () => {
   // Most tests were written for approval-based signup; the trial flow has its own test.
   await api('PUT', '/api/platform/settings/signup', { token: platformToken, body: { mode: 'approval' } });
   // ...and for WhatsApp and Facebook being open to every company.
-  await api('PUT', '/api/platform/settings/channels', { token: platformToken, body: { whatsapp: true, meta: true } });
+  await api('PUT', '/api/platform/settings/channels', { token: platformToken, body: { whatsapp: true, meta: true, ig_comments: true, messages: true } });
   assert.ok(platformToken);
 });
 after(async () => { server.close(); graphStub.close(); await pool.end(); });
@@ -1349,7 +1349,7 @@ test('signup protection and channels that are not open yet', async () => {
   await pool.query('UPDATE tenants SET plan_id = NULL WHERE id = $1', [await tenantIdOf('sp1')]); // no plan = every feature, so only the platform switch can refuse
   assert.equal((await api('POST', '/api/meta/connect', { token, body: { code: 'pages-code-123456', redirect_uri: 'https://crm.test/connect/meta' } })).status, 403);
   assert.equal((await api('PUT', '/api/platform/settings/channels', { token, body: { whatsapp: true, meta: true } })).status, 403);
-  await api('PUT', '/api/platform/settings/channels', { token: platformToken, body: { whatsapp: true, meta: true } });
+  await api('PUT', '/api/platform/settings/channels', { token: platformToken, body: { whatsapp: true, meta: true, ig_comments: true, messages: true } });
   assert.equal((await api('GET', '/api/whatsapp/connection', { token })).body.available, true);
 });
 
@@ -1430,4 +1430,26 @@ test('whatsapp signup still finds the account when the token no longer lists it'
     // the window reported the account: used as is
     assert.equal((await api('POST', '/api/whatsapp/embedded-signup', { token, body: { code: 'strict-code-123456', redirect_uri: 'https://crm.test/connect/whatsapp', waba_id: '7700000001', phone_number_id: '4400110011' } })).status, 200);
   } finally { noTargets = false; seenWabas = ['7700000001']; }
+});
+
+test('page sources the platform has not opened stay off', async () => {
+  const token = await signup('srcs');
+  const set = (body) => api('PUT', '/api/platform/settings/channels', { token: platformToken, body });
+  await api('POST', '/api/meta/connect', { token, body: { code: 'pages-code-123456', redirect_uri: 'https://crm.test/connect/meta' } });
+  const page = (await api('GET', '/api/meta/pages', { token })).body[0];
+  const all = { leads_enabled: true, leads_mode: 'review', comments_enabled: true, ig_comments_enabled: true, messages_enabled: true, ig_messages_enabled: true, post_ids: null };
+  await set({ whatsapp: true, meta: true }); // the two extra sources default to closed
+  try {
+    assert.deepEqual((await api('GET', '/api/meta/config', { token })).body.sources, { ig_comments: false, messages: false });
+    const mark = graphCalls.length;
+    const r = await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: all });
+    assert.deepEqual([r.status, r.body.leads_enabled, r.body.comments_enabled, r.body.ig_comments_enabled, r.body.messages_enabled, r.body.ig_messages_enabled], [200, true, true, false, false, false]);
+    assert.ok(!graphCalls.slice(mark).some((c) => c.url.includes('messages')));
+    await set({ whatsapp: true, meta: true, ig_comments: true, messages: false });
+    const r2 = await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: all });
+    assert.deepEqual([r2.body.ig_comments_enabled, r2.body.messages_enabled], [true, false]);
+  } finally {
+    await set({ whatsapp: true, meta: true, ig_comments: true, messages: true });
+    await api('DELETE', `/api/meta/pages/${page.id}`, { token });
+  }
 });

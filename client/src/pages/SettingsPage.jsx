@@ -234,6 +234,7 @@ function MetaPagesCard() {
     })();
   }, []);
   if (!cfg) return msg ? <div className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</div> : null; // a progress notice is not an error
+  const open = cfg.sources || { ig_comments: false, messages: false }; // which extra sources the platform has opened
   const patch = (id, change) => setPages((cur) => cur.map((p) => (p.id === id ? { ...p, ...change, dirty: true } : p)));
   const save = async (p) => {
     try {
@@ -266,6 +267,7 @@ function MetaPagesCard() {
             {p.last_error && <p className="error">{p.last_error}</p>}
             <label className="check"><input type="checkbox" checked={p.leads_enabled} onChange={(e) => patch(p.id, { leads_enabled: e.target.checked })} />{t('mp.leads')}</label>
             {p.leads_enabled && <Destination value={p.leads_mode} onChange={(v) => patch(p.id, { leads_mode: v })} />}
+            {p.leads_enabled && <p className="muted mp-sub">{t('mp.leadsAccess')}</p>}
             <label className="check"><input type="checkbox" checked={p.comments_enabled} onChange={(e) => patch(p.id, { comments_enabled: e.target.checked })} />{t('mp.comments')}</label>
             {p.comments_enabled && (
               <div className="mp-sub row">
@@ -276,13 +278,14 @@ function MetaPagesCard() {
               </div>
             )}
             {p.comments_enabled && <Destination value={p.comments_mode} onChange={(v) => patch(p.id, { comments_mode: v })} />}
-            <label className="check"><input type="checkbox" checked={p.messages_enabled} onChange={(e) => patch(p.id, { messages_enabled: e.target.checked })} />{t('mp.messages')}</label>
-            {p.messages_enabled && <Destination value={p.messages_mode} onChange={(v) => patch(p.id, { messages_mode: v })} />}
-            <label className="check"><input type="checkbox" disabled={!p.ig_id} checked={p.ig_comments_enabled} onChange={(e) => patch(p.id, { ig_comments_enabled: e.target.checked })} />{t('mp.ig')}</label>
-            {p.ig_id && p.ig_comments_enabled && <Destination value={p.ig_comments_mode} onChange={(v) => patch(p.id, { ig_comments_mode: v })} />}
-            <label className="check"><input type="checkbox" disabled={!p.ig_id} checked={p.ig_messages_enabled} onChange={(e) => patch(p.id, { ig_messages_enabled: e.target.checked })} />{t('mp.igMessages')}</label>
-            {p.ig_id && p.ig_messages_enabled && <Destination value={p.ig_messages_mode} onChange={(v) => patch(p.id, { ig_messages_mode: v })} />}
-            {!p.ig_id ? <p className="muted mp-sub">{t('mp.noIg')}</p> : (p.ig_comments_enabled || p.ig_messages_enabled) && <p className="muted mp-sub">{t('mp.igNote')}</p>}
+            {/* Sources Meta has not approved for the app yet are shown, but closed, so nobody ticks a box that cannot work. */}
+            <label className={`check${open.messages ? '' : ' soon'}`}><input type="checkbox" disabled={!open.messages} checked={open.messages && p.messages_enabled} onChange={(e) => patch(p.id, { messages_enabled: e.target.checked })} />{t('mp.messages')}{!open.messages && <span className="soon-tag">{t('int.state.soon')}</span>}</label>
+            {open.messages && p.messages_enabled && <Destination value={p.messages_mode} onChange={(v) => patch(p.id, { messages_mode: v })} />}
+            <label className={`check${open.ig_comments ? '' : ' soon'}`}><input type="checkbox" disabled={!open.ig_comments || !p.ig_id} checked={open.ig_comments && p.ig_comments_enabled} onChange={(e) => patch(p.id, { ig_comments_enabled: e.target.checked })} />{t('mp.ig')}{!open.ig_comments && <span className="soon-tag">{t('int.state.soon')}</span>}</label>
+            {open.ig_comments && p.ig_id && p.ig_comments_enabled && <Destination value={p.ig_comments_mode} onChange={(v) => patch(p.id, { ig_comments_mode: v })} />}
+            <label className={`check${open.messages ? '' : ' soon'}`}><input type="checkbox" disabled={!open.messages || !p.ig_id} checked={open.messages && p.ig_messages_enabled} onChange={(e) => patch(p.id, { ig_messages_enabled: e.target.checked })} />{t('mp.igMessages')}{!open.messages && <span className="soon-tag">{t('int.state.soon')}</span>}</label>
+            {open.messages && p.ig_id && p.ig_messages_enabled && <Destination value={p.ig_messages_mode} onChange={(v) => patch(p.id, { ig_messages_mode: v })} />}
+            {(open.ig_comments || open.messages) && (!p.ig_id ? <p className="muted mp-sub">{t('mp.noIg')}</p> : (p.ig_comments_enabled || p.ig_messages_enabled) && <p className="muted mp-sub">{t('mp.igNote')}</p>)}
             <div className="actions">
               <button type="button" className="primary" disabled={!p.dirty} onClick={() => save(p)}>{t('common.save')}</button>
               <div className="spacer" /><button type="button" className="danger" onClick={() => remove(p)}>{t('mp.remove')}</button>

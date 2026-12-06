@@ -8,7 +8,7 @@ import { encrypt, decrypt } from '../lib/crypto.js';
 import { getMeta, graph as waGraph } from '../lib/whatsapp.js';
 import { tenantPlan } from '../lib/limits.js';
 import { syncSubscription } from '../lib/meta-pages.js';
-import { channelAvailable } from '../lib/channels.js';
+import { channelAvailable, channelSettings } from '../lib/channels.js';
 
 // Same Graph helper as WhatsApp, with errors labelled for what the person is actually connecting.
 const graph = async (...a) => { try { return await waGraph(...a); } catch (err) { err.message = err.message.replace(/^WhatsApp( is unreachable)?/, (m, u) => (u ? 'Meta is unreachable' : 'Meta')); throw err; } };
@@ -21,7 +21,8 @@ const allowed = async (q) => { const plan = await tenantPlan(q); return !plan?.n
 
 router.get('/meta/config', async (req, res) => {
   const meta = await getMeta();
-  res.json({ allowed: await req.db(allowed), available: await req.db((q) => channelAvailable(q, 'meta')), ready: Boolean(meta.appId && meta.appSecret && meta.pagesConfigId), app_id: meta.appId, config_id: meta.pagesConfigId, graph_version: meta.graphVersion });
+  const ch = await channelSettings();
+  res.json({ allowed: await req.db(allowed), available: await req.db((q) => channelAvailable(q, 'meta')), sources: { ig_comments: ch.ig_comments === true, messages: ch.messages === true }, ready: Boolean(meta.appId && meta.appSecret && meta.pagesConfigId), app_id: meta.appId, config_id: meta.pagesConfigId, graph_version: meta.graphVersion });
 });
 
 router.get('/meta/pages', async (req, res) => res.json((await req.db((q) => q(`SELECT ${COLS} FROM meta_pages ORDER BY name`))).rows));
@@ -69,6 +70,10 @@ router.patch('/meta/pages/:id', manage, async (req, res) => {
     ig_messages_enabled: z.boolean().default(false), ig_messages_mode: z.enum(['pipeline', 'review']).default('review'),
     post_ids: z.array(z.string().regex(/^\d{1,40}_\d{1,40}$/)).max(200).nullable(),
   }).parse(req.body);
+  // Sources the platform has not opened yet cannot be switched on, whatever the request says.
+  const ch = await channelSettings();
+  if (!ch.ig_comments) b.ig_comments_enabled = false;
+  if (!ch.messages) { b.messages_enabled = false; b.ig_messages_enabled = false; }
   const page = await req.db(async (q) => {
     const cur = await loadPage(q, id);
     return (await q(

@@ -4,7 +4,8 @@
 import { systemQuery } from '../db/index.js';
 
 const TABLE = { whatsapp: 'whatsapp_connections', meta: 'meta_pages' };
-export const channelSettings = async () => ({ whatsapp: false, meta: false, ...((await systemQuery("SELECT value FROM platform_settings WHERE key = 'channels'")).rows[0]?.value || {}) });
+// ig_comments and messages are sources inside a connected Page; they stay "coming soon" until Meta grants their permissions.
+export const channelSettings = async () => ({ whatsapp: false, meta: false, ig_comments: false, messages: false, ...((await systemQuery("SELECT value FROM platform_settings WHERE key = 'channels'")).rows[0]?.value || {}) });
 export async function channelAvailable(q, channel) {
   if ((await channelSettings())[channel]) return true;
   return (await q(`SELECT 1 FROM ${TABLE[channel]} LIMIT 1`)).rowCount > 0;

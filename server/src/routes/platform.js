@@ -169,9 +169,9 @@ router.put('/settings/captcha', async (req, res) => {
 // ---- Which Meta channels are open to every company (off = shown as "coming soon") ----
 router.get('/settings/channels', async (_req, res) => res.json(await channelSettings()));
 router.put('/settings/channels', async (req, res) => {
-  const b = z.object({ whatsapp: z.boolean(), meta: z.boolean() }).parse(req.body);
+  const b = z.object({ whatsapp: z.boolean(), meta: z.boolean(), ig_comments: z.boolean().default(false), messages: z.boolean().default(false) }).parse(req.body);
   await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('channels', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(b)]);
-  audit(req, 'channels.update', `whatsapp ${b.whatsapp ? 'open' : 'soon'}, facebook ${b.meta ? 'open' : 'soon'}`);
+  audit(req, 'channels.update', `whatsapp ${b.whatsapp ? 'open' : 'soon'}, facebook ${b.meta ? 'open' : 'soon'}, instagram comments ${b.ig_comments ? 'open' : 'soon'}, messages ${b.messages ? 'open' : 'soon'}`);
   res.json(b);
 });
 

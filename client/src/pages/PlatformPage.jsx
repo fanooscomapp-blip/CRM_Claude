@@ -156,6 +156,8 @@ function ChannelsCard() {
       <p className="muted">{t('chn.help')}</p>
       <label className="check"><input type="checkbox" checked={ch.whatsapp} onChange={(e) => save({ ...ch, whatsapp: e.target.checked })} />{t('chn.whatsapp')}</label>
       <label className="check"><input type="checkbox" checked={ch.meta} onChange={(e) => save({ ...ch, meta: e.target.checked })} />{t('chn.meta')}</label>
+      <label className="check"><input type="checkbox" checked={Boolean(ch.ig_comments)} onChange={(e) => save({ ...ch, ig_comments: e.target.checked })} />{t('chn.igComments')}</label>
+      <label className="check"><input type="checkbox" checked={Boolean(ch.messages)} onChange={(e) => save({ ...ch, messages: e.target.checked })} />{t('chn.messages')}</label>
       {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
     </section>
   );
