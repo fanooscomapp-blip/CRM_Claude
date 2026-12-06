@@ -109,6 +109,14 @@ export async function syncSubscription(page) {
   const token = decrypt(page.token_enc);
   const fields = [page.leads_enabled && 'leadgen', (page.comments_enabled || page.ig_comments_enabled) && 'feed',
     (page.messages_enabled || page.ig_messages_enabled) && 'messages'].filter(Boolean);
-  if (!fields.length) { await soft(() => graph(`${page.page_id}/subscribed_apps`, { token, method: 'DELETE' })); return; }
-  await graph(`${page.page_id}/subscribed_apps?subscribed_fields=${fields.join(',')}`, { token, method: 'POST' });
+  const apply = async (list) => {
+    if (!list.length) { await soft(() => graph(`${page.page_id}/subscribed_apps`, { token, method: 'DELETE' })); return; }
+    await graph(`${page.page_id}/subscribed_apps?subscribed_fields=${list.join(',')}`, { token, method: 'POST' });
+  };
+  try { await apply(fields); return {}; } catch (err) {
+    // Meta has not granted the app the messaging permission (yet): keep leads and comments working, and say so.
+    if (!fields.includes('messages') || !/pages_messaging|messages field/i.test(err.message)) throw err;
+    await apply(fields.filter((f) => f !== 'messages'));
+    return { messagesRefused: true };
+  }
 }

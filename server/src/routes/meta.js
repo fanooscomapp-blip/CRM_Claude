@@ -77,11 +77,13 @@ router.patch('/meta/pages/:id', manage, async (req, res) => {
       [id, b.leads_enabled, b.leads_mode, b.comments_enabled, b.ig_comments_enabled && Boolean(cur.ig_id), b.post_ids?.length ? b.post_ids : null, b.comments_mode, b.ig_comments_mode,
         b.messages_enabled, b.messages_mode, b.ig_messages_enabled && Boolean(cur.ig_id), b.ig_messages_mode])).rows[0];
   });
-  let error = null;
-  try { await syncSubscription(page); } catch (err) { error = err.message.replace(/^WhatsApp/, 'Meta'); }
-  await req.db((q) => q('UPDATE meta_pages SET last_error = $2 WHERE id = $1', [id, error]));
+  let error = null; let refused = false;
+  try { refused = Boolean((await syncSubscription(page)).messagesRefused); } catch (err) { error = err.message.replace(/^WhatsApp/, 'Meta'); }
+  // Messages that Meta does not allow yet are switched back off, so the screen shows what is really on.
+  await req.db((q) => q(`UPDATE meta_pages SET last_error = $2, messages_enabled = messages_enabled AND NOT $3, ig_messages_enabled = ig_messages_enabled AND NOT $3 WHERE id = $1`, [id, error, refused]));
   if (error) throw new HttpError(400, error);
-  res.json((await req.db((q) => q(`SELECT ${COLS} FROM meta_pages WHERE id = $1`, [id]))).rows[0]);
+  const saved = (await req.db((q) => q(`SELECT ${COLS} FROM meta_pages WHERE id = $1`, [id]))).rows[0];
+  res.json(refused ? { ...saved, notice: 'messages_unavailable' } : saved);
 });
 
 // The Page's recent posts, to choose which ones to follow for comments.

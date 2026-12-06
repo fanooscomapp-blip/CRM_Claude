@@ -239,7 +239,8 @@ function MetaPagesCard() {
     try {
       const saved = await api(`/meta/pages/${p.id}`, { method: 'PATCH', body: { leads_enabled: p.leads_enabled, leads_mode: p.leads_mode, comments_enabled: p.comments_enabled, comments_mode: p.comments_mode, ig_comments_enabled: p.ig_comments_enabled, ig_comments_mode: p.ig_comments_mode, post_ids: p.post_ids,
         messages_enabled: p.messages_enabled, messages_mode: p.messages_mode, ig_messages_enabled: p.ig_messages_enabled, ig_messages_mode: p.ig_messages_mode } });
-      setPages((cur) => cur.map((x) => (x.id === p.id ? saved : x))); setMsg({ ok: true, text: t('mp.saved') });
+      setPages((cur) => cur.map((x) => (x.id === p.id ? saved : x)));
+      setMsg(saved.notice === 'messages_unavailable' ? { ok: false, text: t('mp.msgRefused') } : { ok: true, text: t('mp.saved') });
     } catch (err) { setMsg({ ok: false, text: err.message }); }
   };
   const remove = async (p) => {

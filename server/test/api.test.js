@@ -16,6 +16,7 @@ process.env.PUBLIC_URL = 'https://crm.test';
 const http = await import('node:http');
 const graphCalls = [];
 let graphFail = null;
+let noMessaging = false; // Meta refuses the 'messages' webhook field: the app lacks pages_messaging
 let noTargets = false; // the token stops listing the shared WhatsApp account, as Meta now does for many apps
 let seenWabas = ['7700000001'];
 const graphStub = http.createServer((req, res) => {
@@ -28,6 +29,7 @@ const graphStub = http.createServer((req, res) => {
     if (u.pathname === '/oauth/access_token' && u.searchParams.get('code') === 'pages-code-123456') return res.end(JSON.stringify(u.searchParams.get('redirect_uri') === 'https://crm.test/connect/meta' ? { access_token: 'USER-SHORT' } : { error: { message: 'redirect', code: 100, error_subcode: 36008 } }));
     if (u.pathname === '/oauth/access_token' && u.searchParams.get('grant_type') === 'fb_exchange_token') return res.end(JSON.stringify({ access_token: 'USER-LONG' }));
     if (u.pathname === '/me/accounts') return res.end(JSON.stringify({ data: [{ id: metaPageId, name: 'Peking Page', access_token: 'PAGE-TOKEN', instagram_business_account: { id: `ig${metaPageId}`, username: 'peking.eg' } }] }));
+    if (u.pathname === `/${metaPageId}/subscribed_apps` && noMessaging && (u.searchParams.get('subscribed_fields') || '').includes('messages')) { res.statusCode = 400; return res.end(JSON.stringify({ error: { code: 200, message: '(#200) To subscribe to the messages field, one of these permissions is needed: pages_messaging' } })); }
     if (u.pathname === `/${metaPageId}/subscribed_apps`) return res.end(JSON.stringify({ success: true }));
     if (u.pathname === `/${metaPageId}/posts`) return res.end(JSON.stringify({ data: [{ id: `${metaPageId}_111`, message: 'Winter offer', permalink_url: 'https://facebook.com/p/111', created_time: '2026-12-01T10:00:00+0000' }, { id: `${metaPageId}_222`, message: 'Hiring', permalink_url: 'https://facebook.com/p/222' }] }));
     if (u.pathname.startsWith('/lead-')) return res.end(JSON.stringify({ id: u.pathname.slice(1), form_id: 'form9', ad_name: 'Winter ad', campaign_name: 'Q4', platform: u.pathname.includes('ig') ? 'ig' : 'fb',
@@ -1192,6 +1194,14 @@ test('facebook and instagram: connect a page, lead ads go to the pipeline or rev
   assert.equal(waitingNow.items.some((i) => i.channel === 'instagram_message'), false); // that one was set to go straight to the pipeline
   const igLead = (await api('GET', '/api/leads', { token })).body.find((l) => l.name === '@ali.k');
   assert.deepEqual([igLead.source, igLead.source_detail], ['instagram', '@peking.eg · Instagram Direct']);
+  // Meta refuses the messages field (permission not granted): the rest is saved and subscribed, messages are switched back off
+  noMessaging = true;
+  try {
+    const mark = graphCalls.length;
+    const partial = await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: withDm });
+    assert.deepEqual([partial.status, partial.body.notice, partial.body.messages_enabled, partial.body.ig_messages_enabled, partial.body.comments_enabled], [200, 'messages_unavailable', false, false, withDm.comments_enabled]);
+    assert.ok(!graphCalls.slice(mark).at(-1).url.includes('messages') && graphCalls.slice(mark).at(-1).url.includes('subscribed_apps'));
+  } finally { noMessaging = false; }
   await api('PATCH', `/api/meta/pages/${page.id}`, { token, body: { ...withDm, ig_messages_enabled: false } });
 
   // review mode for forms, then disconnect
