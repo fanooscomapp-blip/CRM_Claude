@@ -233,7 +233,7 @@ function MetaPagesCard() {
       } finally { setBusy(false); }
     })();
   }, []);
-  if (!cfg) return msg ? <div className="error">{msg.text}</div> : null;
+  if (!cfg) return msg ? <div className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</div> : null; // a progress notice is not an error
   const patch = (id, change) => setPages((cur) => cur.map((p) => (p.id === id ? { ...p, ...change, dirty: true } : p)));
   const save = async (p) => {
     try {
