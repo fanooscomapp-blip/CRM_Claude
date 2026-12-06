@@ -21,6 +21,7 @@ import LandingPage from './pages/LandingPage.jsx';
 import SubscriptionPanel from './pages/SubscriptionPanel.jsx';
 import Logo from './lib/Logo.jsx';
 import { hasSignupReturn, isPopupReturn } from './lib/facebook.js';
+import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
 
 const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
@@ -30,15 +31,22 @@ const resetTokenFromUrl = () => linkFromUrl()?.token || null;
 export default function App() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(Boolean(getToken()) && !resetTokenFromUrl() && !isPopupReturn);
-  const [tab, setTab] = useState(hasSignupReturn ? 'settings' : 'pipeline'); // returning from Meta's WhatsApp sign-in lands on settings
+  // The open page lives in the address (#inbox), so a refresh stays where it was and the back button works.
+  const fromHash = () => { const k = window.location.hash.slice(1); return TABS.includes(k) ? k : null; };
+  const [tab, setTabState] = useState(hasSignupReturn ? 'settings' : fromHash() || 'pipeline'); // returning from Meta's WhatsApp sign-in lands on settings
+  const setTab = (k) => { setTabState(k); if (window.location.hash !== `#${k}`) window.history.pushState(null, '', `#${k}`); };
+  useEffect(() => { const back = () => { const k = fromHash(); if (k) setTabState(k); }; window.addEventListener('popstate', back); return () => window.removeEventListener('popstate', back); }, []);
+  const [leadsFilter, setLeadsFilter] = useState(null); // set when the dashboard opens the leads list on one source, stage or owner
+  const goTo = (k, filter) => { setLeadsFilter(filter || null); setTab(k); };
   const [lang, setLangState] = useState(getLang());
   const [changingPassword, setChangingPassword] = useState(false);
   const [resetToken, setResetToken] = useState(resetTokenFromUrl());
   const [chatId, setChatId] = useState(null);
-  // How many people wait in the review queue, shown next to its menu entry and refreshed every minute.
+  // How many people wait in the review queue, shown next to its menu entry and kept current by the pulse.
   const [waiting, setWaiting] = useState(0);
-  const refreshWaiting = () => { if (getToken()) api('/intake/count').then((r) => setWaiting(r.waiting)).catch(() => {}); };
-  useEffect(() => { if (!user || user.platform) return undefined; refreshWaiting(); const timer = setInterval(refreshWaiting, 60000); return () => clearInterval(timer); }, [user?.id]);
+  const refreshWaiting = () => pulseNow();
+  usePulse((now) => { if (user && !user.platform) setWaiting(now.waiting); });
+  useEffect(() => { pulseEnable(user && !user.platform); return () => pulseEnable(false); }, [user?.id, user?.platform]);
   // Open (or start) the WhatsApp conversation with a contact from anywhere in the app.
   const openChat = async (contactId) => { const r = await api('/conversations', { method: 'POST', body: { contact_id: contactId } }); setChatId(r.id); setTab('inbox'); };
 
@@ -99,11 +107,11 @@ export default function App() {
   const sub = user.subscription;
   const trialDays = sub?.trial_ends_at && !sub.paid_until ? Math.max(0, Math.ceil((new Date(sub.trial_ends_at) - Date.now()) / 864e5)) : null;
   const pages = {
-    dashboard: <DashboardPage user={user} can={can} goTo={setTab} />,
+    dashboard: <DashboardPage user={user} can={can} goTo={goTo} />,
     pipeline: <PipelinePage user={user} can={can} openChat={openChat} />,
     inbox: <InboxPage user={user} can={can} goTo={setTab} openId={chatId} onOpened={() => setChatId(null)} />,
     review: <IntakePage can={can} onChanged={refreshWaiting} />,
-    leads: <LeadsPage user={user} can={can} openChat={openChat} />,
+    leads: <LeadsPage key={JSON.stringify(leadsFilter)} initial={leadsFilter} user={user} can={can} openChat={openChat} />,
     contacts: <ContactsPage user={user} can={can} openChat={openChat} />,
     quotes: <QuotesPage user={user} can={can} />,
     tasks: <TasksPage user={user} can={can} />,
@@ -117,7 +125,7 @@ export default function App() {
         <div className="brand">{user.platform ? t('plat.title') : user.tenant.name}</div>
         <nav>
           {!user.platform && TABS.filter((k) => (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
-            <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => setTab(k)}>
+            <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => goTo(k)}>
               <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}
             </button>
           ))}

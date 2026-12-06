@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useOnPulse } from '../lib/pulse.js';
 import { api, blobUrl } from '../lib/api.js';
 import { t, initials, relTime, timeOnly, dateOnly, dayKey, getLang } from '../lib/i18n.js';
 
@@ -39,7 +40,8 @@ function Thread({ conv, users, can, onChanged }) {
     if (d.messages.length !== count.current) { count.current = d.messages.length; setTimeout(() => end.current?.scrollIntoView({ block: 'end' }), 0); }
   }).catch((e) => setError(e.message)), [conv.id]);
 
-  useEffect(() => { setData(null); count.current = 0; setError(''); setText(''); load(); const id = setInterval(load, 5000); return () => clearInterval(id); }, [load]);
+  useEffect(() => { setData(null); count.current = 0; setError(''); setText(''); load(); const id = setInterval(() => { if (!document.hidden) load(); }, 20000); return () => clearInterval(id); }, [load]); // the slow timer only keeps the delivered/read ticks fresh
+  useOnPulse('inbox', load); // a new message reloads the open conversation at once
   // Templates are only needed (and fetched from Meta) when free text is not allowed.
   useEffect(() => { if (data && !data.window_open && templates === null) api('/whatsapp/templates').then((all) => setTemplates(all.filter((x) => x.status === 'APPROVED'))).catch(() => setTemplates([])); }, [data]);
 
@@ -171,7 +173,8 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
 
   const load = useCallback(() => api(`/conversations${search ? `?q=${encodeURIComponent(search)}` : ''}`).then(setConvs).catch((e) => setError(e.message)), [search]);
   useEffect(() => { api('/whatsapp/connection').then(setStatus).catch((e) => setError(e.message)); api('/users').then(setUsers).catch(() => {}); }, []);
-  useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); const id = setInterval(load, 10000); return () => { clearTimeout(timer); clearInterval(id); }; }, [load, search]);
+  useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); return () => clearTimeout(timer); }, [load, search]);
+  useOnPulse('inbox', load); // the list reloads when a message arrives, not on a timer
 
   // Arriving from a deal or contact screen: open that conversation once.
   useEffect(() => { if (openId) { setActiveId(openId); onOpened?.(); } }, [openId]);

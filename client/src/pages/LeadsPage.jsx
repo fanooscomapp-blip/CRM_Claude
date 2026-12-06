@@ -4,11 +4,11 @@ import { t, money, dateOnly, dateTime, SOURCES, sourceLabel } from '../lib/i18n.
 import LeadModal from './LeadModal.jsx';
 import ImportModal from './ImportModal.jsx';
 
-export default function LeadsPage({ user, can, openChat }) {
+export default function LeadsPage({ user, can, openChat, initial }) {
   const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [leads, setLeads] = useState([]);
-  const [filters, setFilters] = useState({ q: '', stage_id: '', owner_id: '', source: '' });
+  const [filters, setFilters] = useState({ q: '', stage_id: '', owner_id: '', source: '', ...(initial || {}) }); // the dashboard opens this page already filtered
   const [editing, setEditing] = useState(null);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');

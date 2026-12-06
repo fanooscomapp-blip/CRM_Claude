@@ -452,11 +452,11 @@ router.get('/dashboard', async (req, res) => {
          LEFT JOIN leads l ON l.stage_id = s.id AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))
         GROUP BY s.id ORDER BY s.position`, [me, pipelineId])).rows;
     const byOwner = (await q(
-      `SELECT COALESCE(u.name, '') AS name, count(*)::int AS count,
+      `SELECT u.id, COALESCE(u.name, '') AS name, count(*)::int AS count,
               count(*) FILTER (WHERE s.kind = 'won')::int AS won,
               COALESCE(sum(l.value) FILTER (WHERE s.kind = 'won'), 0)::float AS won_value
          FROM leads l JOIN stages s ON s.id = l.stage_id LEFT JOIN users u ON u.id = l.owner_id
-        WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY u.name ORDER BY count DESC LIMIT 20`, [me])).rows;
+        WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY u.id, u.name ORDER BY count DESC LIMIT 20`, [me])).rows;
     const bySource = (await q(
       `SELECT l.source AS name, count(*)::int AS count FROM leads l
         WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY l.source ORDER BY count DESC LIMIT 10`, [me])).rows;
@@ -471,9 +471,31 @@ router.get('/dashboard', async (req, res) => {
       `SELECT count(*) FILTER (WHERE due_at < now())::int AS overdue,
               count(*) FILTER (WHERE due_at >= now() AND due_at < now() + interval '24 hours')::int AS next_24h
          FROM tasks WHERE done_at IS NULL AND assigned_to = $1`, [req.user.id])).rows[0];
-    return { byStage, byOwner, bySource, month, tasks };
+    // New leads per day for the last 30 days, days without leads included.
+    const trend = (await q(
+      `SELECT to_char(d, 'YYYY-MM-DD') AS day, count(l.id)::int AS count
+         FROM generate_series(current_date - 29, current_date, interval '1 day') d
+         LEFT JOIN leads l ON l.created_at >= d AND l.created_at < d + interval '1 day' AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))
+        GROUP BY d ORDER BY d`, [me])).rows;
+    // Where every deal stands today: still open, won or lost.
+    const outcome = { open: 0, won: 0, lost: 0 };
+    for (const r of (await q(
+      `SELECT s.kind, count(*)::int AS n FROM leads l JOIN stages s ON s.id = l.stage_id
+        WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY s.kind`, [me])).rows) outcome[r.kind] = r.n;
+    return { byStage, byOwner, bySource, month, tasks, trend, outcome };
   });
   res.json(data);
+});
+
+// A few numbers that change whenever something new arrives. The app asks for this every few seconds while it is
+// on screen and reloads a list only when its number moved, instead of re-fetching whole lists on a timer.
+router.get('/pulse', async (req, res) => {
+  const r = (await req.db((q) => q(
+    `SELECT (SELECT count(*) FROM intake_items WHERE status = 'new')::int AS waiting,
+            (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM intake_items) AS intake, -- updated_at also moves when a new message joins an existing item
+            (SELECT COALESCE(max(last_message_at)::text, '') || ':' || COALESCE(sum(unread), 0) FROM conversations) AS inbox,
+            (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM leads) AS leads`))).rows[0];
+  res.set('Cache-Control', 'no-store').json({ waiting: req.can('leads.create') ? r.waiting : 0, intake: `${r.waiting}:${r.intake}`, inbox: r.inbox, leads: r.leads });
 });
 
 export default router;

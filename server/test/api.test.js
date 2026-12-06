@@ -1453,3 +1453,22 @@ test('page sources the platform has not opened stay off', async () => {
     await api('DELETE', `/api/meta/pages/${page.id}`, { token });
   }
 });
+
+test('pulse moves when something arrives, and the dashboard carries the trend and outcomes', async () => {
+  const token = await signup('pulse');
+  const a = (await api('GET', '/api/pulse', { token })).body;
+  assert.deepEqual(Object.keys(a).sort(), ['inbox', 'intake', 'leads', 'waiting']);
+  assert.deepEqual((await api('GET', '/api/pulse', { token })).body, a); // nothing happened: nothing moved
+  const lead = await api('POST', '/api/leads', { token, body: { name: 'Pulse Lead', phone: '+201000000777', source: 'facebook' } });
+  assert.equal(lead.status, 201);
+  const b = (await api('GET', '/api/pulse', { token })).body;
+  assert.notEqual(b.leads, a.leads);
+  assert.equal(b.intake, a.intake);
+
+  const d = (await api('GET', '/api/dashboard', { token })).body;
+  assert.equal(d.trend.length, 30);
+  assert.deepEqual([d.trend.at(-1).count, d.trend[0].count, d.trend.at(-1).day], [1, 0, new Date().toISOString().slice(0, 10)]);
+  assert.deepEqual(d.outcome, { open: 1, won: 0, lost: 0 });
+  assert.ok(d.byOwner[0].id && d.bySource[0].name === 'facebook');
+  assert.equal((await api('GET', '/api/pulse')).status, 401);
+});

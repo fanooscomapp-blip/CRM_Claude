@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useOnPulse } from '../lib/pulse.js';
 import { api, download } from '../lib/api.js';
 import { t, relTime } from '../lib/i18n.js';
 import Icon from '../lib/icons.jsx';
@@ -78,6 +79,7 @@ export default function IntakePage({ can, onChanged }) {
     try { setData(await api(`/intake?status=${status}`)); setError(''); onChanged?.(); } catch (err) { setError(err.message); }
   }, [status]);
   useEffect(() => { setData(null); load(); }, [load]);
+  useOnPulse('intake', load); // something new arrived: show it without a manual refresh
   const act = (id, what) => api(`/intake/${id}/${what}`, { method: 'POST' }).then(load).catch((e) => setError(e.message));
 
   return (
