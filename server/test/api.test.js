@@ -1472,3 +1472,53 @@ test('pulse moves when something arrives, and the dashboard carries the trend an
   assert.ok(d.byOwner[0].id && d.bySource[0].name === 'facebook');
   assert.equal((await api('GET', '/api/pulse')).status, 401);
 });
+
+test('other systems send leads in with a company key', async () => {
+  const token = await signup('apik');
+  const other = await signup('apik2');
+  const post = (key, body, headers = {}) => fetch(`${base}/api/v1/leads`, { method: 'POST', headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}), ...headers }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null), headers: r.headers }));
+
+  // a key is shown once; the list never carries it
+  const made = await api('POST', '/api/api-keys', { token, body: { name: 'Website', mode: 'review' } });
+  assert.deepEqual([made.status, /^tlk_[a-f0-9]{40}$/.test(made.body.key), made.body.prefix], [201, true, made.body.key.slice(0, 10)]);
+  const list = (await api('GET', '/api/api-keys', { token })).body;
+  assert.ok(list.endpoint.endsWith('/api/v1/leads') && list.keys.length === 1 && !JSON.stringify(list).includes(made.body.key));
+  assert.equal((await api('GET', '/api/api-keys', { token: other })).body.keys.length, 0); // another company sees nothing
+
+  // no key, a wrong key, an empty body
+  assert.equal((await post(null, { name: 'X' })).status, 401);
+  assert.equal((await post('tlk_' + '0'.repeat(40), { name: 'X' })).status, 401);
+  assert.deepEqual([(await post(made.body.key, {})).status], [400]);
+
+  // a lead from the website waits for review, with its source; any site may call
+  const sent = await post(made.body.key, { name: 'Web Visitor', phone: '+201000004321', email: 'Visitor@Example.com', message: 'Call me about the pro plan', form: 'Contact page', page_url: 'https://shop.example/contact' });
+  assert.deepEqual([sent.status, sent.body.result, sent.headers.get('access-control-allow-origin')], [201, 'review', '*']);
+  const item = (await api('GET', '/api/intake?status=new', { token })).body.items.find((i) => i.name === 'Web Visitor');
+  assert.deepEqual([item.channel, item.source_label, item.source_url, item.email], ['api', 'Contact page', 'https://shop.example/contact', 'visitor@example.com']);
+  assert.equal((await api('GET', '/api/intake?status=new', { token: other })).body.items.length, 0);
+
+  // a plain HTML form: key in the address, form-encoded, sent on to the thank-you page
+  const form = await fetch(`${base}/api/v1/leads?key=${made.body.key}`, { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ name: 'Form Person', email: 'form@example.com', _redirect: 'https://shop.example/thanks' }) });
+  assert.deepEqual([form.status, form.headers.get('location')], [303, 'https://shop.example/thanks']);
+  // the hidden field is filled: accepted politely, nothing saved
+  assert.equal((await post(made.body.key, { name: 'Bot', _hp: 'x' })).status, 201);
+  assert.ok(!(await api('GET', '/api/intake?status=new', { token })).body.items.some((i) => i.name === 'Bot'));
+
+  // a key set to the pipeline makes a deal at once
+  const direct = await api('POST', '/api/api-keys', { token, body: { name: 'Landing page', mode: 'pipeline' } });
+  const deal = await post(direct.body.key, { name: 'Direct Deal', phone: '+201000004322' }, { 'x-api-key': direct.body.key });
+  assert.deepEqual([deal.status, deal.body.result], [201, 'pipeline']);
+  assert.ok((await api('GET', '/api/leads?q=Direct', { token })).body.some((l) => l.source === 'website'));
+
+  // the log shows what arrived; a revoked key stops working
+  const after = (await api('GET', '/api/api-keys', { token })).body;
+  assert.ok(after.requests.some((r) => r.summary === 'Web Visitor' && r.result === 'review') && after.requests.some((r) => r.status === 400));
+  assert.ok(after.keys.find((k) => k.id === made.body.id).last_used_at);
+  assert.equal((await api('DELETE', `/api/api-keys/${made.body.id}`, { token: other })).status, 404);
+  assert.equal((await api('DELETE', `/api/api-keys/${made.body.id}`, { token })).status, 200);
+  assert.equal((await post(made.body.key, { name: 'Late' })).status, 401);
+
+  // an expired company's key is refused
+  await pool.query("UPDATE tenants SET trial_ends_at = now() - interval '1 day', paid_until = NULL WHERE id = $1", [await tenantIdOf('apik')]);
+  assert.equal((await post(direct.body.key, { name: 'After expiry' })).status, 403);
+});

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import SubscriptionPanel from './SubscriptionPanel.jsx';
+import ApiCard from './ApiCard.jsx';
 import { api } from '../lib/api.js';
 import { t, SOURCES, sourceLabel, getLang } from '../lib/i18n.js';
 import { startSignup, startWhatsAppSignup, signupRedirectUri, takeSignupReturn } from '../lib/facebook.js';
@@ -147,15 +148,15 @@ const CATALOG = [
   { id: 'meta', icon: 'megaphone', tone: 'blue', ready: true },
   { id: 'tiktok', icon: 'video', tone: 'ink' },
   { id: 'email', icon: 'mail', tone: 'sky', ready: true },
-  { id: 'api', icon: 'plug', tone: 'amber' },
+  { id: 'api', icon: 'plug', tone: 'amber', ready: true },
 ];
 function Integrations({ can }) {
   const [open, setOpen] = useState(signupReturnKind); // back from Meta's sign-in: finish inside the page that started it
   const [st, setSt] = useState(null);
   const [error, setError] = useState('');
   const manage = can('integrations.manage');
-  const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai'), api('/settings/email-intake'), api('/meta/config'), api('/meta/pages')])
-    .then(([wa, ai, em, mc, mp]) => setSt({ meta: { allowed: mc.allowed, soon: mc.available === false, on: mp.some((p) => p.leads_enabled || p.comments_enabled || p.ig_comments_enabled || p.messages_enabled || p.ig_messages_enabled) }, whatsapp: { allowed: wa.allowed, soon: wa.available === false, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
+  const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai'), api('/settings/email-intake'), api('/meta/config'), api('/meta/pages'), api('/api-keys').catch(() => null)])
+    .then(([wa, ai, em, mc, mp, ak]) => setSt({ api: { allowed: true, on: Boolean(ak?.keys.length) }, meta: { allowed: mc.allowed, soon: mc.available === false, on: mp.some((p) => p.leads_enabled || p.comments_enabled || p.ig_comments_enabled || p.messages_enabled || p.ig_messages_enabled) }, whatsapp: { allowed: wa.allowed, soon: wa.available === false, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
     .catch((e) => setError(e.message));
   useEffect(() => { if (!open) load(); }, [open]);
 
@@ -167,6 +168,7 @@ function Integrations({ can }) {
         {open === 'ai' && <AiCard />}
         {open === 'email' && <EmailCard />}
         {open === 'meta' && <MetaPagesCard />}
+        {open === 'api' && <ApiCard />}
       </>
     );
   }
