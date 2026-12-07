@@ -649,3 +649,6 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 
 .plan.in-modal { border:0; padding:0; background:none; box-shadow:none; } .price-line { white-space:nowrap; font-size:13.5px; line-height:1.7; font-variant-numeric:tabular-nums; }
 .plan-foot { gap:8px; }
+
+.toolbar.tight { margin:0; gap:8px; flex-wrap:wrap; } .toolbar.tight .search { min-width:240px; }
+.pager { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin:12px 0 4px; font-variant-numeric:tabular-nums; } .pager .muted { margin-inline-end:auto; } .pager button { padding:5px 14px; }

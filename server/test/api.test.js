@@ -1621,6 +1621,13 @@ test('paying by transfer: the amount is worked out, the receipt is attached, and
   assert.deepEqual((await sub()).methods.map((m) => m.title), ['إنستاباي']);
   assert.deepEqual((await api('GET', '/api/subscription', { token: other })).body.methods.map((m) => m.title), ['Bank transfer']);
 
+  // the platform's company list: searched, filtered and paged
+  const found = (await P(`/tenants?page=1&size=5&q=${encodeURIComponent(emailOf('bill2'))}`, undefined, 'GET')).body;
+  assert.deepEqual([found.total, found.items.length, found.items[0].id], [1, 1, await tenantIdOf('bill2')]);
+  const paged = (await P('/tenants?page=2&size=5', undefined, 'GET')).body;
+  assert.ok(paged.items.length <= 5 && paged.total >= 2 && paged.page === 2);
+  assert.ok((await P('/tenants?page=1&state=paid', undefined, 'GET')).body.items.every((c) => c.paid_until));
+
   // a company without a country chooses it once; after that only the platform changes it
   assert.equal((await api('POST', '/api/subscription/country', { token, body: { country: 'SA' } })).status, 409);
   await pool.query('UPDATE tenants SET country = NULL WHERE id = $1', [await tenantIdOf('bill2')]);

@@ -403,13 +403,19 @@ export default function PlatformPage() {
   const [planError, setPlanError] = useState('');
   useEffect(() => { setPlanError(''); }, [planEditing]);
 
+  // The company list is searched and paged on the server, so it stays quick however many companies there are.
+  const [find, setFind] = useState({ q: '', state: '', page: 1 });
+  const [total, setTotal] = useState(0);
+  const SIZE = 25;
   const load = async () => {
     try {
-      const [tn, pl, ov] = await Promise.all([api('/platform/tenants'), api('/platform/plans'), api('/platform/overview')]);
-      setTenants(tn); setPlans(pl); setOverview(ov);
+      const qs = new URLSearchParams({ page: find.page, size: SIZE, ...(find.q ? { q: find.q } : {}), ...(find.state ? { state: find.state } : {}) });
+      const [tn, pl, ov] = await Promise.all([api(`/platform/tenants?${qs}`), api('/platform/plans'), api('/platform/overview')]);
+      setTenants(tn.items); setTotal(tn.total); setPlans(pl); setOverview(ov);
     } catch (err) { setError(err.message); }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { const timer = setTimeout(load, find.q ? 300 : 0); return () => clearTimeout(timer); }, [find.q, find.state, find.page]);
+  const pages = Math.max(1, Math.ceil(total / SIZE));
   const run = async (fn) => { try { setError(''); await fn(); await load(); } catch (err) { setError(err.message); } };
   const patchTenant = (id, body) => run(() => api(`/platform/tenants/${id}`, { method: 'PATCH', body }));
   const subscription = (c) => (c.status !== 'active' ? null : c.expired ? ['suspended', t('plat.expired')] : c.paid_until ? ['active', t('plat.paid')]
@@ -430,7 +436,16 @@ export default function PlatformPage() {
             </ul>
           )}
           <section className="card">
-            <h2>{t('plat.companies')}</h2>
+            <div className="subs-head">
+              <h2>{t('plat.companies')}</h2>
+              <div className="toolbar tight">
+                <input className="search" placeholder={t('plat.findCompany')} value={find.q} onChange={(e) => setFind({ ...find, q: e.target.value, page: 1 })} />
+                <select className="filter" value={find.state} onChange={(e) => setFind({ ...find, state: e.target.value, page: 1 })} aria-label={t('team.status')}>
+                  <option value="">{t('plat.allStates')}</option>
+                  {['pending', 'trial', 'paid', 'expired', 'suspended'].map((k) => <option key={k} value={k}>{t(`plat.state.${k}`)}</option>)}
+                </select>
+              </div>
+            </div>
             <div className="table-wrap">
               <table className="companies">
                 <thead><tr>
@@ -477,6 +492,13 @@ export default function PlatformPage() {
                   })}
                 </tbody>
               </table>
+            </div>
+            {tenants.length === 0 && <p className="muted pad">{t('plat.noCompanies')}</p>}
+            <div className="pager">
+              <span className="muted">{total === 0 ? 0 : (find.page - 1) * SIZE + 1}–{Math.min(find.page * SIZE, total)} {t('pay.l.of')} {total}</span>
+              <button type="button" disabled={find.page <= 1} onClick={() => setFind({ ...find, page: find.page - 1 })}>{t('plat.prev')}</button>
+              <span>{find.page} / {pages}</span>
+              <button type="button" disabled={find.page >= pages} onClick={() => setFind({ ...find, page: find.page + 1 })}>{t('plat.next')}</button>
             </div>
             <p className="muted">{t('plat.datesHelp')}</p>
           </section>

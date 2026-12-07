@@ -39,7 +39,18 @@ router.get('/overview', async (_req, res) => {
 });
 
 // Companies with what they use against what their plan allows.
-router.get('/tenants', async (_req, res) => {
+router.get('/tenants', async (req, res) => {
+  // With ?page the list is searched, filtered and cut into pages ({ items, total }); without it, everything comes back.
+  const f = z.object({
+    q: z.string().trim().max(80).optional(), state: z.enum(['pending', 'trial', 'paid', 'expired', 'suspended']).optional(),
+    page: z.coerce.number().int().min(1).max(100000).optional(), size: z.coerce.number().int().min(5).max(200).default(25),
+  }).parse(req.query);
+  const where = `($1::text IS NULL OR t.name ILIKE '%' || $1 || '%' OR EXISTS (SELECT 1 FROM users su WHERE su.tenant_id = t.id AND (su.email ILIKE '%' || $1 || '%' OR su.name ILIKE '%' || $1 || '%')))
+    AND ($2::text IS NULL OR CASE $2 WHEN 'pending' THEN t.status = 'pending' WHEN 'suspended' THEN t.status = 'suspended'
+      WHEN 'expired' THEN t.status = 'active' AND (${EXPIRED})
+      WHEN 'paid' THEN t.status = 'active' AND COALESCE(t.paid_until >= CURRENT_DATE, false)
+      WHEN 'trial' THEN t.status = 'active' AND t.paid_until IS NULL AND t.trial_ends_at > now() END)`;
+  const args = [f.q || null, f.state || null];
   const { rows } = await systemQuery(
     `SELECT t.id, t.name, t.status, t.plan_id, t.created_at, t.country, t.trial_ends_at, t.paid_until, t.last_seen_at,
             t.requested_plan_id, t.requested_cycle, t.plan_requested_at,
@@ -50,8 +61,11 @@ router.get('/tenants', async (_req, res) => {
             (SELECT count(*)::int FROM intake_items i WHERE i.tenant_id = t.id AND i.created_at > now() - interval '30 days') AS intake_30d,
             (SELECT u.email FROM users u WHERE u.tenant_id = t.id ORDER BY u.created_at LIMIT 1) AS owner_email,
             (SELECT u.name FROM users u WHERE u.tenant_id = t.id ORDER BY u.created_at LIMIT 1) AS owner_name
-       FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id ORDER BY (t.status = 'pending') DESC, t.created_at DESC`);
-  res.json(rows);
+       FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id WHERE ${where}
+      ORDER BY (t.status = 'pending') DESC, t.created_at DESC, t.id ${f.page ? `LIMIT ${f.size} OFFSET ${(f.page - 1) * f.size}` : ''}`, args);
+  if (!f.page) return res.json(rows);
+  const total = (await systemQuery(`SELECT count(*)::int AS n FROM tenants t WHERE ${where}`, args)).rows[0].n;
+  res.json({ items: rows, total, page: f.page, size: f.size });
 });
 
 router.patch('/tenants/:id', async (req, res) => {
