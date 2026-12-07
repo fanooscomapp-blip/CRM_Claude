@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Thread } from './InboxPage.jsx';
 import { api } from '../lib/api.js';
 import { t, dateTime, SOURCES, sourceLabel, money2 } from '../lib/i18n.js';
 import TaskModal from './TaskModal.jsx';
@@ -69,6 +70,13 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
     try { await api(`/leads/${lead.id}/activities`, { method: 'POST', body: entry }); setEntry({ ...entry, body: '' }); loadSide(); }
     catch (err) { setError(err.message); }
   };
+  // The contact's WhatsApp conversation, shown in the card's "WhatsApp" tab.
+  const [chat, setChat] = useState(null);
+  const [view, setView] = useState('activity');
+  const loadChat = () => (lead?.contact_id ? api(`/conversations/by-contact/${lead.contact_id}`).then((r) => { setChat(r); return r; }).catch(() => setChat({ connected: false, conversation: null })) : Promise.resolve(null));
+  useEffect(() => { if (!isNew && lead.phone) loadChat().then((r) => { if (r?.conversation && (lead.source === 'whatsapp' || r.conversation.unread > 0)) setView('chat'); }); }, [lead?.id]);
+  const startChat = () => api('/conversations', { method: 'POST', body: { contact_id: lead.contact_id } }).then(loadChat).catch((err) => setError(err.message));
+
   const toggleTask = (task) => api(`/tasks/${task.id}`, { method: 'PATCH', body: { done: !task.done_at } }).then(loadSide).catch((err) => setError(err.message));
 
   return (
@@ -173,22 +181,42 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                 </button>
               ))}
 
-              <h3 className="spaced">{t('lead.activity')}</h3>
-              <form className="row" onSubmit={addActivity}>
-                <select className="narrow" value={entry.type} onChange={(e) => setEntry({ ...entry, type: e.target.value })}>
-                  {ACTIVITY_TYPES.map((k) => <option key={k} value={k}>{t(`act.${k}`)}</option>)}
-                </select>
-                <input placeholder={t('lead.notePlaceholder')} value={entry.body} onChange={(e) => setEntry({ ...entry, body: e.target.value })} />
-                <button>{t('common.add')}</button>
-              </form>
-              <div className="timeline">
-                {activities.map((a) => (
-                  <div key={a.id} className={`note ${SYSTEM_TYPES.includes(a.type) ? 'system' : ''}`}>
-                    <div><span className="tag">{t(`act.${a.type}`)}</span> {a.body}</div>
-                    <div className="muted">{a.user_name} · {dateTime(a.created_at)}</div>
-                  </div>
-                ))}
+              {/* The deal's WhatsApp chat sits beside its activity, so nobody has to leave the card to read or answer. */}
+              <div className="seg lead-tabs" role="tablist">
+                <button type="button" role="tab" aria-selected={view === 'activity'} className={view === 'activity' ? 'active' : ''} onClick={() => setView('activity')}>{t('lead.activity')}</button>
+                {lead.phone && <button type="button" role="tab" aria-selected={view === 'chat'} className={view === 'chat' ? 'active' : ''} onClick={() => setView('chat')}>{t('lead.chat')}{chat?.conversation?.unread > 0 && view !== 'chat' && <span className="nav-count">{chat.conversation.unread}</span>}</button>}
               </div>
+              {view === 'chat' ? (
+                <div className="lead-chat">
+                  {!chat ? <p className="muted">{t('app.loading')}</p>
+                    : chat.conversation ? <Thread conv={chat.conversation} users={users} can={can} onChanged={loadChat} embedded />
+                    : !chat.connected ? <p className="muted">{t('lead.chatNoConn')}</p>
+                    : (
+                      <div className="lead-chat-empty">
+                        <p className="muted">{t('lead.chatNone')}</p>
+                        {editable && <button type="button" className="wa-button" onClick={startChat}>{t('lead.chatStart')}</button>}
+                      </div>
+                    )}
+                </div>
+              ) : (
+                <>
+                <form className="row" onSubmit={addActivity}>
+                  <select className="narrow" value={entry.type} onChange={(e) => setEntry({ ...entry, type: e.target.value })}>
+                    {ACTIVITY_TYPES.map((k) => <option key={k} value={k}>{t(`act.${k}`)}</option>)}
+                  </select>
+                  <input placeholder={t('lead.notePlaceholder')} value={entry.body} onChange={(e) => setEntry({ ...entry, body: e.target.value })} />
+                  <button>{t('common.add')}</button>
+                </form>
+                <div className="timeline">
+                  {activities.map((a) => (
+                    <div key={a.id} className={`note ${SYSTEM_TYPES.includes(a.type) ? 'system' : ''}`}>
+                      <div><span className="tag">{t(`act.${a.type}`)}</span> {a.body}</div>
+                      <div className="muted">{a.user_name} · {dateTime(a.created_at)}</div>
+                    </div>
+                  ))}
+                </div>
+                </>
+              )}
             </div>
           )}
         </div>

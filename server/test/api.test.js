@@ -582,6 +582,10 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   let convs = (await api('GET', '/api/conversations', { token })).body;
   assert.deepEqual(convs.map((c) => [c.contact_name, c.phone, c.unread, c.last_preview]), [['Customer One', '+201005550001', 1, 'السلام عليكم']]);
   assert.equal((await api('GET', '/api/pulse', { token })).body.unread, 1); // the menu shows it
+  // the deal card finds the contact's conversation without opening the inbox; a contact without one gets none
+  const byContact = (await api('GET', `/api/conversations/by-contact/${convs[0].contact_id}`, { token })).body;
+  assert.deepEqual([byContact.connected, byContact.conversation.id, byContact.conversation.unread], [true, convs[0].id, 1]);
+  assert.equal((await api('GET', '/api/conversations/by-contact/00000000-0000-4000-8000-000000000000', { token })).body.conversation, null);
   const leads = (await api('GET', '/api/leads', { token })).body;
   assert.deepEqual(leads.map((l) => [l.name, l.source]), [['Customer One', 'whatsapp']]);
   await hook(inbound('wamid.in.2', '201005550001', 'عندي استفسار'));

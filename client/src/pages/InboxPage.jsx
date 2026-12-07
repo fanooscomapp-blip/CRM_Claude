@@ -23,7 +23,8 @@ function Media({ message }) {
   return <a className="media-file" href={url} download={message.media_name || 'file'}>{message.media_name || label} · {t('wa.download')}</a>;
 }
 
-function Thread({ conv, users, can, onChanged }) {
+// embedded = shown inside a deal card: the card already names the person, so the header is left out.
+export function Thread({ conv, users, can, onChanged, embedded = false }) {
   const [data, setData] = useState(null);
   const [text, setText] = useState('');
   const [templates, setTemplates] = useState(null);
@@ -62,6 +63,7 @@ function Thread({ conv, users, can, onChanged }) {
   let lastDay = '';
   return (
     <section className="thread">
+      {!embedded && (
       <header className="thread-head">
         <span className="avatar">{initials(conv.contact_name)}</span>
         <div className="thread-who"><strong>{conv.contact_name}</strong><small className="muted num" dir="ltr">{conv.phone}</small></div>
@@ -75,6 +77,7 @@ function Thread({ conv, users, can, onChanged }) {
           </select>
         )}
       </header>
+      )}
 
       <div className="bubbles">
         {data?.messages.map((m) => {
