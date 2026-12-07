@@ -45,7 +45,8 @@ export default function App() {
   // How many people wait in the review queue, shown next to its menu entry and kept current by the pulse.
   const [waiting, setWaiting] = useState(0);
   const refreshWaiting = () => pulseNow();
-  usePulse((now) => { if (user && !user.platform) setWaiting(now.waiting); });
+  const [unread, setUnread] = useState(0); // unread WhatsApp messages in the conversations this person can see
+  usePulse((now) => { if (user && !user.platform) { setWaiting(now.waiting); setUnread(now.unread || 0); } });
   useEffect(() => { pulseEnable(user && !user.platform); return () => pulseEnable(false); }, [user?.id, user?.platform]);
   // Open (or start) the WhatsApp conversation with a contact from anywhere in the app.
   const openChat = async (contactId) => { const r = await api('/conversations', { method: 'POST', body: { contact_id: contactId } }); setChatId(r.id); setTab('inbox'); };
@@ -126,7 +127,7 @@ export default function App() {
         <nav>
           {!user.platform && TABS.filter((k) => (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
             <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => goTo(k)}>
-              <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}
+              <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'inbox' && unread > 0 && <span className="nav-count">{unread > 99 ? '99+' : unread}</span>}
             </button>
           ))}
         </nav>

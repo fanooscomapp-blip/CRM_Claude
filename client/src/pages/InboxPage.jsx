@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useOnPulse } from '../lib/pulse.js';
+import { useOnPulse, pulseNow } from '../lib/pulse.js';
 import { api, blobUrl } from '../lib/api.js';
 import { t, initials, relTime, timeOnly, dateOnly, dayKey, getLang } from '../lib/i18n.js';
 
@@ -37,7 +37,7 @@ function Thread({ conv, users, can, onChanged }) {
 
   const load = useCallback(() => api(`/conversations/${conv.id}/messages`).then((d) => {
     setData(d);
-    if (d.messages.length !== count.current) { count.current = d.messages.length; setTimeout(() => end.current?.scrollIntoView({ block: 'end' }), 0); }
+    if (d.messages.length !== count.current) { count.current = d.messages.length; pulseNow(); /* opening or receiving marks them read: let the menu count follow */ setTimeout(() => end.current?.scrollIntoView({ block: 'end' }), 0); }
   }).catch((e) => setError(e.message)), [conv.id]);
 
   useEffect(() => { setData(null); count.current = 0; setError(''); setText(''); load(); const id = setInterval(() => { if (!document.hidden) load(); }, 20000); return () => clearInterval(id); }, [load]); // the slow timer only keeps the delivered/read ticks fresh

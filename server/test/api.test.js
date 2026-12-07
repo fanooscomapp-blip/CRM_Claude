@@ -581,6 +581,7 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   assert.equal((await hook(inbound('wamid.in.1', '201005550001', 'السلام عليكم'))).status, 200);
   let convs = (await api('GET', '/api/conversations', { token })).body;
   assert.deepEqual(convs.map((c) => [c.contact_name, c.phone, c.unread, c.last_preview]), [['Customer One', '+201005550001', 1, 'السلام عليكم']]);
+  assert.equal((await api('GET', '/api/pulse', { token })).body.unread, 1); // the menu shows it
   const leads = (await api('GET', '/api/leads', { token })).body;
   assert.deepEqual(leads.map((l) => [l.name, l.source]), [['Customer One', 'whatsapp']]);
   await hook(inbound('wamid.in.2', '201005550001', 'عندي استفسار'));
@@ -590,6 +591,7 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   let thread = (await api('GET', `/api/conversations/${id}/messages`, { token })).body;
   assert.deepEqual([thread.messages.length, thread.window_open, thread.deals.length], [2, true, 1]);
   assert.equal((await api('GET', '/api/conversations', { token })).body[0].unread, 0); // opening marks as read
+  assert.equal((await api('GET', '/api/pulse', { token })).body.unread, 0);
 
   // reply inside the window goes to Meta with this company's token and number
   const sent = await api('POST', `/api/conversations/${id}/messages`, { token, body: { text: 'أهلاً بك' } });
@@ -1457,7 +1459,8 @@ test('page sources the platform has not opened stay off', async () => {
 test('pulse moves when something arrives, and the dashboard carries the trend and outcomes', async () => {
   const token = await signup('pulse');
   const a = (await api('GET', '/api/pulse', { token })).body;
-  assert.deepEqual(Object.keys(a).sort(), ['inbox', 'intake', 'leads', 'waiting']);
+  assert.deepEqual(Object.keys(a).sort(), ['inbox', 'intake', 'leads', 'unread', 'waiting']);
+  assert.equal(a.unread, 0);
   assert.deepEqual((await api('GET', '/api/pulse', { token })).body, a); // nothing happened: nothing moved
   const lead = await api('POST', '/api/leads', { token, body: { name: 'Pulse Lead', phone: '+201000000777', source: 'facebook' } });
   assert.equal(lead.status, 201);

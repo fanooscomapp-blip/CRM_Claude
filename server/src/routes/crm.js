@@ -494,8 +494,11 @@ router.get('/pulse', async (req, res) => {
     `SELECT (SELECT count(*) FROM intake_items WHERE status = 'new')::int AS waiting,
             (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM intake_items) AS intake, -- updated_at also moves when a new message joins an existing item
             (SELECT COALESCE(max(last_message_at)::text, '') || ':' || COALESCE(sum(unread), 0) FROM conversations) AS inbox,
-            (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM leads) AS leads`))).rows[0];
-  res.set('Cache-Control', 'no-store').json({ waiting: req.can('leads.create') ? r.waiting : 0, intake: `${r.waiting}:${r.intake}`, inbox: r.inbox, leads: r.leads });
+            -- unread messages in the conversations this person can see (their own and their team's, or all for a manager)
+            (SELECT COALESCE(sum(cv.unread), 0)::int FROM conversations cv
+              WHERE $1::uuid[] IS NULL OR cv.assigned_to = ANY($1) OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = ANY($1))) AS unread,
+            (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM leads) AS leads`, [req.scopeIds ?? null]))).rows[0];
+  res.set('Cache-Control', 'no-store').json({ waiting: req.can('leads.create') ? r.waiting : 0, unread: r.unread, intake: `${r.waiting}:${r.intake}`, inbox: r.inbox, leads: r.leads });
 });
 
 export default router;
