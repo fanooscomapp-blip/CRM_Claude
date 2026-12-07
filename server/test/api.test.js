@@ -1522,3 +1522,15 @@ test('other systems send leads in with a company key', async () => {
   await pool.query("UPDATE tenants SET trial_ends_at = now() - interval '1 day', paid_until = NULL WHERE id = $1", [await tenantIdOf('apik')]);
   assert.equal((await post(direct.body.key, { name: 'After expiry' })).status, 403);
 });
+
+test('remember me keeps the session for weeks; without it, hours', async () => {
+  await signup('remem');
+  const life = (token) => { const p = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()); return (p.exp - p.iat) / 3600; };
+  const plain = await api('POST', '/api/auth/login', { body: { email: emailOf('remem'), password } });
+  const kept = await api('POST', '/api/auth/login', { body: { email: emailOf('remem'), password, remember: true } });
+  assert.deepEqual([plain.status, life(plain.body.token), kept.status, life(kept.body.token)], [200, 12, 200, 30 * 24]);
+  assert.equal((await api('GET', '/api/auth/me', { token: kept.body.token })).status, 200);
+  // the platform admin's session stays short whatever is asked
+  const boss = await api('POST', '/api/auth/login', { body: { email: adminEmail, password, remember: true } });
+  assert.equal(life(boss.body.token), 12);
+});

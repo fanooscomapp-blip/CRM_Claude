@@ -97,7 +97,7 @@ export default function App() {
     return (
       <AuthPage key={lang} notice={notice} langButton={langButton} resetToken={resetToken} isInvite={Boolean(linkFromUrl()?.invite)} isAdminInvite={Boolean(linkFromUrl()?.admin)} onResetDone={clearReset}
         start={entry?.start} plan={entry?.plan} country={entry?.country} onBack={resetToken ? null : () => setEntry(null)}
-        onAuth={(token) => { setToken(token); setLoading(true); loadMe(); }} />
+        onAuth={(token, remember) => { setToken(token, remember); setLoading(true); loadMe(); }} />
     );
   }
 

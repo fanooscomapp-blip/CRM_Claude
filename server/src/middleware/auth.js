@@ -5,8 +5,9 @@ import { withTenant, systemQuery } from '../db/index.js';
 import { tenantPlan } from '../lib/limits.js';
 import { PERMISSIONS } from '../lib/permissions.js';
 
-export const signToken = (user) =>
-  jwt.sign({ sub: user.id, tid: user.tenant_id }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
+// remember = the person ticked "remember me" at sign-in: the session lasts weeks instead of hours.
+export const signToken = (user, remember = false) =>
+  jwt.sign({ sub: user.id, tid: user.tenant_id }, config.jwtSecret, { expiresIn: remember ? config.jwtRememberIn : config.jwtExpiresIn });
 
 export const signPlatformToken = (admin) =>
   jwt.sign({ sub: admin.id, pa: true }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });

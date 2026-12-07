@@ -582,3 +582,5 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 .api-new { align-items:end; margin-top:12px; } .api-new label { flex:1 1 180px; }
 .code-box { position:relative; background:#12262B; border-radius:10px; margin:10px 0; } .code-box pre { margin:0; padding:14px 14px 40px; overflow-x:auto; color:#DDEBE9; font-size:12.5px; line-height:1.7; text-align:left; }
 .code-box button { position:absolute; bottom:8px; right:8px; padding:4px 12px; font-size:12.5px; }
+
+.check.remember { align-items:center; margin:2px 0 4px; cursor:pointer; } .check.remember input { width:auto; margin:0; }

@@ -97,7 +97,7 @@ router.post('/register', async (req, res) => {
 const DUMMY_HASH = '$2b$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalidinv';
 
 router.post('/login', async (req, res) => {
-  const body = z.object({ email: z.string().trim().toLowerCase(), password: z.string() }).parse(req.body);
+  const body = z.object({ email: z.string().trim().toLowerCase(), password: z.string(), remember: z.boolean().optional() }).parse(req.body);
 
   const admin = (await systemQuery('SELECT id, password_hash FROM platform_admins WHERE lower(email) = $1', [body.email])).rows[0];
   if (admin) {
@@ -115,7 +115,7 @@ router.post('/login', async (req, res) => {
   if (user.status === 'pending') throw new HttpError(403, 'Company pending approval');
   if (user.status !== 'active') throw new HttpError(403, 'Company suspended');
   if (user.email_verify_pending) throw new HttpError(403, 'Email not verified');
-  res.json({ token: signToken(user) });
+  res.json({ token: signToken(user, body.remember === true) }); // platform admins always get the short session
 });
 
 router.get('/me', requireAnySession, (req, res) =>

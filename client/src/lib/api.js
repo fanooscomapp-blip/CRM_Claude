@@ -1,8 +1,15 @@
 import { errorText } from './i18n.js';
 
 const TOKEN_KEY = 'crm_token';
-export const getToken = () => { try { return localStorage.getItem(TOKEN_KEY); } catch { return null; } };
-export const setToken = (t) => { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch { /* private mode */ } };
+// The session lives in this browser window only (gone when the browser closes) unless the person ticked
+// "remember me", in which case it is kept on the device.
+export const getToken = () => { try { return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY); } catch { return null; } };
+export const setToken = (t, remember = false) => {
+  try {
+    sessionStorage.removeItem(TOKEN_KEY); localStorage.removeItem(TOKEN_KEY);
+    if (t) (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, t);
+  } catch { /* private mode */ }
+};
 
 export async function api(path, { method = 'GET', body } = {}) {
   const token = getToken();

@@ -11,6 +11,7 @@ export const config = {
   databaseUrl: required('DATABASE_URL'),
   jwtSecret: required('JWT_SECRET'),
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '12h',
+  jwtRememberIn: process.env.JWT_REMEMBER_IN || '30d', // how long "remember me" keeps a person signed in
   encryptionKey: process.env.ENCRYPTION_KEY || '',
   corsOrigin: process.env.CORS_ORIGIN || '',
   publicUrl: (process.env.PUBLIC_URL || '').replace(/\/$/, ''),
