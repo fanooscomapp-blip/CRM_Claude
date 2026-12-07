@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api } from '../lib/api.js';
+import { api, blobUrl } from '../lib/api.js';
+import { Lines } from './SubscriptionPanel.jsx';
 import { t, dateOnly, relTime, getLang } from '../lib/i18n.js';
 import { COUNTRIES } from '../lib/countries.js';
 
@@ -9,12 +10,12 @@ const EMPTY_PLAN = { name: '', name_en: '', tagline: '', tagline_en: '', max_use
 const toForm = (p) => ({ id: p.id, name: p.name, name_en: p.name_en || '', tagline: p.tagline || '', tagline_en: p.tagline_en || '', max_users: p.max_users ?? '', max_leads: p.max_leads ?? '',
   whatsapp: Boolean(p.features?.whatsapp), meta: Boolean(p.features?.meta), ai: Boolean(p.features?.ai), is_default: p.is_default,
   price_model: p.price_model || 'flat', is_public: Boolean(p.is_public), is_featured: Boolean(p.is_featured), sort_order: p.sort_order ?? 0, trial_days: p.trial_days ?? 14,
-  prices: Object.entries(p.prices || {}).map(([country, v]) => ({ country, currency: v.currency, monthly: v.monthly ?? '', yearly: v.yearly ?? '' })) });
+  prices: Object.entries(p.prices || {}).map(([country, v]) => ({ country, currency: v.currency, monthly: v.monthly ?? '', yearly: v.yearly ?? '', extra_user_monthly: v.extra_user_monthly ?? '', extra_user_yearly: v.extra_user_yearly ?? '' })) });
 const num = (v) => (v === '' || v == null ? null : Number(v));
 const toBody = (f) => ({ name: f.name, name_en: f.name_en || null, tagline: f.tagline || null, tagline_en: f.tagline_en || null, max_users: num(f.max_users), max_leads: num(f.max_leads),
   features: { whatsapp: f.whatsapp, meta: f.meta, ai: f.ai }, is_default: f.is_default, price_model: f.price_model, is_public: f.is_public, is_featured: f.is_featured,
   sort_order: Number(f.sort_order) || 0, trial_days: Number(f.trial_days) || 0,
-  prices: Object.fromEntries(f.prices.filter((r) => r.country && r.currency).map((r) => [r.country, { currency: r.currency.toUpperCase(), monthly: num(r.monthly), yearly: num(r.yearly) }])) });
+  prices: Object.fromEntries(f.prices.filter((r) => r.country && r.currency).map((r) => [r.country, { currency: r.currency.toUpperCase(), monthly: num(r.monthly), yearly: num(r.yearly), extra_user_monthly: num(r.extra_user_monthly), extra_user_yearly: num(r.extra_user_yearly) }])) });
 
 function PlanRow({ plan, onSave, onDelete, isNew }) {
   const [f, setF] = useState(plan);
@@ -50,7 +51,7 @@ function PlanRow({ plan, onSave, onDelete, isNew }) {
       {f.prices.length > 0 && (
         <div className="table-wrap">
           <table className="prices">
-            <thead><tr><th>{t('land.country')}</th><th>{t('q.currency')}</th><th>{t('land.monthly')}</th><th>{t('land.yearly')}</th><th /></tr></thead>
+            <thead><tr><th>{t('land.country')}</th><th>{t('q.currency')}</th><th>{t('land.monthly')}</th><th>{t('land.yearly')}</th><th>{t('plat.extraMonthly')}</th><th>{t('plat.extraYearly')}</th><th /></tr></thead>
             <tbody>
               {f.prices.map((r, i) => (
                 <tr key={i}>
@@ -62,6 +63,8 @@ function PlanRow({ plan, onSave, onDelete, isNew }) {
                   <td><input dir="ltr" value={r.currency} onChange={(e) => setPrice(i, 'currency', e.target.value)} maxLength={3} required aria-label={t('q.currency')} /></td>
                   <td><input dir="ltr" type="number" min="0" step="0.01" value={r.monthly} onChange={(e) => setPrice(i, 'monthly', e.target.value)} aria-label={t('land.monthly')} /></td>
                   <td><input dir="ltr" type="number" min="0" step="0.01" value={r.yearly} onChange={(e) => setPrice(i, 'yearly', e.target.value)} aria-label={t('land.yearly')} /></td>
+                  <td><input dir="ltr" type="number" min="0" step="0.01" value={r.extra_user_monthly} onChange={(e) => setPrice(i, 'extra_user_monthly', e.target.value)} aria-label={t('plat.extraMonthly')} /></td>
+                  <td><input dir="ltr" type="number" min="0" step="0.01" value={r.extra_user_yearly} onChange={(e) => setPrice(i, 'extra_user_yearly', e.target.value)} aria-label={t('plat.extraYearly')} /></td>
                   <td><button type="button" className="danger" onClick={() => setF({ ...f, prices: f.prices.filter((_, j) => j !== i) })} aria-label={t('common.delete')}>✕</button></td>
                 </tr>
               ))}
@@ -69,7 +72,8 @@ function PlanRow({ plan, onSave, onDelete, isNew }) {
           </table>
         </div>
       )}
-      <button type="button" onClick={() => setF({ ...f, prices: [...f.prices, { country: used.includes('default') ? '' : 'default', currency: used.includes('default') ? '' : 'USD', monthly: '', yearly: '' }] })}>{t('plat.addPrice')}</button>
+      <button type="button" onClick={() => setF({ ...f, prices: [...f.prices, { country: used.includes('default') ? '' : 'default', currency: used.includes('default') ? '' : 'USD', monthly: '', yearly: '', extra_user_monthly: '', extra_user_yearly: '' }] })}>{t('plat.addPrice')}</button>
+      <p className="muted">{t('plat.extraHelp')}</p>
       <h3>{t('plat.onSite')}</h3>
       <div className="plan-checks">
         <label className="check"><input type="checkbox" checked={f.is_public} onChange={set('is_public')} />{t('plat.public')}</label>
@@ -83,6 +87,104 @@ function PlanRow({ plan, onSave, onDelete, isNew }) {
         {!isNew && plan.tenants === 0 && <button type="button" className="danger" onClick={onDelete}>{t('common.delete')}</button>}
         <button className="primary">{isNew ? t('plat.addPlan') : t('common.save')}</button>
       </div>
+    </form>
+  );
+}
+
+// Payments companies sent by transfer: check the receipt, then confirm (the change applies by itself) or reject.
+function OrdersCard({ onDecided }) {
+  const [view, setView] = useState('open');
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState('');
+  const load = () => api(`/platform/orders${view === 'done' ? '?status=done' : ''}`).then(setRows).catch((e) => setError(e.message));
+  useEffect(() => { setRows(null); load(); }, [view]);
+  const decide = async (o, verdict) => {
+    let note = null;
+    if (verdict === 'reject') { note = window.prompt(t('pord.why')); if (note === null) return; }
+    else if (!window.confirm(`${t('pord.confirmAsk')} ${o.amount} ${o.currency} · ${o.company}`)) return;
+    try { setError(''); await api(`/platform/orders/${o.id}/${verdict}`, { method: 'POST', body: { note } }); await load(); onDecided?.(); } catch (e) { setError(e.message); }
+  };
+  const receipt = (o) => blobUrl(`/platform/orders/${o.id}/proof`).then((u) => window.open(u, '_blank', 'noopener')).catch((e) => setError(e.message));
+  return (
+    <section className="card">
+      <div className="subs-head">
+        <h2>{t('pord.title')}</h2>
+        <div className="seg">
+          <button type="button" className={view === 'open' ? 'active' : ''} onClick={() => setView('open')}>{t('pord.open')}</button>
+          <button type="button" className={view === 'done' ? 'active' : ''} onClick={() => setView('done')}>{t('pord.done')}</button>
+        </div>
+      </div>
+      {error && <p className="error">{error}</p>}
+      {rows && rows.length === 0 && <p className="muted">{t(view === 'open' ? 'pord.none' : 'pord.noneDone')}</p>}
+      {(rows || []).map((o) => (
+        <div key={o.id} className={`pord ${o.status}`}>
+          <div className="pord-head">
+            <div><strong>{o.company}</strong>{o.country && <span className="muted"> · {o.country}</span>}
+              <div className="muted">{o.by_name} · <span dir="ltr">{o.by_email}</span></div></div>
+            <div className="pord-sum"><b dir="ltr">{Number(o.amount).toLocaleString('en')} {o.currency}</b>
+              <span className={`badge ${o.status === 'submitted' ? 'pending' : o.status === 'paid' ? 'active' : o.status === 'rejected' ? 'suspended' : ''}`}>{t(`pay.st.${o.status === 'awaiting_payment' ? 'awaiting' : o.status}`)}</span></div>
+          </div>
+          <p className="pord-what">{t(`pay.kind.${o.kind}`)} · <span dir="ltr">{o.ref}</span> · {dateOnly(o.submitted_at || o.created_at)}</p>
+          <Lines lines={o.lines} amount={o.amount} currency={o.currency} />
+          <p className="muted">
+            {o.payment_method && <>{t('pay.paidBy')}: {o.payment_method} · </>}{t('pay.transferNo')}: <span dir="ltr">{o.payment_ref || '—'}</span>
+            {o.has_proof && <> · <button type="button" className="link" onClick={() => receipt(o)}>{t('pay.viewReceipt')}</button></>}
+            {o.note && <> · {o.note}</>}{o.decided_by && <> · <span dir="ltr">{o.decided_by}</span></>}
+          </p>
+          {view === 'open' && (
+            <div className="actions">
+              <button type="button" className="primary" onClick={() => decide(o, 'confirm')}>{t('pord.confirm')}</button>
+              <button type="button" className="danger" onClick={() => decide(o, 'reject')}>{t('pord.reject')}</button>
+              {o.status !== 'submitted' && <span className="muted">{t('pord.notSentYet')}</span>}
+            </div>
+          )}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+// Where companies send the money. A country's own methods replace the general ones for companies of that country.
+function PayMethodsCard() {
+  const [rows, setRows] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const ar = getLang() === 'ar';
+  useEffect(() => { api('/platform/settings/payments').then((r) => setRows(r.methods)).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  if (!rows) return msg ? <section className="card"><p className="error">{msg.text}</p></section> : null;
+  const set = (i, k, v) => setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  const save = async (e) => {
+    e.preventDefault();
+    try { const r = await api('/platform/settings/payments', { method: 'PUT', body: { methods: rows.map((m) => ({ ...m, title_en: m.title_en || null, details_en: m.details_en || null })) } }); setRows(r.methods); setMsg({ ok: true, text: t('ai.saved') }); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <form className="card" onSubmit={save}>
+      <h2>{t('pm.title')}</h2>
+      <p className="muted">{t('pm.help')}</p>
+      {rows.map((m, i) => (
+        <div key={i} className="pm-row">
+          <div className="row">
+            <label>{t('land.country')}
+              <select value={m.country} onChange={(e) => set(i, 'country', e.target.value)}>
+                <option value="default">{t('plat.allOther')}</option>
+                {COUNTRIES.filter((c) => c.code !== 'OTHER').map((c) => <option key={c.code} value={c.code}>{ar ? c.ar : c.en}</option>)}
+              </select>
+            </label>
+            <label>{t('pm.name')}<input value={m.title} onChange={(e) => set(i, 'title', e.target.value)} required maxLength={80} placeholder={t('pm.nameEx')} /></label>
+            <label>{t('pm.nameEn')}<input dir="ltr" value={m.title_en || ''} onChange={(e) => set(i, 'title_en', e.target.value)} maxLength={80} /></label>
+          </div>
+          <div className="row">
+            <label>{t('pm.details')}<textarea rows="3" value={m.details} onChange={(e) => set(i, 'details', e.target.value)} required maxLength={600} placeholder={t('pm.detailsEx')} /></label>
+            <label>{t('pm.detailsEn')}<textarea rows="3" dir="ltr" value={m.details_en || ''} onChange={(e) => set(i, 'details_en', e.target.value)} maxLength={600} /></label>
+          </div>
+          <button type="button" className="danger" onClick={() => setRows(rows.filter((_, j) => j !== i))}>{t('common.delete')}</button>
+        </div>
+      ))}
+      <div className="actions">
+        <button type="button" onClick={() => setRows([...rows, { country: 'default', title: '', title_en: '', details: '', details_en: '' }])}>{t('pm.add')}</button>
+        <button className="primary">{t('common.save')}</button>
+      </div>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
     </form>
   );
 }
@@ -314,7 +416,7 @@ export default function PlatformPage() {
   return (
     <div className="page wide">
       <nav className="subnav" aria-label={t('plat.title')}>
-        {['companies', 'plans', 'admins', 'setup', 'log'].map((k) => <button key={k} type="button" className={tab === k ? 'active' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t(`plat.tab.${k}`)}</button>)}
+        {['companies', 'payments', 'plans', 'admins', 'setup', 'log'].map((k) => <button key={k} type="button" className={tab === k ? 'active' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t(`plat.tab.${k}`)}{k === 'payments' && overview?.payments_waiting > 0 && <span className="nav-count">{overview.payments_waiting}</span>}</button>)}
       </nav>
       {error && <div className="error">{error}</div>}
 
@@ -350,11 +452,15 @@ export default function PlatformPage() {
                           </select>
                           {c.requested_plan_id && <div className="plan-ask">{t('plat.asks')} <strong>{plans.find((p) => p.id === c.requested_plan_id)?.name || '—'}</strong> ({t(c.requested_cycle === 'yearly' ? 'land.yearly' : 'land.monthly')})</div>}
                         </td>
-                        <td><Usage used={c.users} max={c.max_users} /></td>
+                        <td><Usage used={c.users} max={c.max_users} />
+                          {c.max_users != null && <label className="extra-seats">{t('plat.extraSeats')}<input type="number" min="0" dir="ltr" defaultValue={c.extra_users} key={c.extra_users}
+                            onBlur={(e) => { const v = Math.max(0, Math.round(Number(e.target.value)) || 0); if (v !== c.extra_users) patchTenant(c.id, { extra_users: v }); }} /></label>}</td>
                         <td><Usage used={c.leads} max={c.max_leads} /></td>
                         <td className="muted">{c.last_seen_at ? relTime(c.last_seen_at) : '—'}<div>{c.messages_30d} {t('plat.msgs')} · {c.intake_30d} {t('plat.intake')}</div></td>
                         <td><input type="date" dir="ltr" value={dayOf(c.trial_ends_at)} onChange={(e) => patchTenant(c.id, { trial_ends_at: e.target.value || null })} aria-label={t('plat.trialEnds')} /></td>
-                        <td><input type="date" dir="ltr" value={dayOf(c.paid_until)} onChange={(e) => patchTenant(c.id, { paid_until: e.target.value || null })} aria-label={t('plat.paidUntil')} /></td>
+                        <td><input type="date" dir="ltr" value={dayOf(c.paid_until)} onChange={(e) => patchTenant(c.id, { paid_until: e.target.value || null })} aria-label={t('plat.paidUntil')} />
+                          {c.paid_until && <select className="cycle-pick" value={c.billing_cycle || 'monthly'} onChange={(e) => patchTenant(c.id, { billing_cycle: e.target.value })} aria-label={t('land.billing')}>
+                            <option value="monthly">{t('land.monthly')}</option><option value="yearly">{t('land.yearly')}</option></select>}</td>
                         <td>
                           {c.status === 'pending' && <button className="primary" onClick={() => patchTenant(c.id, { status: 'active' })}>{t('plat.approve')}</button>}
                           {c.status === 'active' && <button className="danger" onClick={() => patchTenant(c.id, { status: 'suspended' })}>{t('plat.suspend')}</button>}
@@ -370,6 +476,8 @@ export default function PlatformPage() {
           </section>
         </>
       )}
+
+      {tab === 'payments' && <><OrdersCard onDecided={load} /><PayMethodsCard /></>}
 
       {tab === 'plans' && (
         <section className="card">

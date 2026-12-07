@@ -23,3 +23,11 @@ export function guessCountry() {
 
 // The price of a plan for a country: that country's own price, else the plan's price for everywhere else.
 export const priceFor = (plan, country) => plan.prices?.[country] || plan.prices?.default || null;
+
+// What one user beyond the plan's own costs per period, or null when the plan sells none.
+export const extraFor = (plan, country, yearly) => {
+  const p = priceFor(plan, country);
+  if (!p || plan.max_users == null) return null;
+  const own = yearly ? p.extra_user_yearly : p.extra_user_monthly;
+  return own ?? (plan.price_model === 'per_user' ? (yearly ? p.yearly : p.monthly) : null) ?? null;
+};

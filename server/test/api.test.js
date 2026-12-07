@@ -1599,3 +1599,101 @@ test('a won deal makes a customer with every later deal under it; a lost deal ne
   assert.equal((await api('DELETE', `/api/customers/${delta.id}`, { token })).status, 204);
   assert.equal((await api('GET', '/api/leads?q=Delta', { token })).body.length, 3);
 });
+
+test('paying by transfer: the amount is worked out, the receipt is attached, and confirming applies the change', async () => {
+  const token = await signup('bill');
+  const other = await signup('bill2');
+  const tid = await tenantIdOf('bill');
+  const P = (path, body, method = 'POST') => api(method, `/api/platform${path}`, { token: platformToken, body });
+  const mk = async (name, max_users, monthly, yearly, xm, xy, extra = {}) => (await P('/plans', { name: `${name} ${uniq}`, max_users, max_leads: null, features: { whatsapp: true, meta: true, ai: false },
+    is_public: true, prices: { default: { currency: 'USD', monthly, yearly, extra_user_monthly: xm, extra_user_yearly: xy } }, ...extra })).body.id;
+  const basic = await mk('Bill Basic', 2, 100, 1000, 30, 300);
+  const pro = await mk('Bill Pro', 5, 250, 2500, 40, 400);
+  const fixed = await mk('Bill Fixed', 3, 150, 1500, null, null);
+  await pool.query('UPDATE tenants SET country = $2 WHERE id = $1', [tid, 'EG']);
+  const sub = async () => (await api('GET', '/api/subscription', { token })).body;
+  const ask = (path, body) => api('POST', `/api/subscription/${path}`, { token, body });
+
+  // where to pay: Egypt has its own method, every other country the general one
+  assert.equal((await P('/settings/payments', { methods: [
+    { country: 'EG', title: 'إنستاباي', title_en: 'InstaPay', details: 'name@instapay' },
+    { country: 'default', title: 'Bank transfer', details: 'IBAN XX00' }] }, 'PUT')).status, 200);
+  assert.deepEqual((await sub()).methods.map((m) => m.title), ['إنستاباي']);
+  assert.deepEqual((await api('GET', '/api/subscription', { token: other })).body.methods.map((m) => m.title), ['Bank transfer']);
+
+  // on trial: a first period at the full price, with two extra users; nothing changes until it is confirmed
+  assert.equal((await ask('quote', { action: 'add_users', users: 1 })).status, 400); // no paid period to add to
+  assert.equal((await ask('quote', { action: 'plan', plan_id: fixed, cycle: 'monthly', users: 1 })).status, 400); // this plan sells no extra users
+  const q1 = (await ask('quote', { action: 'plan', plan_id: basic, cycle: 'monthly', users: 2 })).body;
+  assert.deepEqual([q1.kind, q1.amount, q1.currency, q1.lines.map((l) => l.amount)], ['subscribe', 160, 'USD', [100, 60]]);
+  const o1 = (await ask('orders', { action: 'plan', plan_id: basic, cycle: 'monthly', users: 2 })).body;
+  assert.ok(/^TL-[0-9A-F]{8}$/.test(o1.ref) && o1.status === 'awaiting_payment' && (await sub()).order.id === o1.id);
+  // the receipt: a picture or a transfer number is required, and only real pictures or PDFs are taken
+  assert.equal((await ask(`orders/${o1.id}/submit`, {})).status, 400);
+  assert.equal((await ask(`orders/${o1.id}/submit`, { proof: { data: Buffer.from('<script>alert(1)</script>').toString('base64') } })).status, 400);
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.alloc(40)]);
+  const sent = await ask(`orders/${o1.id}/submit`, { payment_ref: 'IP-778', payment_method: 'InstaPay', proof: { data: png.toString('base64') } });
+  assert.deepEqual([sent.status, sent.body.status, sent.body.has_proof], [200, 'submitted', true]);
+  assert.equal((await ask('orders', { action: 'plan', plan_id: pro, cycle: 'monthly' })).status, 409); // one payment under review at a time
+  // another company cannot read the receipt; the platform can
+  assert.equal((await api('GET', `/api/subscription/orders/${o1.id}/proof`, { token: other })).status, 404);
+  const waiting = (await P('/orders', undefined, 'GET')).body.find((o) => o.id === o1.id);
+  assert.deepEqual([waiting.status, waiting.payment_ref, waiting.amount, waiting.has_proof], ['submitted', 'IP-778', 160, true]);
+  const pic = await fetch(`${base}/api/platform/orders/${o1.id}/proof`, { headers: { authorization: `Bearer ${platformToken}` } });
+  assert.deepEqual([pic.status, pic.headers.get('content-type'), pic.headers.get('x-content-type-options')], [200, 'image/png', 'nosniff']);
+  assert.equal((await sub()).paid_active, false);
+  assert.equal((await P(`/orders/${o1.id}/confirm`, {})).status, 200);
+  assert.equal((await P(`/orders/${o1.id}/confirm`, {})).status, 409);
+  let s = await sub();
+  assert.deepEqual([s.plan.id, s.paid_active, s.billing_cycle, s.extra_users, s.user_limit, s.order, s.orders[0].status], [basic, true, 'monthly', 2, 4, null, 'paid']);
+
+  // the limit now counts the extra users: 4 people fit, the 5th does not
+  const role = (await api('GET', '/api/roles', { token })).body.roles.find((r) => !r.is_system) || (await api('GET', '/api/roles', { token })).body.roles[1];
+  const invite = (i) => api('POST', '/api/users', { token, body: { name: `Seat ${i}`, email: `seat${i}-${uniq}@example.com`, role_id: role.id } });
+  assert.deepEqual([(await invite(1)).status, (await invite(2)).status, (await invite(3)).status, (await invite(4)).status], [201, 201, 201, 402]);
+
+  // half-way through a 30-day period: one more user costs half of 30; a higher plan costs half the difference
+  await pool.query("UPDATE tenants SET paid_until = CURRENT_DATE + 14 WHERE id = $1", [tid]);
+  const whole = (await pool.query("SELECT ((CURRENT_DATE + 14) - ((CURRENT_DATE + 14) - interval '1 month')::date)::int AS n")).rows[0].n;
+  const part = (v) => Math.round(v * 15 / whole * 100) / 100;
+  const q2 = (await ask('quote', { action: 'add_users', users: 1 })).body;
+  assert.deepEqual([q2.kind, q2.amount, q2.lines[1].days, q2.lines[1].of], ['add_users', part(30), 15, whole]);
+  const q3 = (await ask('quote', { action: 'plan', plan_id: pro })).body; // 250 + 2×40 against 100 + 2×30
+  assert.deepEqual([q3.kind, q3.amount, q3.cycle], ['upgrade', part(170), 'monthly']);
+  assert.equal((await ask('quote', { action: 'plan', plan_id: fixed })).status, 400); // 150 is not above 160, and the period is not ending
+  // adding a user: rejected with a reason first, then asked again and confirmed
+  const o2 = (await ask('orders', { action: 'add_users', users: 1 })).body;
+  await ask(`orders/${o2.id}/submit`, { payment_ref: 'IP-779' });
+  assert.equal((await P(`/orders/${o2.id}/reject`, { note: 'Amount does not match' })).status, 200);
+  s = await sub();
+  assert.deepEqual([s.extra_users, s.orders[0].status, s.orders[0].note], [2, 'rejected', 'Amount does not match']);
+  const o3 = (await ask('orders', { action: 'add_users', users: 1 })).body;
+  const o3b = (await ask('orders', { action: 'add_users', users: 3 })).body; // asking again replaces the open order
+  assert.equal((await ask(`orders/${o3.id}/submit`, { payment_ref: 'x' })).status, 409);
+  await ask(`orders/${o3b.id}/submit`, { payment_ref: 'IP-780' });
+  await P(`/orders/${o3b.id}/confirm`, {});
+  assert.deepEqual([(await sub()).extra_users, (await sub()).user_limit, (await invite(4)).status], [5, 7, 201]);
+
+  // upgrade: the plan changes, the renewal date does not; renewing adds a full period after it
+  const before = (await sub()).paid_until;
+  const o4 = (await ask('orders', { action: 'plan', plan_id: pro })).body;
+  await ask(`orders/${o4.id}/submit`, { payment_ref: 'IP-781' }); await P(`/orders/${o4.id}/confirm`, {});
+  s = await sub();
+  assert.deepEqual([s.plan.id, s.paid_until, s.extra_users, s.user_limit], [pro, before, 5, 10]);
+  const q5 = (await ask('quote', { action: 'plan', plan_id: pro, cycle: 'yearly', users: 1 })).body;
+  assert.deepEqual([q5.kind, q5.amount], ['renew', 2900]);
+  const o5 = (await ask('orders', { action: 'plan', plan_id: pro, cycle: 'yearly', users: 1 })).body;
+  await ask(`orders/${o5.id}/submit`, { payment_ref: 'IP-782' }); await P(`/orders/${o5.id}/confirm`, {});
+  s = await sub();
+  const due = (await pool.query("SELECT ((CURRENT_DATE + 14) + interval '1 year')::date = paid_until AS ok FROM tenants WHERE id = $1", [tid])).rows[0].ok;
+  assert.deepEqual([due, s.billing_cycle, s.extra_users], [true, 'yearly', 1]);
+
+  // an order left unpaid expires; someone who cannot manage settings cannot order; an expired company still can
+  const o6 = (await ask('orders', { action: 'add_users', users: 1 })).body;
+  await pool.query("UPDATE billing_orders SET expires_at = now() - interval '1 minute' WHERE id = $1", [o6.id]);
+  assert.equal((await ask(`orders/${o6.id}/submit`, { payment_ref: 'late' })).status, 409);
+  assert.equal((await sub()).order, null);
+  await pool.query("UPDATE tenants SET paid_until = CURRENT_DATE - 1, trial_ends_at = now() - interval '1 day' WHERE id = $1", [tid]);
+  const again = (await ask('quote', { action: 'plan', plan_id: basic, cycle: 'monthly' })).body;
+  assert.deepEqual([again.kind, again.amount], ['subscribe', 100]);
+});

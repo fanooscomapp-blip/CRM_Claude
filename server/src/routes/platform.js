@@ -9,6 +9,7 @@ import { sha256 } from '../lib/tokens.js';
 import { config } from '../lib/config.js';
 import { channelSettings } from '../lib/channels.js';
 import { captchaSettings } from '../lib/captcha.js';
+import { applyOrder } from '../lib/billing.js';
 
 // Platform (super admin) API: approve/suspend companies, assign plans, manage plans.
 // Every route here is behind requirePlatform and deliberately works across tenants.
@@ -30,6 +31,7 @@ router.get('/overview', async (_req, res) => {
             count(*) FILTER (WHERE t.status = 'suspended')::int AS suspended,
             count(*) FILTER (WHERE t.status = 'active' AND NOT (${EXPIRED}))::int AS active,
             count(*) FILTER (WHERE t.status = 'active' AND t.paid_until IS NULL AND t.trial_ends_at > now())::int AS on_trial,
+            (SELECT count(*)::int FROM billing_orders o WHERE o.status = 'submitted') AS payments_waiting,
             count(*) FILTER (WHERE t.status = 'active' AND ${EXPIRED})::int AS expired,
             count(*) FILTER (WHERE t.created_at > now() - interval '30 days')::int AS new_30d
        FROM tenants t`);
@@ -41,7 +43,7 @@ router.get('/tenants', async (_req, res) => {
   const { rows } = await systemQuery(
     `SELECT t.id, t.name, t.status, t.plan_id, t.created_at, t.country, t.trial_ends_at, t.paid_until, t.last_seen_at,
             t.requested_plan_id, t.requested_cycle, t.plan_requested_at,
-            (${EXPIRED}) AS expired, p.max_users, p.max_leads,
+            (${EXPIRED}) AS expired, p.max_users + t.extra_users AS max_users, p.max_leads, t.extra_users, t.billing_cycle,
             (SELECT count(*)::int FROM users u WHERE u.tenant_id = t.id AND u.is_active) AS users,
             (SELECT count(*)::int FROM leads l WHERE l.tenant_id = t.id) AS leads,
             (SELECT count(*)::int FROM messages m WHERE m.tenant_id = t.id AND m.created_at > now() - interval '30 days') AS messages_30d,
@@ -60,6 +62,8 @@ router.patch('/tenants/:id', async (req, res) => {
     plan_id: uuid.nullable().optional(),
     trial_ends_at: day,   // null = no trial limit
     paid_until: day,      // null = not paid; with no trial date either, the company is not time-limited
+    extra_users: z.number().int().min(0).max(5000).optional(),
+    billing_cycle: z.enum(['monthly', 'yearly']).optional(),
   }).parse(req.body);
   try {
     const { rows } = await systemQuery(
@@ -67,10 +71,11 @@ router.patch('/tenants/:id', async (req, res) => {
               plan_id = CASE WHEN $3::boolean THEN $4::uuid ELSE plan_id END,
               requested_plan_id = CASE WHEN $3::boolean THEN NULL ELSE requested_plan_id END, -- choosing a plan answers the company's request
               trial_ends_at = CASE WHEN $5::boolean THEN ($6::date + interval '1 day' - interval '1 second') ELSE trial_ends_at END,
-              paid_until = CASE WHEN $7::boolean THEN $8::date ELSE paid_until END
+              paid_until = CASE WHEN $7::boolean THEN $8::date ELSE paid_until END,
+              extra_users = COALESCE($9, extra_users), billing_cycle = COALESCE($10, billing_cycle, CASE WHEN $7::boolean AND $8::date IS NOT NULL THEN 'monthly' END)
         WHERE id = $1 RETURNING id, name, status, plan_id, trial_ends_at, paid_until`,
       [id, body.status ?? null, body.plan_id !== undefined, body.plan_id ?? null,
-        body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null]);
+        body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null, body.extra_users ?? null, body.billing_cycle ?? null]);
     if (!rows[0]) throw notFound();
     audit(req, 'company.update', rows[0].name, body);
     res.json(rows[0]);
@@ -80,7 +85,8 @@ router.patch('/tenants/:id', async (req, res) => {
   }
 });
 
-const price = z.object({ currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/), monthly: z.number().min(0).max(1e9).nullable().default(null), yearly: z.number().min(0).max(1e9).nullable().default(null) });
+const amount = z.number().min(0).max(1e9).nullable().default(null);
+const price = z.object({ currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/), monthly: amount, yearly: amount, extra_user_monthly: amount, extra_user_yearly: amount });
 const planSchema = z.object({
   name: z.string().trim().min(2).max(60), name_en: z.string().trim().max(60).nullish(),
   tagline: z.string().trim().max(200).nullish(), tagline_en: z.string().trim().max(200).nullish(),
@@ -173,6 +179,74 @@ router.put('/settings/channels', async (req, res) => {
   await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('channels', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(b)]);
   audit(req, 'channels.update', `whatsapp ${b.whatsapp ? 'open' : 'soon'}, facebook ${b.meta ? 'open' : 'soon'}, instagram comments ${b.ig_comments ? 'open' : 'soon'}, messages ${b.messages ? 'open' : 'soon'}`);
   res.json(b);
+});
+
+// ---- Where companies send their payments, per country ('default' = every other country) ----
+const methodsSchema = z.object({ methods: z.array(z.object({
+  country: z.string().regex(/^([A-Z]{2}|default)$/), title: z.string().trim().min(1).max(80), title_en: z.string().trim().max(80).nullish(),
+  details: z.string().trim().min(1).max(600), details_en: z.string().trim().max(600).nullish(),
+})).max(40) });
+router.get('/settings/payments', async (_req, res) => res.json({ methods: [], ...((await systemQuery("SELECT value FROM platform_settings WHERE key = 'payments'")).rows[0]?.value || {}) }));
+router.put('/settings/payments', async (req, res) => {
+  const b = methodsSchema.parse(req.body);
+  await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('payments', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(b)]);
+  audit(req, 'payments.update', `${b.methods.length} method(s)`);
+  res.json(b);
+});
+
+// ---- Payments companies sent, waiting to be checked ----
+const ORDER_COLS = `o.id, o.ref, o.kind, o.plan_name, o.cycle, o.users_qty, o.currency, o.amount::float AS amount, o.lines, o.status, o.expires_at, o.payment_method, o.payment_ref,
+  o.proof IS NOT NULL AS has_proof, o.note, o.created_at, o.submitted_at, o.decided_at, o.decided_by, t.name AS company, t.country, u.name AS by_name, u.email AS by_email`;
+router.get('/orders', async (req, res) => {
+  const open = req.query.status !== 'done';
+  const { rows } = await systemQuery(
+    `SELECT ${ORDER_COLS} FROM billing_orders o JOIN tenants t ON t.id = o.tenant_id LEFT JOIN users u ON u.id = o.created_by
+      WHERE ${open ? "(o.status = 'submitted' OR (o.status = 'awaiting_payment' AND o.expires_at >= now()))" : "o.status IN ('paid', 'rejected')"}
+      ORDER BY (o.status = 'submitted') DESC, COALESCE(o.decided_at, o.submitted_at, o.created_at) DESC LIMIT 200`);
+  res.json(rows);
+});
+
+router.get('/orders/:id/proof', async (req, res) => {
+  const row = (await systemQuery('SELECT proof, proof_type FROM billing_orders WHERE id = $1 AND proof IS NOT NULL', [uuid.parse(req.params.id)])).rows[0];
+  if (!row) throw notFound();
+  res.set({ 'Content-Type': row.proof_type, 'Content-Disposition': 'inline', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store' }).send(row.proof);
+});
+
+// Confirm (the money arrived: apply the change) or reject (with a reason the company reads).
+router.post('/orders/:id/:verdict', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const verdict = z.enum(['confirm', 'reject']).parse(req.params.verdict);
+  const { note } = z.object({ note: z.string().trim().max(300).nullish() }).parse(req.body || {});
+  const client = await pool.connect();
+  let o;
+  try {
+    await client.query('BEGIN');
+    o = (await client.query("SELECT * FROM billing_orders WHERE id = $1 AND status IN ('submitted', 'awaiting_payment') FOR UPDATE", [id])).rows[0];
+    if (!o) throw new HttpError(409, 'This order was already decided');
+    if (verdict === 'confirm') await applyOrder(client, o);
+    await client.query('UPDATE billing_orders SET status = $2, note = $3, decided_at = now(), decided_by = $4 WHERE id = $1', [id, verdict === 'confirm' ? 'paid' : 'rejected', note || null, req.admin.email]);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+  const who = (await systemQuery('SELECT u.email, t.name FROM tenants t LEFT JOIN users u ON u.id = $2 WHERE t.id = $1', [o.tenant_id, o.created_by])).rows[0];
+  audit(req, `payment.${verdict}`, who?.name, { ref: o.ref, kind: o.kind, amount: Number(o.amount), currency: o.currency, note: note || undefined });
+  if (who?.email) {
+    sendMail({ to: who.email, ...(verdict === 'confirm'
+      ? { subject: `تم تأكيد الدفع ${o.ref} · Payment confirmed`, text: `تم تأكيد دفعتك (${o.amount} ${o.currency}) وتفعيل طلبك.
+
+Your payment ${o.ref} (${o.amount} ${o.currency}) was confirmed and your order is now active.` }
+      : { subject: `تعذّر تأكيد الدفع ${o.ref} · Payment not confirmed`, text: `لم نتمكن من تأكيد دفعتك ${o.ref}.${note ? `
+السبب: ${note}` : ''}
+
+We could not confirm your payment ${o.ref}.${note ? `
+Reason: ${note}` : ''}` }) })
+      .catch((err) => console.warn(`payment mail failed: ${err.message}`));
+  }
+  res.json({ id, status: verdict === 'confirm' ? 'paid' : 'rejected' });
 });
 
 // ---- Platform admins ----

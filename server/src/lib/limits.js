@@ -3,7 +3,7 @@ import { HttpError } from './errors.js';
 // Plan limits for the current tenant (q must be a tenant-scoped runner). NULL plan or NULL limit = unlimited.
 export async function tenantPlan(q) {
   const { rows } = await q(
-    `SELECT p.name, p.max_users, p.max_leads, p.features
+    `SELECT p.name, p.max_users + t.extra_users AS max_users, p.max_leads, p.features
        FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id`);
   return rows[0] || {};
 }
