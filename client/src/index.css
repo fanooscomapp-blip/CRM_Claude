@@ -646,3 +646,6 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 @media (max-width:700px) { .pay-steps { grid-template-columns:1fr; } }
 
 .pay-country { display:flex; flex-wrap:wrap; align-items:center; gap:12px; border:2px solid var(--saffron); } .pay-country > div { flex:1 1 240px; display:flex; flex-direction:column; gap:2px; } .pay-country select { width:auto; margin:0; }
+
+.plan.in-modal { border:0; padding:0; background:none; box-shadow:none; } .price-line { white-space:nowrap; font-size:13.5px; line-height:1.7; font-variant-numeric:tabular-nums; }
+.plan-foot { gap:8px; }

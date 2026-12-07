@@ -19,13 +19,13 @@ const toBody = (f) => ({ name: f.name, name_en: f.name_en || null, tagline: f.ta
 
 function PlanRow({ plan, onSave, onDelete, isNew }) {
   const [f, setF] = useState(plan);
-  useEffect(() => setF(plan), [plan]);
+  useEffect(() => setF(plan), [plan.id]);
   const ar = getLang() === 'ar';
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const setPrice = (i, k, v) => setF({ ...f, prices: f.prices.map((r, j) => (j === i ? { ...r, [k]: v, ...(k === 'country' && !r.currency ? { currency: COUNTRIES.find((c) => c.code === v)?.currency || '' } : {}) } : r)) });
   const used = f.prices.map((r) => r.country);
   return (
-    <form className="plan" onSubmit={(e) => { e.preventDefault(); onSave(f); }}>
+    <form className="plan in-modal" onSubmit={(e) => { e.preventDefault(); onSave(f); }}>
       <div className="row">
         <label>{t('plat.planName')}<input value={f.name} onChange={set('name')} required minLength={2} /></label>
         <label>{t('plat.planNameEn')}<input dir="ltr" value={f.name_en} onChange={set('name_en')} /></label>
@@ -399,7 +399,9 @@ export default function PlatformPage() {
   const [plans, setPlans] = useState([]);
   const [overview, setOverview] = useState(null);
   const [error, setError] = useState('');
-  const [newKey, setNewKey] = useState(0);
+  const [planEditing, setPlanEditing] = useState(null); // the plan open in the editor ({} shape of EMPTY_PLAN for a new one)
+  const [planError, setPlanError] = useState('');
+  useEffect(() => { setPlanError(''); }, [planEditing]);
 
   const load = async () => {
     try {
@@ -485,17 +487,56 @@ export default function PlatformPage() {
 
       {tab === 'plans' && (
         <section className="card">
-          <h2>{t('plat.plans')}</h2>
-          <p className="muted">{t('plat.plansHelp')}</p>
-          <div className="plans wide">
-            {plans.map((p) => (
-              <PlanRow key={p.id} plan={{ ...toForm(p), tenants: p.tenants }}
-                onSave={(f) => run(() => api(`/platform/plans/${p.id}`, { method: 'PATCH', body: toBody(f) }))}
-                onDelete={() => { if (window.confirm(`${t('common.delete')}: ${p.name}?`)) run(() => api(`/platform/plans/${p.id}`, { method: 'DELETE' })); }} />
-            ))}
-            <PlanRow key={`new-${newKey}`} plan={EMPTY_PLAN} isNew
-              onSave={(f) => run(async () => { await api('/platform/plans', { method: 'POST', body: toBody(f) }); setNewKey(newKey + 1); })} />
+          <div className="subs-head">
+            <h2>{t('plat.plans')}</h2>
+            <button type="button" className="primary" onClick={() => setPlanEditing(EMPTY_PLAN)}>{t('plat.newPlan')}</button>
           </div>
+          <p className="muted">{t('plat.plansHelp')}</p>
+          <div className="table-wrap">
+            <table className="hover">
+              <thead><tr>
+                <th>{t('plat.planName')}</th><th>{t('plat.maxUsers')}</th><th>{t('plat.maxLeads')}</th><th>{t('plat.pricing')}</th>
+                <th>{t('plat.extraSeats')}</th><th>{t('plat.features')}</th><th>{t('plat.onSite')}</th><th>{t('plat.companies')}</th>
+              </tr></thead>
+              <tbody>
+                {plans.map((p) => {
+                  const prices = Object.entries(p.prices || {});
+                  const countryName = (k) => (k === 'default' ? t('plat.allOther') : (COUNTRIES.find((c) => c.code === k)?.[getLang() === 'ar' ? 'ar' : 'en'] || k));
+                  const n = (v) => (v == null ? '—' : Number(v).toLocaleString('en'));
+                  return (
+                    <tr key={p.id} onClick={() => setPlanEditing({ ...toForm(p), tenants: p.tenants })}>
+                      <td><strong>{p.name}</strong>{p.name_en && <div className="muted" dir="ltr">{p.name_en}</div>}</td>
+                      <td>{p.max_users ?? t('subs.unlimited')}</td>
+                      <td>{p.max_leads ? Number(p.max_leads).toLocaleString('en') : t('subs.unlimited')}</td>
+                      <td>{prices.length === 0 ? <span className="muted">{t('plat.noPrice')}</span> : prices.map(([k, v]) => <div key={k} className="price-line">{countryName(k)}: <span dir="ltr">{n(v.monthly)} / {n(v.yearly)} {v.currency}</span></div>)}</td>
+                      <td>{prices.map(([k, v]) => <div key={k} className="price-line" dir="ltr">{v.extra_user_monthly == null && v.extra_user_yearly == null ? '—' : `${n(v.extra_user_monthly)} / ${n(v.extra_user_yearly)}`}</div>)}</td>
+                      <td>{[p.features?.whatsapp && t('plat.whatsapp'), p.features?.meta && t('plat.meta'), p.features?.ai && t('plat.ai')].filter(Boolean).map((x) => <span key={x} className="chip">{x}</span>)}</td>
+                      <td>{p.is_public ? <span className="badge active">{t('plat.shown')}</span> : <span className="badge">{t('plat.hidden')}</span>}
+                        {p.is_featured && <span className="badge pending">{t('land.popular')}</span>}{p.is_default && <span className="badge">{t('plat.default')}</span>}</td>
+                      <td>{p.tenants}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {plans.length === 0 && <p className="muted pad">{t('plat.noPlans')}</p>}
+          <p className="muted">{t('plat.priceCols')}</p>
+          {planEditing && (
+            <div className="overlay">
+              <div className="card modal wide" onClick={(e) => e.stopPropagation()}>
+                <button type="button" className="modal-x" onClick={() => setPlanEditing(null)} aria-label={t('common.close')}>✕</button>
+                <h2>{planEditing.id ? planEditing.name : t('plat.newPlan')}</h2>
+                <PlanRow plan={planEditing} isNew={!planEditing.id}
+                  onSave={async (f) => {
+                    try { setError(''); await api(f.id ? `/platform/plans/${f.id}` : '/platform/plans', { method: f.id ? 'PATCH' : 'POST', body: toBody(f) }); setPlanEditing(null); await load(); }
+                    catch (err) { setPlanError(err.message); }
+                  }}
+                  onDelete={() => { if (window.confirm(`${t('common.delete')}: ${planEditing.name}?`)) run(() => api(`/platform/plans/${planEditing.id}`, { method: 'DELETE' })).then(() => setPlanEditing(null)); }} />
+                {planError && <p className="error">{planError}</p>}
+              </div>
+            </div>
+          )}
         </section>
       )}
 
