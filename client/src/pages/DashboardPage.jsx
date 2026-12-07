@@ -179,6 +179,19 @@ export default function DashboardPage({ goTo }) {
         </section>
       </div>
 
+      {d.lostReasons?.length > 0 && (
+        <section className="card">
+          <h2>{t('dash.lostWhy')}</h2>
+          {d.lostReasons.map((r) => (
+            <button key={r.code} type="button" className="bar-row pick lost" onClick={() => goTo('leads', { status: 'lost', lost_reason_code: r.code })} title={t('dash.openList')}>
+              <span className="bar-label">{t(`lost.r.${r.code}`)}</span>
+              <div className="bar"><div style={{ width: `${Math.max(2, (r.count / d.lostReasons[0].count) * 100)}%` }} /></div>
+              <span className="bar-num">{num(r.count)}</span>
+            </button>
+          ))}
+        </section>
+      )}
+
       <section className="card">
         <h2>{t('dash.byOwner')}</h2>
         {d.byOwner.length === 0 ? <p className="muted">{t('dash.empty')}</p> : (

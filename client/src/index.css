@@ -588,3 +588,33 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 /* WhatsApp chat inside the deal card */
 .lead-tabs { margin:18px 0 10px; } .lead-tabs .nav-count { margin-inline-start:6px; }
 .lead-chat .thread { height:min(58vh, 520px); flex:none; } .lead-chat-empty { display:grid; gap:10px; justify-items:start; padding:8px 0; }
+
+/* ---- Closed deals: drop zones beside the board, lost reasons, customers ---- */
+.closers { position:fixed; inset-inline:0; bottom:0; z-index:30; display:flex; gap:12px; justify-content:center; padding:14px; background:linear-gradient(transparent, rgba(14,58,69,.16)); transform:translateY(110%); transition:transform .18s ease; pointer-events:none; }
+.closers.show { transform:none; pointer-events:auto; }
+.closer { flex:0 1 320px; min-height:74px; border:2px dashed; border-radius:14px; padding:12px 18px; display:flex; flex-direction:column; justify-content:center; gap:2px; background:var(--surface); box-shadow:0 10px 30px rgba(14,58,69,.18); }
+.closer strong { font-size:16px; } .closer span { font-size:13px; color:var(--muted); }
+.closer.won { border-color:var(--good); } .closer.won strong { color:var(--good); } .closer.won.over { background:var(--good-soft); border-style:solid; }
+.closer.lost { border-color:var(--danger); } .closer.lost strong { color:var(--danger); } .closer.lost.over { background:var(--danger-soft); border-style:solid; }
+.pipe-stats button { all:unset; box-sizing:border-box; border-radius:999px; padding:4px 12px; white-space:nowrap; cursor:pointer; border:1px solid transparent; }
+.pipe-stats button.good { background:var(--good-soft); } .pipe-stats button.good b { color:var(--good); } .pipe-stats button.bad { background:var(--danger-soft); } .pipe-stats button.bad b { color:var(--danger); }
+.pipe-stats button:hover, .pipe-stats button:focus-visible { border-color:currentColor; }
+@media (prefers-reduced-motion:reduce) { .closers { transition:none; } }
+.reason-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:12px 0 14px; }
+.reason { display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:9px; padding:9px 12px; cursor:pointer; font-weight:400; margin:0; }
+.reason input { width:auto; margin:0; } .reason.active { border-color:var(--brand); background:var(--brand-soft); font-weight:600; }
+.closed-note { display:flex; align-items:center; gap:10px; flex-wrap:wrap; border-radius:9px; padding:8px 12px; font-size:13.5px; margin:10px 0 0; }
+.closed-note.lost { background:var(--danger-soft); color:var(--danger); } .closed-note.won { background:var(--good-soft); color:var(--good); }
+.closed-note button { margin-inline-start:auto; padding:4px 12px; }
+.badge.cust-company { background:var(--brand-soft); color:var(--brand); } .badge.cust-person { background:var(--line-soft); color:#33494E; }
+.cust-sub { margin:-4px 0 12px; display:flex; gap:8px; align-items:center; }
+.cust-stats { grid-template-columns:repeat(3, minmax(0, 1fr)); margin-bottom:12px; } .cust-stats b { font-size:20px; direction:ltr; unicode-bidi:isolate; text-align:start; }
+.cust-info { display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--muted); font-size:13.5px; margin:0 0 12px; }
+.cust-person { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 0; border-bottom:1px solid var(--line-soft); }
+.cust-person:last-of-type { margin-bottom:14px; } .cust-person-end { display:flex; align-items:center; gap:10px; flex:0 0 auto; } .cust-person-end .wa-button { padding:4px 10px; font-size:12.5px; }
+.cust-group { font-size:12.5px; font-weight:600; color:var(--muted); margin:10px 0 6px; }
+.cust-pick { display:flex; flex-wrap:wrap; gap:6px; align-items:center; background:var(--canvas); border-radius:9px; padding:8px 10px; margin-bottom:10px; }
+.cust-pick button { padding:4px 12px; }
+.timeline.tall { max-height:340px; }
+.bar-row.pick.lost { grid-template-columns:140px 1fr auto; } .bar-row.pick.lost .bar > div { background:var(--danger); }
+@media (max-width:700px) { .reason-grid { grid-template-columns:1fr; } }

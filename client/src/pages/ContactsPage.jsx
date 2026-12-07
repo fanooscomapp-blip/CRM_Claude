@@ -14,6 +14,7 @@ function ContactModal({ contact, pipelines, users, user, can, openChat, onClose,
   const [custom, setCustom] = useState({});
   const [deals, setDeals] = useState([]);
   const [dealEditing, setDealEditing] = useState(null);
+  const [made, setMade] = useState(false); // this contact (or their company) was just made a customer
   const [error, setError] = useState('');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const editable = isNew ? can('leads.create') : can('leads.edit');
@@ -61,6 +62,7 @@ function ContactModal({ contact, pipelines, users, user, can, openChat, onClose,
               {editable && <button className="primary">{t('common.save')}</button>}
               <button type="button" onClick={onClose}>{t('common.close')}</button>
               {!isNew && contact.phone && <button type="button" className="wa-button" onClick={() => openChat(contact.id).catch((err) => setError(err.message))}>{t('wa.openChat')}</button>}
+              {!isNew && editable && <button type="button" onClick={() => api('/customers', { method: 'POST', body: { contact_id: contact.id } }).then(() => setMade(true)).catch((err) => setError(err.message))} disabled={made}>{made ? t('cust.made') : t('cust.make')}</button>}
               <div className="spacer" />
               {!isNew && can('leads.delete') && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
             </div>

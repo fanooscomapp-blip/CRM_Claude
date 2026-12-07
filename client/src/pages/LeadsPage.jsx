@@ -3,12 +3,13 @@ import { api, download } from '../lib/api.js';
 import { t, money, dateOnly, dateTime, SOURCES, sourceLabel } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
 import ImportModal from './ImportModal.jsx';
+import { LOST_REASONS } from './LostDialog.jsx';
 
 export default function LeadsPage({ user, can, openChat, initial }) {
   const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [leads, setLeads] = useState([]);
-  const [filters, setFilters] = useState({ q: '', stage_id: '', owner_id: '', source: '', ...(initial || {}) }); // the dashboard opens this page already filtered
+  const [filters, setFilters] = useState({ q: '', stage_id: '', owner_id: '', source: '', status: '', lost_reason_code: '', ...(initial || {}) }); // the dashboard opens this page already filtered
   const [editing, setEditing] = useState(null);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
@@ -26,16 +27,28 @@ export default function LeadsPage({ user, can, openChat, initial }) {
   return (
     <>
       <div className="toolbar">
+        <div className="seg" role="tablist">
+          {['', 'open', 'won', 'lost'].map((k) => (
+            <button key={k} type="button" role="tab" aria-selected={filters.status === k} className={filters.status === k ? 'active' : ''}
+              onClick={() => setFilters({ ...filters, status: k, stage_id: '', lost_reason_code: '' })}>{t(`leads.st.${k || 'all'}`)}</button>
+          ))}
+        </div>
         <input className="search" placeholder={t('pipe.search')} value={filters.q} onChange={set('q')} />
         <select className="filter" value={filters.stage_id} onChange={set('stage_id')}>
           <option value="">{t('leads.allStages')}</option>
-          {pipelines.flatMap((p) => p.stages.map((s) => <option key={s.id} value={s.id}>{pipelines.length > 1 ? `${p.name} · ` : ''}{s.name}</option>))}
+          {pipelines.flatMap((p) => p.stages.filter((s) => !filters.status || s.kind === filters.status).map((s) => <option key={s.id} value={s.id}>{pipelines.length > 1 ? `${p.name} · ` : ''}{s.name}</option>))}
         </select>
         {user.scope !== 'own' && (
           <select className="filter" value={filters.owner_id} onChange={set('owner_id')}>
             <option value="">{t('leads.allOwners')}</option>
             {user.scope === 'all' && <option value="none">{t('pipe.unassigned')}</option>}
             {users.filter((u) => u.assignable).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        )}
+        {filters.status === 'lost' && (
+          <select className="filter" value={filters.lost_reason_code} onChange={set('lost_reason_code')}>
+            <option value="">{t('lost.allReasons')}</option>
+            {LOST_REASONS.map((r) => <option key={r} value={r}>{t(`lost.r.${r}`)}</option>)}
           </select>
         )}
         <select className="filter" value={filters.source} onChange={set('source')}>
@@ -53,7 +66,7 @@ export default function LeadsPage({ user, can, openChat, initial }) {
         <table className="hover">
           <thead><tr>
             <th>{t('lead.name')}</th><th>{t('lead.phone')}</th><th>{t('lead.company')}</th><th>{t('lead.stage')}</th>
-            <th>{t('lead.owner')}</th><th>{t('lead.source')}</th><th>{t('lead.value')}</th><th>{t('pipe.nextTask')}</th><th>{t('lead.created')}</th>
+            <th>{t('lead.owner')}</th><th>{t('lead.source')}</th><th>{t('lead.value')}</th><th>{filters.status === 'lost' ? t('lead.lostReason') : t('pipe.nextTask')}</th><th>{t('lead.created')}</th>
           </tr></thead>
           <tbody>
             {leads.map((l) => (
@@ -65,7 +78,9 @@ export default function LeadsPage({ user, can, openChat, initial }) {
                 <td>{l.owner_name || t('pipe.unassigned')}</td>
                 <td>{sourceLabel(l.source)}</td>
                 <td>{Number(l.value) > 0 ? money(l.value) : ''}</td>
-                <td className={l.next_task_at && new Date(l.next_task_at) < Date.now() ? 'late-text' : ''}>{l.next_task_at ? dateTime(l.next_task_at) : ''}</td>
+                {filters.status === 'lost'
+                  ? <td>{l.lost_reason_code ? t(`lost.r.${l.lost_reason_code}`) : ''}{l.lost_reason && <div className="muted">{l.lost_reason}</div>}</td>
+                  : <td className={l.next_task_at && new Date(l.next_task_at) < Date.now() ? 'late-text' : ''}>{l.next_task_at ? dateTime(l.next_task_at) : ''}</td>}
                 <td>{dateOnly(l.created_at)}</td>
               </tr>
             ))}

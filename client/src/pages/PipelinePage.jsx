@@ -4,13 +4,14 @@ import { t, money, dateTime, sourceLabel, initials } from '../lib/i18n.js';
 import Icon from '../lib/icons.jsx';
 import LeadModal from './LeadModal.jsx';
 import StagesModal from './StagesModal.jsx';
+import LostDialog from './LostDialog.jsx';
 
 // Open stages walk through a graded palette; won and lost keep fixed colours.
 const STAGE_HUES = ['#56708F', '#3D7F96', '#2B8C8C', '#3A9477', '#6B9645', '#A08A2C', '#B0722E'];
 const stageColor = (stage, openIndex) => (stage.kind === 'won' ? '#1E7A46' : stage.kind === 'lost' ? '#B3372B' : STAGE_HUES[openIndex % STAGE_HUES.length]);
 const daysIn = (v) => Math.max(0, Math.floor((Date.now() - new Date(v).getTime()) / 86400000));
 
-export default function PipelinePage({ user, can, openChat }) {
+export default function PipelinePage({ user, can, openChat, goTo }) {
   const [pipelines, setPipelines] = useState([]);
   const [pipelineId, setPipelineId] = useState(null);
   const [leads, setLeads] = useState([]);
@@ -22,6 +23,7 @@ export default function PipelinePage({ user, can, openChat }) {
   const [dragId, setDragId] = useState(null);
   const [overStage, setOverStage] = useState(null);
   const [error, setError] = useState('');
+  const [losing, setLosing] = useState(null); // the deal dropped on "lost", waiting for its reason
 
   const load = useCallback(async () => {
     try {
@@ -38,19 +40,24 @@ export default function PipelinePage({ user, can, openChat }) {
   const stages = pipeline?.stages || [];
   useEffect(() => { const timer = setTimeout(load, search ? 300 : 0); return () => clearTimeout(timer); }, [load, search]);
 
-  const moveTo = async (stageId) => {
+  const send = async (lead, stageId, extra) => {
+    setLeads((all) => all.map((l) => (l.id === lead.id ? { ...l, stage_id: stageId, stage_changed_at: new Date().toISOString() } : l)));
+    try { await api(`/leads/${lead.id}`, { method: 'PATCH', body: { stage_id: stageId, ...extra } }); }
+    catch (err) { setError(err.message); load(); }
+  };
+  const moveTo = (stageId) => {
     const lead = leads.find((l) => l.id === dragId);
     setDragId(null); setOverStage(null);
     if (!lead || lead.stage_id === stageId) return;
-    setLeads(leads.map((l) => (l.id === lead.id ? { ...l, stage_id: stageId, stage_changed_at: new Date().toISOString() } : l)));
-    try { await api(`/leads/${lead.id}`, { method: 'PATCH', body: { stage_id: stageId } }); }
-    catch (err) { setError(err.message); load(); }
+    // Losing a deal asks why first; everything else moves at once.
+    if (stages.find((x) => x.id === stageId)?.kind === 'lost') setLosing({ lead, stageId }); else send(lead, stageId);
   };
 
   const kindOf = Object.fromEntries(stages.map((s) => [s.id, s.kind]));
   const sum = (list) => list.reduce((n, l) => n + Number(l.value), 0);
   const open = leads.filter((l) => kindOf[l.stage_id] === 'open');
   const won = leads.filter((l) => kindOf[l.stage_id] === 'won');
+  const lost = leads.filter((l) => kindOf[l.stage_id] === 'lost');
   const noStep = open.filter((l) => !l.next_task_at).length;
   const now = Date.now();
   let openIndex = -1;
@@ -73,7 +80,8 @@ export default function PipelinePage({ user, can, openChat }) {
         <div className="pipe-stats">
           <span><b>{open.length}</b> {t('pipe.openDeals')}</span>
           <span><b>{money(sum(open))}</b> {t('pipe.openValue')}</span>
-          <span className="good"><b>{money(sum(won))}</b> {t('pipe.wonValue')}</span>
+          <button type="button" className="good" onClick={() => goTo?.('customers')} title={t('pipe.see.won')}><b>{won.length}</b> {t('leads.st.won')} · <b>{money(sum(won))}</b></button>
+          <button type="button" className="bad" onClick={() => goTo?.('leads', { status: 'lost' })} title={t('pipe.see.lost')}><b>{lost.length}</b> {t('leads.st.lost')}</button>
           {noStep > 0 && <span className="warn"><b>{noStep}</b> {t('pipe.noNextStep')}</span>}
         </div>
         <div className="spacer" />
@@ -83,8 +91,8 @@ export default function PipelinePage({ user, can, openChat }) {
       {error && <div className="error">{error}</div>}
 
       <div className="board">
-        {stages.map((stage) => {
-          if (stage.kind === 'open') openIndex += 1;
+        {stages.filter((x) => x.kind === 'open').map((stage) => {
+          openIndex += 1;
           const color = stageColor(stage, openIndex);
           const items = leads.filter((l) => l.stage_id === stage.id);
           return (
@@ -141,6 +149,21 @@ export default function PipelinePage({ user, can, openChat }) {
           );
         })}
       </div>
+      {/* Closed deals leave the board: while a card is being dragged, two targets rise from the bottom of the screen. */}
+      <div className={`closers ${dragId ? 'show' : ''}`} aria-hidden={!dragId}>
+        {['lost', 'won'].map((kind) => {
+          const stage = stages.find((x) => x.kind === kind);
+          if (!stage) return null;
+          return (
+            <div key={kind} className={`closer ${kind} ${overStage === stage.id ? 'over' : ''}`}
+              onDragOver={(e) => { if (can('leads.edit') && dragId) { e.preventDefault(); setOverStage(stage.id); } }}
+              onDragLeave={() => setOverStage(null)} onDrop={() => moveTo(stage.id)}>
+              <strong>{stage.name}</strong><span>{t(`pipe.drop.${kind}`)}</span>
+            </div>
+          );
+        })}
+      </div>
+      {losing && <LostDialog name={losing.lead.name} onClose={() => setLosing(null)} onConfirm={(why) => { send(losing.lead, losing.stageId, why); setLosing(null); }} />}
       {editing && (
         <LeadModal lead={editing} pipelines={pipelines} pipelineId={pipeline?.id} users={users} user={user} can={can} openChat={openChat}
           onClose={() => { setEditing(null); load(); }} onSaved={() => { setEditing(null); load(); }} />

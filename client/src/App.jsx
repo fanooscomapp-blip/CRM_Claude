@@ -7,6 +7,7 @@ import DashboardPage from './pages/DashboardPage.jsx';
 import PipelinePage from './pages/PipelinePage.jsx';
 import LeadsPage from './pages/LeadsPage.jsx';
 import ContactsPage from './pages/ContactsPage.jsx';
+import CustomersPage from './pages/CustomersPage.jsx';
 import TasksPage from './pages/TasksPage.jsx';
 import TeamPage from './pages/TeamPage.jsx';
 import InboxPage from './pages/InboxPage.jsx';
@@ -23,7 +24,7 @@ import Logo from './lib/Logo.jsx';
 import { hasSignupReturn, isPopupReturn } from './lib/facebook.js';
 import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
 
-const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
+const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'customers', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
 const linkFromUrl = () => { const p = new URLSearchParams(window.location.search); return p.get('admin_invite') ? { token: p.get('admin_invite'), invite: true, admin: true } : p.get('invite') ? { token: p.get('invite'), invite: true } : p.get('reset') ? { token: p.get('reset') } : null; };
 const resetTokenFromUrl = () => linkFromUrl()?.token || null;
@@ -109,10 +110,11 @@ export default function App() {
   const trialDays = sub?.trial_ends_at && !sub.paid_until ? Math.max(0, Math.ceil((new Date(sub.trial_ends_at) - Date.now()) / 864e5)) : null;
   const pages = {
     dashboard: <DashboardPage user={user} can={can} goTo={goTo} />,
-    pipeline: <PipelinePage user={user} can={can} openChat={openChat} />,
+    pipeline: <PipelinePage user={user} can={can} openChat={openChat} goTo={goTo} />,
     inbox: <InboxPage user={user} can={can} goTo={setTab} openId={chatId} onOpened={() => setChatId(null)} />,
     review: <IntakePage can={can} onChanged={refreshWaiting} />,
     leads: <LeadsPage key={JSON.stringify(leadsFilter)} initial={leadsFilter} user={user} can={can} openChat={openChat} />,
+    customers: <CustomersPage user={user} can={can} openChat={openChat} />,
     contacts: <ContactsPage user={user} can={can} openChat={openChat} />,
     quotes: <QuotesPage user={user} can={can} />,
     tasks: <TasksPage user={user} can={can} />,

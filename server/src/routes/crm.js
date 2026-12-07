@@ -6,6 +6,7 @@ import { assertLeadSlot, tenantPlan } from '../lib/limits.js';
 import { findOrCreateContact, updateContact, normalizePhone, notify } from '../lib/contacts.js';
 import { sanitizeCustom } from '../lib/custom.js';
 import { pickOwner } from '../lib/distribution.js';
+import { ensureCustomer, LOST_REASONS } from '../lib/customers.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -82,6 +83,7 @@ const dealFields = {
   value: z.coerce.number().min(0).max(1e11).optional(),
   expected_close: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
   lost_reason: text(300),
+  lost_reason_code: z.enum(LOST_REASONS).nullish(),
   stage_id: uuid.optional(),
   pipeline_id: uuid.optional(),
   owner_id: uuid.nullish(),
@@ -89,13 +91,13 @@ const dealFields = {
 };
 
 // `name` / `phone` / `email` / `company` come from the linked contact; `title` is the deal's own name.
-const LEAD_COLS = `l.id, l.name AS title, l.contact_id, c.name, c.phone, c.email, c.company_id, co.name AS company,
+export const LEAD_COLS = `l.id, l.name AS title, l.contact_id, c.name, c.phone, c.email, c.company_id, co.name AS company,
   l.source, l.source_detail, l.source_url, l.value, l.stage_id, s.pipeline_id, l.owner_id, l.custom, c.custom AS contact_custom,
-  to_char(l.expected_close, 'YYYY-MM-DD') AS expected_close, l.lost_reason,
+  to_char(l.expected_close, 'YYYY-MM-DD') AS expected_close, l.lost_reason, l.lost_reason_code, l.closed_at,
   l.created_at, l.updated_at, l.stage_changed_at, u.name AS owner_name, s.name AS stage_name, s.kind AS stage_kind,
   (SELECT min(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.done_at IS NULL) AS next_task_at,
   (SELECT count(*)::int FROM leads l2 WHERE l2.contact_id = l.contact_id) AS contact_deals`;
-const LEAD_FROM = `leads l JOIN stages s ON s.id = l.stage_id JOIN contacts c ON c.id = l.contact_id
+export const LEAD_FROM = `leads l JOIN stages s ON s.id = l.stage_id JOIN contacts c ON c.id = l.contact_id
   LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = l.owner_id`;
 
 const leadFilters = z.object({
@@ -105,6 +107,8 @@ const leadFilters = z.object({
   source: z.string().trim().max(40).optional(),
   contact_id: uuid.optional(),
   pipeline_id: uuid.optional(),
+  status: z.enum(['open', 'won', 'lost']).optional(),
+  lost_reason_code: z.enum(LOST_REASONS).optional(),
 });
 
 const listLeads = (req, limit) => {
@@ -122,8 +126,10 @@ const listLeads = (req, limit) => {
         AND ($6::uuid IS NULL OR l.contact_id = $6)
         AND ($7::uuid IS NULL OR s.pipeline_id = $7)
         AND ($8::uuid IS NULL OR l.owner_id = $8)
+        AND ($9::text IS NULL OR s.kind = $9)
+        AND ($10::text IS NULL OR l.lost_reason_code = $10)
       ORDER BY l.updated_at DESC LIMIT ${Number(limit)}`,
-    [scope(req), !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null, f.contact_id || null, f.pipeline_id || null, owner]));
+    [scope(req), !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null, f.contact_id || null, f.pipeline_id || null, owner, f.status || null, f.lost_reason_code || null]));
 };
 
 router.get('/leads', async (req, res) => res.json((await listLeads(req, 1000)).rows));
@@ -136,7 +142,7 @@ const csvCell = (v) => {
 };
 router.get('/leads/export.csv', async (req, res) => {
   const { rows } = await listLeads(req, 20000);
-  const cols = ['name', 'phone', 'email', 'company', 'title', 'source', 'value', 'stage_name', 'owner_name', 'expected_close', 'lost_reason', 'created_at'];
+  const cols = ['name', 'phone', 'email', 'company', 'title', 'source', 'value', 'stage_name', 'owner_name', 'expected_close', 'lost_reason_code', 'lost_reason', 'created_at'];
   const lines = [cols.join(',')];
   for (const r of rows) {
     lines.push(cols.map((c) => csvCell(c === 'created_at' ? r[c].toISOString().slice(0, 10) : r[c])).join(','));
@@ -164,6 +170,10 @@ export const insertLead = async (q, req, contactId, contactName, d, owner) => {
       d.expected_close ?? null, owner, JSON.stringify(custom), d.stage_id ?? null, d.pipeline_id ?? null]);
   if (!rows[0]) throw new HttpError(400, 'Unknown stage or owner');
   await logActivity(q, req, rows[0].id, 'created', '');
+  // A deal entered straight into a closing stage is closed from the start; a won one makes its contact a customer.
+  const kind = (await q('SELECT s.kind FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.id = $1', [rows[0].id])).rows[0].kind;
+  if (kind !== 'open') await q(`UPDATE leads SET closed_at = now(), lost_reason_code = CASE WHEN $2 = 'lost' THEN COALESCE($3, 'other') END WHERE id = $1`, [rows[0].id, kind, d.lost_reason_code ?? null]);
+  if (kind === 'won') await ensureCustomer(q, req.user.tenant_id, contactId, owner, req.user.id);
   if (owner && owner !== req.user.id) await notify(q, req.user.tenant_id, owner, 'lead_assigned', contactName, { leadId: rows[0].id });
   return rows[0].id;
 };
@@ -253,21 +263,32 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
   req.assertAssignable(body.owner_id);
   const sets = []; const params = [id];
   const add = (col, v) => { params.push(v); sets.push(`${col} = $${params.length}`); };
-  for (const k of ['source', 'value', 'expected_close', 'lost_reason', 'stage_id', 'owner_id']) if (body[k] !== undefined) add(k, body[k]);
+  for (const k of ['source', 'value', 'expected_close', 'stage_id', 'owner_id']) if (body[k] !== undefined) add(k, body[k]);
   if (body.title !== undefined && (body.title || '').trim()) add('name', body.title.trim());
   const contactEdit = {};
   for (const k of ['name', 'phone', 'email', 'company']) if (body[k] !== undefined) contactEdit[k] = body[k];
-  if (!sets.length && !Object.keys(contactEdit).length && !body.custom) throw new HttpError(400, 'Nothing to update');
+  if (!sets.length && !Object.keys(contactEdit).length && !body.custom && body.lost_reason === undefined && body.lost_reason_code === undefined) throw new HttpError(400, 'Nothing to update');
   try {
+    let customerId = null;
     await req.db(async (q) => {
       const cur = (await q(
-        `SELECT l.stage_id, l.owner_id, l.contact_id, c.name AS contact_name, s.name AS stage_name, u.name AS owner_name
+        `SELECT l.stage_id, l.owner_id, l.contact_id, c.name AS contact_name, s.name AS stage_name, s.kind AS stage_kind, u.name AS owner_name
            FROM leads l JOIN stages s ON s.id = l.stage_id JOIN contacts c ON c.id = l.contact_id LEFT JOIN users u ON u.id = l.owner_id
           WHERE l.id = $1 AND ($2::uuid[] IS NULL OR l.owner_id = ANY($2)) FOR UPDATE OF l`, [id, scope(req)])).rows[0];
       if (!cur) throw notFound();
       const stageChanged = body.stage_id !== undefined && body.stage_id !== cur.stage_id;
       const ownerChanged = body.owner_id !== undefined && (body.owner_id ?? null) !== cur.owner_id;
       if (stageChanged) sets.push('stage_changed_at = now()');
+      const to = stageChanged ? (await q('SELECT name, kind FROM stages WHERE id = $1', [body.stage_id])).rows[0] : null;
+      if (stageChanged && !to) throw new HttpError(400, 'Unknown stage or owner');
+      const kind = to ? to.kind : cur.stage_kind;
+      // Closing a deal as lost needs a reason; leaving the lost stage (reopening) clears it.
+      if (kind === 'lost') {
+        if (cur.stage_kind !== 'lost' && !body.lost_reason_code) throw new HttpError(400, 'Choose why this deal was lost');
+        if (body.lost_reason_code) add('lost_reason_code', body.lost_reason_code);
+        if (body.lost_reason !== undefined) add('lost_reason', body.lost_reason);
+      } else if (cur.stage_kind === 'lost') { sets.push('lost_reason = NULL', 'lost_reason_code = NULL'); }
+      if (kind !== cur.stage_kind) sets.push(kind === 'open' ? 'closed_at = NULL' : 'closed_at = now()');
       const custom = await sanitizeCustom(q, 'lead', body.custom);
       if (custom) add('custom', JSON.stringify(custom));
       sets.push('updated_at = now()');
@@ -275,8 +296,12 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
       await updateContact(q, req, cur.contact_id, contactEdit);
       // Automatic history: who moved the lead between stages / reassigned it, and when.
       if (stageChanged) {
-        const to = (await q('SELECT name FROM stages WHERE id = $1', [body.stage_id])).rows[0];
         await logActivity(q, req, id, 'stage_change', `${cur.stage_name} → ${to.name}`);
+        if (kind === 'won' && cur.stage_kind !== 'won') {
+          const owner = body.owner_id !== undefined ? body.owner_id : cur.owner_id;
+          const made = await ensureCustomer(q, req.user.tenant_id, cur.contact_id, owner, req.user.id);
+          if (made) customerId = made.id;
+        }
       }
       if (ownerChanged) {
         const to = body.owner_id ? (await q('SELECT name FROM users WHERE id = $1', [body.owner_id])).rows[0] : null;
@@ -286,7 +311,7 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
         }
       }
     });
-    res.json({ id });
+    res.json({ id, customer_id: customerId });
   } catch (err) {
     if (err.code === '23503' || err.code === '23502') throw new HttpError(400, 'Unknown stage or owner');
     throw err;
@@ -482,7 +507,10 @@ router.get('/dashboard', async (req, res) => {
     for (const r of (await q(
       `SELECT s.kind, count(*)::int AS n FROM leads l JOIN stages s ON s.id = l.stage_id
         WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY s.kind`, [me])).rows) outcome[r.kind] = r.n;
-    return { byStage, byOwner, bySource, month, tasks, trend, outcome };
+    const lostReasons = (await q(
+      `SELECT COALESCE(l.lost_reason_code, 'other') AS code, count(*)::int AS count FROM leads l JOIN stages s ON s.id = l.stage_id
+        WHERE s.kind = 'lost' AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY 1 ORDER BY count DESC`, [me])).rows;
+    return { byStage, byOwner, bySource, month, tasks, trend, outcome, lostReasons };
   });
   res.json(data);
 });

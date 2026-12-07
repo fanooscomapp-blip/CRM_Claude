@@ -1541,3 +1541,61 @@ test('remember me keeps the session for weeks; without it, hours', async () => {
   const boss = await api('POST', '/api/auth/login', { body: { email: adminEmail, password, remember: true } });
   assert.equal(life(boss.body.token), 12);
 });
+
+test('a won deal makes a customer with every later deal under it; a lost deal needs a reason and can be reopened', async () => {
+  const token = await signup('cust');
+  const other = await signup('cust2');
+  const stages = (await api('GET', '/api/pipeline', { token })).body.stages;
+  const first = stages[0]; const won = stages.find((s) => s.kind === 'won'); const lost = stages.find((s) => s.kind === 'lost');
+
+  // a company contact wins a deal: the company becomes the customer
+  const a = (await api('POST', '/api/leads', { token, body: { name: 'Mona Adel', phone: '+201000005001', company: 'Delta Foods', title: 'HR system', value: 5000 } })).body;
+  assert.equal((await api('GET', '/api/customers', { token })).body.length, 0);
+  const moved = await api('PATCH', `/api/leads/${a.id}`, { token, body: { stage_id: won.id } });
+  assert.ok(moved.status === 200 && moved.body.customer_id);
+  // a colleague in the same company and a second deal land in the same account
+  const b = (await api('POST', '/api/leads', { token, body: { name: 'Karim Said', phone: '+201000005002', company: 'Delta Foods', title: 'Payroll add-on', value: 800 } })).body;
+  await api('PATCH', `/api/leads/${b.id}`, { token, body: { stage_id: won.id } });
+  const c = (await api('POST', '/api/leads', { token, body: { contact_id: a.contact_id, title: 'Attendance devices', value: 300 } })).body;
+  let list = (await api('GET', '/api/customers', { token })).body;
+  assert.deepEqual([list.length, list[0].kind, list[0].name, list[0].won_deals, list[0].won_value, list[0].open_deals, list[0].open_value], [1, 'company', 'Delta Foods', 2, 5800, 1, 300]);
+  const one = (await api('GET', `/api/customers/${list[0].id}`, { token })).body;
+  assert.deepEqual([one.contacts.length, one.deals.length, one.history.some((h) => h.type === 'stage_change' && h.lead_title === 'HR system')], [2, 3, true]);
+
+  // a person without a company is a customer on their own; a deal created straight in the won stage counts too
+  await api('POST', '/api/leads', { token, body: { name: 'Solo Buyer', phone: '+201000005003', stage_id: won.id, value: 100 } });
+  list = (await api('GET', '/api/customers?q=Solo', { token })).body;
+  assert.deepEqual([list.length, list[0].kind, list[0].won_deals], [1, 'person', 1]);
+  // notes; another company sees and touches nothing
+  assert.equal((await api('PATCH', `/api/customers/${list[0].id}`, { token, body: { notes: 'Pays yearly' } })).status, 200);
+  assert.equal((await api('GET', `/api/customers/${list[0].id}`, { token })).body.notes, 'Pays yearly');
+  assert.equal((await api('GET', '/api/customers', { token: other })).body.length, 0);
+  assert.equal((await api('GET', `/api/customers/${list[0].id}`, { token: other })).status, 404);
+  assert.equal((await api('PATCH', `/api/customers/${list[0].id}`, { token: other, body: { notes: 'x' } })).status, 404);
+
+  // a contact made a customer by hand, once
+  const lone = (await api('POST', '/api/contacts', { token, body: { name: 'Old Client', phone: '+201000005004' } })).body;
+  assert.equal((await api('POST', '/api/customers', { token, body: { contact_id: lone.id } })).status, 201);
+  assert.equal((await api('POST', '/api/customers', { token, body: { contact_id: lone.id } })).status, 200);
+  assert.equal((await api('POST', '/api/customers', { token: other, body: { contact_id: lone.id } })).status, 400);
+
+  // losing needs a reason; the lost list filters by it; reopening clears it
+  assert.equal((await api('PATCH', `/api/leads/${c.id}`, { token, body: { stage_id: lost.id } })).status, 400);
+  assert.equal((await api('PATCH', `/api/leads/${c.id}`, { token, body: { stage_id: lost.id, lost_reason_code: 'nonsense' } })).status, 400);
+  assert.equal((await api('PATCH', `/api/leads/${c.id}`, { token, body: { stage_id: lost.id, lost_reason_code: 'price', lost_reason: 'Wanted half' } })).status, 200);
+  const gone = (await api('GET', '/api/leads?status=lost', { token })).body;
+  assert.deepEqual([gone.length, gone[0].lost_reason_code, gone[0].lost_reason, Boolean(gone[0].closed_at)], [1, 'price', 'Wanted half', true]);
+  assert.equal((await api('GET', '/api/leads?status=lost&lost_reason_code=competitor', { token })).body.length, 0);
+  assert.equal((await api('GET', '/api/leads?status=won', { token })).body.length, 3);
+  assert.deepEqual((await api('GET', '/api/dashboard', { token })).body.lostReasons, [{ code: 'price', count: 1 }]);
+  // editing a lost deal without touching its stage keeps the reason
+  assert.equal((await api('PATCH', `/api/leads/${c.id}`, { token, body: { value: 350 } })).status, 200);
+  assert.equal((await api('PATCH', `/api/leads/${c.id}`, { token, body: { stage_id: first.id } })).status, 200);
+  const back = (await api('GET', `/api/leads?contact_id=${a.contact_id}&status=open`, { token })).body[0];
+  assert.deepEqual([back.id, back.lost_reason_code, back.lost_reason, back.closed_at, Number(back.value)], [c.id, null, null, null, 350]);
+
+  // removing the account keeps its deals
+  const delta = (await api('GET', '/api/customers?q=Delta', { token })).body[0];
+  assert.equal((await api('DELETE', `/api/customers/${delta.id}`, { token })).status, 204);
+  assert.equal((await api('GET', '/api/leads?q=Delta', { token })).body.length, 3);
+});

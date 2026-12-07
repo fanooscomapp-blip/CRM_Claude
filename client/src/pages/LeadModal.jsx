@@ -5,6 +5,7 @@ import { t, dateTime, SOURCES, sourceLabel, money2 } from '../lib/i18n.js';
 import TaskModal from './TaskModal.jsx';
 import CustomFields from './CustomFields.jsx';
 import QuoteModal from './QuoteModal.jsx';
+import { LOST_REASONS } from './LostDialog.jsx';
 
 const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email', 'whatsapp'];
 const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted'];
@@ -19,7 +20,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
   const [form, setForm] = useState({
     name: lead.name || '', phone: lead.phone || '', email: lead.email || '', company: lead.company || '',
     value: lead.value || 0, stage_id: lead.stage_id || stages[0]?.id, owner_id: lead.id ? (lead.owner_id || '') : user.id,
-    source: lead.source || 'manual', expected_close: lead.expected_close || '', lost_reason: lead.lost_reason || '',
+    source: lead.source || 'manual', expected_close: lead.expected_close || '', lost_reason: lead.lost_reason || '', lost_reason_code: lead.lost_reason_code || '',
     title: lead.title && lead.title !== lead.name ? lead.title : '',
   });
   const [siblings, setSiblings] = useState([]);
@@ -48,7 +49,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
 
   const save = async (e) => {
     e.preventDefault();
-    const body = { ...form, custom, value: Number(form.value) || 0, expected_close: form.expected_close || null, lost_reason: isLost ? (form.lost_reason || null) : null };
+    const body = { ...form, custom, value: Number(form.value) || 0, expected_close: form.expected_close || null, lost_reason: isLost ? (form.lost_reason || null) : null, lost_reason_code: isLost ? (form.lost_reason_code || null) : null };
     if (can('leads.assign')) body.owner_id = form.owner_id || null; else delete body.owner_id;
     if (fixedContact) { body.contact_id = lead.contact_id; for (const k of ['name', 'phone', 'email', 'company']) delete body[k]; }
     if (!isNew && !body.title) body.title = form.name;
@@ -57,6 +58,13 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
       if (isNew && res.contact_reused && !fixedContact) window.alert(t('lead.reused'));
       onSaved();
     } catch (err) { setError(err.message); }
+  };
+
+  // A lost deal goes back to the first open stage with its whole history; the reason is cleared.
+  const reopen = async () => {
+    const firstOpen = stages.find((s) => s.kind === 'open');
+    if (!firstOpen) return;
+    try { await api(`/leads/${lead.id}`, { method: 'PATCH', body: { stage_id: firstOpen.id } }); onSaved(); } catch (err) { setError(err.message); }
   };
 
   const remove = async () => {
@@ -135,9 +143,24 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                 <p className="rv-source">{t('rv.from')}: {lead.source_detail}{' '}
                   {lead.source_url && <a href={lead.source_url} target="_blank" rel="noreferrer noopener">{t('rv.open')}</a>}</p>
               )}
-              {isLost && <label>{t('lead.lostReason')}<input value={form.lost_reason} onChange={set('lost_reason')} /></label>}
+              {isLost && (
+                <div className="row">
+                  <label>{t('lead.lostReason')}
+                    <select value={form.lost_reason_code} onChange={set('lost_reason_code')} required>
+                      <option value="">{t('lost.pick')}</option>
+                      {LOST_REASONS.map((r) => <option key={r} value={r}>{t(`lost.r.${r}`)}</option>)}
+                    </select>
+                  </label>
+                  <label>{t('lost.note')}<input value={form.lost_reason} onChange={set('lost_reason')} maxLength={300} /></label>
+                </div>
+              )}
               <CustomFields fields={fields} values={custom} onChange={setCustom} />
             </fieldset>
+            {!isNew && lead.stage_kind === 'lost' && (
+              <p className="closed-note lost">{t('lost.closed')}{lead.closed_at ? ` · ${dateTime(lead.closed_at)}` : ''}
+                {editable && <button type="button" onClick={reopen}>{t('lost.reopen')}</button>}</p>
+            )}
+            {!isNew && lead.stage_kind === 'won' && <p className="closed-note won">{t('cust.wonNote')}{lead.closed_at ? ` · ${dateTime(lead.closed_at)}` : ''}</p>}
             {error && <div className="error">{error}</div>}
             <div className="actions">
               {editable && <button className="primary">{t('common.save')}</button>}
