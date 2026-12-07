@@ -39,6 +39,16 @@ router.get('/subscription', async (req, res) => {
   res.json({ ...out, methods: await paymentMethods(out.country), expired: Boolean(req.user.subscription_expired), can_request: req.can('settings.manage') });
 });
 
+// A company that signed up without a country chooses it once; after that only the platform team can change it,
+// because the country decides the price.
+router.post('/subscription/country', async (req, res) => {
+  if (!req.can('settings.manage')) throw new HttpError(403, 'Forbidden');
+  const { country } = z.object({ country: z.string().regex(/^[A-Z]{2}$/) }).parse(req.body);
+  const r = await systemQuery('UPDATE tenants SET country = $2 WHERE id = $1 AND country IS NULL', [req.user.tenant_id, country]);
+  if (!r.rowCount) throw new HttpError(409, 'The country is already set. Contact us to change it.');
+  res.json({ country });
+});
+
 // ---- Orders: what is due, where to pay it, and the receipt ----
 const askSchema = z.object({
   action: z.enum(['plan', 'add_users']), plan_id: z.string().uuid().optional(),

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, blobUrl } from '../lib/api.js';
 import { t, getLang, dateTime } from '../lib/i18n.js';
-import { priceFor, extraFor } from '../lib/countries.js';
+import { priceFor, extraFor, COUNTRIES, guessCountry } from '../lib/countries.js';
 import { receiptOf } from '../lib/receipt.js';
 
 const day = (d) => new Date(d).toLocaleDateString(getLang() === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -164,6 +164,7 @@ export default function SubscriptionPanel() {
   const [checkout, setCheckout] = useState(null);
   const [more, setMore] = useState(1);
   const top = useRef(null);
+  const [pick, setPick] = useState(() => { const g = guessCountry(); return g === 'OTHER' ? 'EG' : g; }); // the country, for a company that has none saved
   const load = () => api('/subscription').then((r) => { setS(r); return r; }).catch((e) => setError(e.message));
   useEffect(() => { load().then((r) => { if (r?.billing_cycle === 'yearly') setYearly(true); }); }, []);
   if (!s) return <section className="card">{error ? <p className="error">{error}</p> : <p className="muted">{t('app.loading')}</p>}</section>;
@@ -200,6 +201,16 @@ export default function SubscriptionPanel() {
         )}
         {error && <p className="error">{error}</p>}
       </section>
+
+      {!s.country && s.can_request && (
+        <section className="card pay-country">
+          <div><strong>{t('pay.country')}</strong><span className="muted">{t('pay.countryHelp')}</span></div>
+          <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label={t('land.country')}>
+            {COUNTRIES.filter((c) => c.code !== 'OTHER').map((c) => <option key={c.code} value={c.code}>{ar ? c.ar : c.en}</option>)}
+          </select>
+          <button type="button" className="primary" onClick={() => api('/subscription/country', { method: 'POST', body: { country: pick } }).then(load).catch((e) => setError(e.message))}>{t('common.save')}</button>
+        </section>
+      )}
 
       {s.plans.length > 0 && (
         <section className="card">

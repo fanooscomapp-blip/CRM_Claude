@@ -1621,6 +1621,14 @@ test('paying by transfer: the amount is worked out, the receipt is attached, and
   assert.deepEqual((await sub()).methods.map((m) => m.title), ['إنستاباي']);
   assert.deepEqual((await api('GET', '/api/subscription', { token: other })).body.methods.map((m) => m.title), ['Bank transfer']);
 
+  // a company without a country chooses it once; after that only the platform changes it
+  assert.equal((await api('POST', '/api/subscription/country', { token, body: { country: 'SA' } })).status, 409);
+  await pool.query('UPDATE tenants SET country = NULL WHERE id = $1', [await tenantIdOf('bill2')]);
+  assert.equal((await api('POST', '/api/subscription/country', { token: other, body: { country: 'SA' } })).status, 200);
+  assert.equal((await api('GET', '/api/subscription', { token: other })).body.country, 'SA');
+  assert.equal((await P(`/tenants/${await tenantIdOf('bill2')}`, { country: 'JO' }, 'PATCH')).body.id, await tenantIdOf('bill2'));
+  assert.equal((await api('GET', '/api/subscription', { token: other })).body.country, 'JO');
+
   // on trial: a first period at the full price, with two extra users; nothing changes until it is confirmed
   assert.equal((await ask('quote', { action: 'add_users', users: 1 })).status, 400); // no paid period to add to
   assert.equal((await ask('quote', { action: 'plan', plan_id: fixed, cycle: 'monthly', users: 1 })).status, 400); // this plan sells no extra users

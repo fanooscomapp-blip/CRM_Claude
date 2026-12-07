@@ -1,3 +1,4 @@
+import { guessCountry } from '../lib/countries.js';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, getLang } from '../lib/i18n.js';
@@ -50,7 +51,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
         try { localStorage.setItem('crm_remember', remember ? '1' : '0'); } catch { /* private mode */ }
         onAuth(token, remember);
       } else if (mode === 'register') {
-        const r = await api('/auth/register', { method: 'POST', body: { ...form, ...(human ? { captcha: human } : {}), lang: getLang(), ...(plan ? { plan_id: plan.id } : {}), ...(country && country !== 'OTHER' ? { country } : {}) } });
+        const r = await api('/auth/register', { method: 'POST', body: { ...form, ...(human ? { captcha: human } : {}), lang: getLang(), ...(plan ? { plan_id: plan.id } : {}), ...((country || guessCountry()) !== 'OTHER' ? { country: country || guessCountry() } : {}) } });
         if (r.token) onAuth(r.token); else setMode(r.status === 'verify' ? 'verify' : 'pending'); // confirm the email first, or wait for approval
       } else if (mode === 'forgot') {
         await api('/auth/forgot', { method: 'POST', body: { email: form.email, lang: getLang() } });

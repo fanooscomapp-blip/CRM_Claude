@@ -64,6 +64,7 @@ router.patch('/tenants/:id', async (req, res) => {
     paid_until: day,      // null = not paid; with no trial date either, the company is not time-limited
     extra_users: z.number().int().min(0).max(5000).optional(),
     billing_cycle: z.enum(['monthly', 'yearly']).optional(),
+    country: z.string().regex(/^[A-Z]{2}$/).nullable().optional(), // decides which price and which payment methods the company sees
   }).parse(req.body);
   try {
     const { rows } = await systemQuery(
@@ -72,10 +73,10 @@ router.patch('/tenants/:id', async (req, res) => {
               requested_plan_id = CASE WHEN $3::boolean THEN NULL ELSE requested_plan_id END, -- choosing a plan answers the company's request
               trial_ends_at = CASE WHEN $5::boolean THEN ($6::date + interval '1 day' - interval '1 second') ELSE trial_ends_at END,
               paid_until = CASE WHEN $7::boolean THEN $8::date ELSE paid_until END,
-              extra_users = COALESCE($9, extra_users), billing_cycle = COALESCE($10, billing_cycle, CASE WHEN $7::boolean AND $8::date IS NOT NULL THEN 'monthly' END)
+              extra_users = COALESCE($9, extra_users), country = CASE WHEN $11::boolean THEN $12 ELSE country END, billing_cycle = COALESCE($10, billing_cycle, CASE WHEN $7::boolean AND $8::date IS NOT NULL THEN 'monthly' END)
         WHERE id = $1 RETURNING id, name, status, plan_id, trial_ends_at, paid_until`,
       [id, body.status ?? null, body.plan_id !== undefined, body.plan_id ?? null,
-        body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null, body.extra_users ?? null, body.billing_cycle ?? null]);
+        body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null, body.extra_users ?? null, body.billing_cycle ?? null, body.country !== undefined, body.country ?? null]);
     if (!rows[0]) throw notFound();
     audit(req, 'company.update', rows[0].name, body);
     res.json(rows[0]);

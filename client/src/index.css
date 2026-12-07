@@ -644,3 +644,5 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 .cycle-pick { margin-top:4px; padding:3px 6px; font-size:12.5px; }
 .subnav .nav-count { margin-inline-start:6px; }
 @media (max-width:700px) { .pay-steps { grid-template-columns:1fr; } }
+
+.pay-country { display:flex; flex-wrap:wrap; align-items:center; gap:12px; border:2px solid var(--saffron); } .pay-country > div { flex:1 1 240px; display:flex; flex-direction:column; gap:2px; } .pay-country select { width:auto; margin:0; }

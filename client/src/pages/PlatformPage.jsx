@@ -441,7 +441,11 @@ export default function PlatformPage() {
                     const sub = subscription(c);
                     return (
                       <tr key={c.id}>
-                        <td><strong>{c.name}</strong>{c.country && <span className="muted"> · {c.country}</span>}
+                        <td><strong>{c.name}</strong>
+                          <select className="cycle-pick" value={c.country || ''} onChange={(e) => patchTenant(c.id, { country: e.target.value || null })} aria-label={t('land.country')}>
+                            <option value="">{t('plat.noCountry')}</option>
+                            {COUNTRIES.filter((x) => x.code !== 'OTHER').map((x) => <option key={x.code} value={x.code}>{getLang() === 'ar' ? x.ar : x.en}</option>)}
+                          </select>
                           <div className="muted">{c.owner_name} · <span dir="ltr">{c.owner_email}</span></div>
                           <div className="muted">{t('plat.created')} {dateOnly(c.created_at)}</div></td>
                         <td><span className={`badge ${c.status}`}>{t(`status.${c.status}`)}</span>{sub && <div><span className={`badge ${sub[0]}`}>{sub[1]}</span></div>}</td>
