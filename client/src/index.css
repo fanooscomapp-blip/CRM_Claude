@@ -683,3 +683,12 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 .quick-row { display:flex; flex-wrap:wrap; gap:6px; align-items:center; } .quick-row input { width:auto; margin:0; } .quick-row button { padding:5px 11px; font-size:13px; }
 .pipe-stats .bad { background:var(--danger-soft); } .pipe-stats .bad b { color:var(--danger); }
 .lead-side .side-tabs { margin-inline-end:34px; }
+
+/* ---- Hand-set instalments ---- */
+.sched { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:6px 0 12px; }
+.sched-split { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:13.5px; padding-bottom:10px; border-bottom:1px solid var(--line-soft); margin-bottom:10px; }
+.sched-split input { width:58px; margin:0; padding:5px 6px; text-align:center; } .sched-split button { padding:5px 14px; }
+.sched-row { display:grid; grid-template-columns:150px 120px minmax(0,1fr) auto; gap:6px; align-items:center; margin-bottom:6px; } .sched-row input { margin:0; min-width:0; } .sched-row .danger { padding:6px 10px; }
+.sched-row.paid { padding:6px 4px; font-size:13.5px; color:var(--muted); }
+.sched-foot { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-top:8px; } .sched-total { font-size:13.5px; } .sched-total.off { color:#7A4E00; background:var(--saffron-soft); border-radius:7px; padding:3px 9px; }
+@media (max-width:600px) { .sched-row { grid-template-columns:1fr 1fr auto; } .sched-row input:nth-child(3) { grid-column:1 / 3; grid-row:2; } }

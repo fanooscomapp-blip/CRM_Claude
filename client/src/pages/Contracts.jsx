@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, money, dateOnly } from '../lib/i18n.js';
 
-const CYCLES = ['none', 'once', 'monthly', 'quarterly', 'semiannual', 'yearly'];
+const CYCLES = ['none', 'custom', 'once', 'monthly', 'quarterly', 'semiannual', 'yearly'];
 const plusMonths = (from, n) => { const d = from ? new Date(`${from}T00:00:00Z`) : new Date(); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); };
 const today = () => new Date().toISOString().slice(0, 10);
 const num = (v) => (v === '' || v == null ? null : Number(v));
@@ -20,14 +20,28 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
     warranty_until: contract.warranty_until || '', status: contract.status || 'active', billing_cycle: contract.billing_cycle || 'none',
     billing_amount: contract.billing_amount ?? '', first_due: contract.first_due || '', notes: contract.notes || '',
   });
+  // Hand-set instalments: the unpaid ones are edited here as a list; paid ones are shown and left alone.
+  const [rows, setRows] = useState(() => (contract.dues || []).filter((d) => d.manual && !d.voided).map((d) => ({ id: d.id, due_date: d.due_date, amount: d.amount, note: d.note || '', paid: d.state === 'paid' })));
+  const [split, setSplit] = useState({ n: 2, every: 3 });
+  const setRow = (i, k, v) => setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
+  const paidSum = rows.filter((r) => r.paid).reduce((n, r) => n + Number(r.amount), 0);
+  const total = rows.reduce((n, r) => n + (Number(r.amount) || 0), 0);
+  // Splits what is left of the contract value into equal instalments, the last one taking the rounding.
+  const doSplit = () => {
+    const left = Math.max(0, (Number(f.value) || 0) - paidSum); const n = Math.max(1, Math.min(60, Number(split.n) || 1));
+    const each = Math.floor((left / n) * 100) / 100; const from = f.start_date || today();
+    setRows([...rows.filter((r) => r.paid), ...Array.from({ length: n }, (_, i) => ({ due_date: plusMonths(from, i * (Number(split.every) || 0)), amount: i === n - 1 ? Math.round((left - each * (n - 1)) * 100) / 100 : each, note: '' }))]);
+  };
   const [error, setError] = useState('');
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const pickDeal = (e) => { const d = deals.find((x) => x.id === e.target.value); setF({ ...f, lead_id: e.target.value, ...(d && isNew ? { title: f.title || d.title, value: f.value === '' ? Number(d.value) : f.value } : {}) }); };
-  const billed = f.billing_cycle !== 'none';
+  const custom = f.billing_cycle === 'custom';
+  const billed = f.billing_cycle !== 'none' && !custom;
   const save = async (e) => {
     e.preventDefault();
     const body = { ...f, lead_id: f.lead_id || null, value: num(f.value) ?? 0, start_date: f.start_date || null, end_date: f.end_date || null, warranty_until: f.warranty_until || null,
-      billing_amount: billed ? num(f.billing_amount) : null, first_due: billed ? f.first_due || null : null, notes: f.notes || null };
+      billing_amount: billed ? num(f.billing_amount) : null, first_due: billed ? f.first_due || null : null, notes: f.notes || null,
+      ...(custom ? { schedule: rows.filter((r) => !r.paid).map((r) => ({ ...(r.id ? { id: r.id } : {}), due_date: r.due_date, amount: Number(r.amount), note: r.note || null })) } : {}) };
     try { await api(isNew ? `/customers/${customerId}/contracts` : `/contracts/${contract.id}`, { method: isNew ? 'POST' : 'PATCH', body }); onSaved(); } catch (err) { setError(err.message); }
   };
   const remove = async () => {
@@ -80,6 +94,34 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
           {billed && <label>{t(f.billing_cycle === 'once' ? 'ctr.dueOn' : 'ctr.firstDue')}<input type="date" value={f.first_due} onChange={set('first_due')} required /></label>}
         </div>
         {billed && <p className="muted">{t(f.billing_cycle === 'once' ? 'ctr.onceHelp' : 'ctr.cycleHelp')}</p>}
+        {custom && (
+          <div className="sched">
+            <div className="sched-split">
+              <span>{t('sch.split')}</span>
+              <input type="number" dir="ltr" min="1" max="60" value={split.n} onChange={(e) => setSplit({ ...split, n: e.target.value })} aria-label={t('sch.count')} />
+              <span>{t('sch.every')}</span>
+              <input type="number" dir="ltr" min="0" max="24" value={split.every} onChange={(e) => setSplit({ ...split, every: e.target.value })} aria-label={t('sch.everyMonths')} />
+              <span>{t('ctr.months')}</span>
+              <button type="button" onClick={doSplit} disabled={!(Number(f.value) > 0)}>{t('sch.make')}</button>
+            </div>
+            {rows.map((r, i) => (r.paid ? (
+              <div key={r.id} className="sched-row paid"><span>{dateOnly(r.due_date)}</span><span dir="ltr">{money(r.amount)}</span><span className="muted">{r.note}</span><DueBadge state="paid" /></div>
+            ) : (
+              <div key={r.id || `n${i}`} className="sched-row">
+                <input type="date" value={r.due_date} onChange={(e) => setRow(i, 'due_date', e.target.value)} required aria-label={t('due.date')} />
+                <input type="number" dir="ltr" min="0.01" step="0.01" value={r.amount} onChange={(e) => setRow(i, 'amount', e.target.value)} required placeholder={t('ctr.amount')} aria-label={t('ctr.amount')} />
+                <input value={r.note} onChange={(e) => setRow(i, 'note', e.target.value)} maxLength={200} placeholder={t('sch.noteEx')} aria-label={t('due.what')} />
+                <button type="button" className="danger" onClick={() => setRows(rows.filter((_, j) => j !== i))} aria-label={t('common.delete')}>✕</button>
+              </div>
+            )))}
+            <div className="sched-foot">
+              <button type="button" onClick={() => setRows([...rows, { due_date: rows.length ? plusMonths(rows[rows.length - 1].due_date, 1) : f.start_date || today(), amount: '', note: '' }])}>{t('sch.add')}</button>
+              <span className={Number(f.value) > 0 && Math.abs(total - Number(f.value)) > 0.009 ? 'sched-total off' : 'sched-total'}>
+                {t('sch.total')} <b dir="ltr">{money(total)}</b>{Number(f.value) > 0 && Math.abs(total - Number(f.value)) > 0.009 && <> · {t('sch.differs')} <span dir="ltr">{money(Number(f.value))}</span></>}
+              </span>
+            </div>
+          </div>
+        )}
         <label>{t('con.notes')}<textarea rows="2" value={f.notes} onChange={set('notes')} /></label>
         {error && <div className="error">{error}</div>}
         <div className="actions">
@@ -144,12 +186,12 @@ export function Contracts({ customerId, deals, can, onChanged }) {
       {list.length === 0 && <p className="muted">{t('ctr.none')}</p>}
       {list.map((c) => {
         const open = c.dues.filter((d) => ['overdue', 'today', 'upcoming'].includes(d.state));
-        const shown = all[c.id] ? c.dues : open.filter((d) => d.state !== 'upcoming').concat(open.filter((d) => d.state === 'upcoming').slice(0, 2));
+        const shown = all[c.id] ? c.dues : open.filter((d) => d.state !== 'upcoming').concat(open.filter((d) => d.state === 'upcoming').slice(0, c.billing_cycle === 'custom' ? 12 : 2));
         return (
           <div key={c.id} className={`contract ${c.status}`}>
             <button type="button" className="contract-head" onClick={() => editable && setEditing(c)}>
               <span><strong>{c.title}</strong>{c.status !== 'active' && <span className="badge">{t(`ctr.st.${c.status}`)}</span>}
-                <small className="muted">{[c.start_date && `${dateOnly(c.start_date)}${c.end_date ? ` ← ${dateOnly(c.end_date)}` : ''}`, c.billing_cycle !== 'none' && `${t(`ctr.cy.${c.billing_cycle}`)} ${money(c.billing_amount)}`].filter(Boolean).join(' · ')}</small></span>
+                <small className="muted">{[c.start_date && `${dateOnly(c.start_date)}${c.end_date ? ` ← ${dateOnly(c.end_date)}` : ''}`, c.billing_cycle !== 'none' && (c.billing_cycle === 'custom' ? `${c.dues.filter((x) => !x.voided).length} ${t('sch.payments')}` : `${t(`ctr.cy.${c.billing_cycle}`)} ${money(c.billing_amount)}`)].filter(Boolean).join(' · ')}</small></span>
               <span className="contract-end">{c.value > 0 && <b dir="ltr">{money(c.value)}</b>}<Warranty c={c} /></span>
             </button>
             {shown.map((d) => <DueLine key={d.id} d={d} editable={editable} onAct={act} />)}

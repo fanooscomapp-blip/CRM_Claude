@@ -1792,6 +1792,24 @@ test('contracts on a customer: warranty, amounts due by the billing cycle, payin
   assert.deepEqual([notes.filter((n) => n.type === 'payment_due').length, notes.filter((n) => n.type === 'warranty_ending').length], [2, 1]); // the one a few days late and the hand-made one; a due already months old when entered is not announced
   assert.ok(notes.find((n) => n.type === 'warranty_ending').title.includes('Support 2026'));
 
+  // instalments set by hand: any number, each with its own date and amount; edited as a list; paid ones never change
+  const c4 = (await make({ title: 'Website build', value: 40000, billing_cycle: 'custom', schedule: [
+    { due_date: iso(-2), amount: 20000, note: 'On signing' }, { due_date: iso(88), amount: 20000, note: 'After 3 months' }] })).body;
+  let inst = (await list()).find((c) => c.id === c4.id).dues;
+  assert.deepEqual(inst.map((x) => [x.due_date, x.amount, x.note, x.state]), [[iso(-2), 20000, 'On signing', 'overdue'], [iso(88), 20000, 'After 3 months', 'upcoming']]);
+  await api('POST', `/api/dues/${inst[0].id}/pay`, { token, body: {} });
+  // the second is split in two and moved; the paid first one is sent back changed, and stays as it was
+  assert.equal((await api('PATCH', `/api/contracts/${c4.id}`, { token, body: { schedule: [
+    { id: inst[0].id, due_date: iso(5), amount: 1 }, { id: inst[1].id, due_date: iso(60), amount: 12000, note: 'Second' }, { due_date: iso(120), amount: 8000, note: 'Final' }] } })).status, 200);
+  inst = (await list()).find((c) => c.id === c4.id).dues;
+  assert.deepEqual(inst.map((x) => [x.due_date, x.amount, x.state]), [[iso(-2), 20000, 'paid'], [iso(60), 12000, 'upcoming'], [iso(120), 8000, 'upcoming']]);
+  // dropping one from the list removes it; switching to a yearly cycle replaces the unpaid hand-set ones
+  await api('PATCH', `/api/contracts/${c4.id}`, { token, body: { schedule: [{ id: inst[1].id, due_date: iso(60), amount: 20000 }] } });
+  assert.deepEqual((await list()).find((c) => c.id === c4.id).dues.map((x) => x.amount), [20000, 20000]);
+  await api('PATCH', `/api/contracts/${c4.id}`, { token, body: { billing_cycle: 'yearly', billing_amount: 5000, first_due: iso(100) } });
+  assert.deepEqual((await list()).find((c) => c.id === c4.id).dues.map((x) => [x.amount, x.manual, x.state]), [[20000, true, 'paid'], [5000, false, 'upcoming']]);
+  await api('DELETE', `/api/contracts/${c4.id}`, { token });
+
   // new billing terms rebuild what is unpaid; a paid one stays; ending the contract drops what is still to come
   await api('POST', `/api/dues/${dues[0].id}/pay`, { token, body: {} });
   assert.equal((await api('PATCH', `/api/contracts/${c1.id}`, { token, body: { billing_amount: 1500 } })).status, 200);

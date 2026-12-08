@@ -18,11 +18,28 @@ const fields = {
   value: money.optional(),
   start_date: day, end_date: day, warranty_until: day,
   status: z.enum(['active', 'ended', 'cancelled']).optional(),
-  billing_cycle: z.enum(['none', 'once', 'monthly', 'quarterly', 'semiannual', 'yearly']).optional(),
+  billing_cycle: z.enum(['none', 'once', 'monthly', 'quarterly', 'semiannual', 'yearly', 'custom']).optional(),
   billing_amount: money.nullish(),
   first_due: day,
   notes: z.string().trim().max(2000).nullish(),
 };
+// Instalments set by hand (billing_cycle 'custom'): the whole list is sent; rows with an id are existing ones.
+const schedule = z.array(z.object({
+  id: uuid.optional(), due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), amount: money.positive(), note: z.string().trim().max(200).nullish(),
+})).max(120).optional();
+// Makes the unpaid instalments match the list: listed ones are updated or added, the rest removed. Paid ones never change.
+async function syncSchedule(q, tenantId, contractId, rows) {
+  const keep = rows.filter((r) => r.id).map((r) => r.id);
+  await q('DELETE FROM contract_dues WHERE contract_id = $1 AND manual AND NOT voided AND paid_at IS NULL AND NOT (id = ANY($2::uuid[]))', [contractId, keep]);
+  for (const r of rows) {
+    if (r.id) {
+      await q(`UPDATE contract_dues SET reminded_at = CASE WHEN due_date = $3::date THEN reminded_at END, due_date = $3, amount = $4, note = $5
+                WHERE id = $1 AND contract_id = $2 AND manual AND paid_at IS NULL`, [r.id, contractId, r.due_date, r.amount, r.note || null]);
+    } else {
+      await q('INSERT INTO contract_dues (tenant_id, contract_id, due_date, amount, note, manual) VALUES ($1,$2,$3,$4,$5,true)', [tenantId, contractId, r.due_date, r.amount, r.note || null]);
+    }
+  }
+}
 const C_COLS = `c.id, c.customer_id, c.lead_id, c.title, c.value::float AS value, ${d('c.start_date')} AS start_date, ${d('c.end_date')} AS end_date,
   ${d('c.warranty_until')} AS warranty_until, c.status, c.billing_cycle, c.billing_amount::float AS billing_amount, ${d('c.first_due')} AS first_due, c.notes, c.created_at,
   CASE WHEN c.warranty_until IS NULL THEN 'none' WHEN c.warranty_until >= CURRENT_DATE THEN 'active' ELSE 'expired' END AS warranty`;
@@ -39,7 +56,7 @@ const contractOf = async (q, req, id) => {
 };
 const check = (b) => {
   if (b.start_date && b.end_date && b.end_date < b.start_date) throw new HttpError(400, 'The end date is before the start date');
-  if (b.billing_cycle && b.billing_cycle !== 'none' && (!(b.billing_amount > 0) || !b.first_due)) throw new HttpError(400, 'Billing needs an amount and a first due date');
+  if (b.billing_cycle && !['none', 'custom'].includes(b.billing_cycle) && (!(b.billing_amount > 0) || !b.first_due)) throw new HttpError(400, 'Billing needs an amount and a first due date');
 };
 
 router.get('/customers/:id/contracts', async (req, res) => {
@@ -55,7 +72,7 @@ router.get('/customers/:id/contracts', async (req, res) => {
 
 router.post('/customers/:id/contracts', requirePermission('leads.edit'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const b = z.object(fields).parse(req.body);
+  const { schedule: rows, ...b } = z.object({ ...fields, schedule }).parse(req.body);
   check(b);
   const row = await req.db(async (q) => {
     await seenCustomer(q, req, id);
@@ -65,6 +82,7 @@ router.post('/customers/:id/contracts', requirePermission('leads.edit'), async (
       [req.user.tenant_id, id, b.lead_id || null, b.title, b.value ?? 0, b.start_date || null, b.end_date || null, b.warranty_until || null, b.status || 'active',
         b.billing_cycle || 'none', b.billing_amount ?? null, b.first_due || null, b.notes || null, req.user.id])).rows[0];
     await fillDues(q, made.id);
+    if (b.billing_cycle === 'custom' && rows) await syncSchedule(q, req.user.tenant_id, made.id, rows.map(({ id: _old, ...r }) => r));
     return made;
   }).catch((err) => { if (err.code === '23503') throw new HttpError(400, 'Unknown deal'); throw err; });
   res.status(201).json(row);
@@ -72,7 +90,7 @@ router.post('/customers/:id/contracts', requirePermission('leads.edit'), async (
 
 router.patch('/contracts/:id', requirePermission('leads.edit'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const b = z.object(fields).partial().parse(req.body);
+  const { schedule: rows, ...b } = z.object(fields).partial().extend({ schedule }).parse(req.body);
   await req.db(async (q) => {
     const cur = await contractOf(q, req, id);
     const next = { ...cur, ...b };
@@ -81,15 +99,18 @@ router.patch('/contracts/:id', requirePermission('leads.edit'), async (req, res)
     for (const k of Object.keys(fields)) if (b[k] !== undefined) { vals.push(b[k] === '' ? null : b[k]); sets.push(`${k} = $${vals.length}`); }
     if (b.warranty_until !== undefined) sets.push('warranty_reminded_at = NULL');
     if (b.end_date !== undefined) sets.push('end_reminded_at = NULL');
-    if (!sets.length) throw new HttpError(400, 'Nothing to update');
-    await q(`UPDATE contracts SET ${sets.join(', ')} WHERE id = $1`, vals);
+    if (!sets.length && !rows) throw new HttpError(400, 'Nothing to update');
+    if (sets.length) await q(`UPDATE contracts SET ${sets.join(', ')} WHERE id = $1`, vals);
     // New billing terms, or a contract that stopped: what is not paid yet is rebuilt (or dropped), what was paid stays.
     const billingChanged = ['billing_cycle', 'billing_amount', 'first_due', 'end_date'].some((k) => b[k] !== undefined && b[k] !== cur[k]);
     const stopped = next.status !== 'active';
     if (billingChanged || stopped) {
       await q(`DELETE FROM contract_dues WHERE contract_id = $1 AND paid_at IS NULL AND NOT manual AND NOT voided ${stopped && !billingChanged ? 'AND due_date > CURRENT_DATE' : ''}`, [id]);
     }
+    // Leaving hand-set instalments for a cycle: the unpaid hand-set ones would double up with the cycle's.
+    if (cur.billing_cycle === 'custom' && next.billing_cycle !== 'custom') await q('DELETE FROM contract_dues WHERE contract_id = $1 AND manual AND paid_at IS NULL', [id]);
     if (!stopped) await fillDues(q, id);
+    if (next.billing_cycle === 'custom' && rows) await syncSchedule(q, req.user.tenant_id, id, rows);
   }).catch((err) => { if (err.code === '23503') throw new HttpError(400, 'Unknown deal'); throw err; });
   res.json({ id });
 });
