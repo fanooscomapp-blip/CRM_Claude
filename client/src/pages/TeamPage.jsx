@@ -105,6 +105,7 @@ export default function TeamPage({ user, can }) {
             {t('team.plan')}: {user.plan.name} · {t('team.usersUsed')}: {users.filter((u) => u.is_active).length} / {user.plan.max_users ?? t('common.unlimited')}
           </p>
         )}
+        <div className="table-wrap">
         <table>
           <thead><tr><th>{t('team.name')}</th><th>{t('team.email')}</th><th>{t('team.role')}</th><th>{t('team.manager')}</th><th>{t('avail.col')}</th><th>{t('team.status')}</th></tr></thead>
           <tbody>
@@ -159,6 +160,7 @@ export default function TeamPage({ user, can }) {
             ))}
           </tbody>
         </table>
+        </div>
         {can('users.manage') && (
           <>
             <form className="row add" onSubmit={addUser}>

@@ -26,6 +26,7 @@ import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
 import { applyTheme, cachedTheme, rememberTheme } from './lib/theme.js';
 
 const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'customers', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
+const MOBILE_TABS = ['dashboard', 'pipeline', 'inbox', 'tasks']; // the phone's bottom bar; everything else sits under "More"
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
 const linkFromUrl = () => { const p = new URLSearchParams(window.location.search); return p.get('admin_invite') ? { token: p.get('admin_invite'), invite: true, admin: true } : p.get('invite') ? { token: p.get('invite'), invite: true } : p.get('reset') ? { token: p.get('reset') } : null; };
 const resetTokenFromUrl = () => linkFromUrl()?.token || null;
@@ -52,6 +53,7 @@ export default function App() {
   useEffect(() => { pulseEnable(user && !user.platform); return () => pulseEnable(false); }, [user?.id, user?.platform]);
   // The company's own colours and logo, only inside its workspace: the public pages and the platform console keep the product's.
   const [branding, setBranding] = useState(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   useEffect(() => {
     if (!user || user.platform) { applyTheme(null); setBranding(null); return undefined; }
     applyTheme(cachedTheme());
@@ -134,7 +136,7 @@ export default function App() {
     settings: <SettingsPage key={settingsStart} startTab={settingsStart} user={user} can={can} />,
   };
   return (
-    <div className="shell" key={lang}>
+    <div className={user.platform ? 'shell' : 'shell tenant'} key={lang}>
       <aside className="sidebar">
         {branding?.logo ? <div className="side-logo own"><img src={branding.logo} alt={user.tenant.name} /></div> : <div className="side-logo"><Logo size={26} onDark /></div>}
         <div className="brand">{user.platform ? t('plat.title') : user.tenant.name}</div>
@@ -166,6 +168,41 @@ export default function App() {
         {trialDays !== null && <p className="trial-bar">{t('sub.trial')} {trialDays} {t('sub.days')}{can('settings.manage') && <button type="button" className="link" onClick={() => { setSettingsStart('subscription'); setTab('settings'); }}>{t('subs.see')}</button>}</p>}
         <main>{user.platform ? <PlatformPage /> : pages[tab]}</main>
       </div>
+      {/* Phones: the side menu becomes a bar at the bottom with the four everyday screens, and a sheet for the rest. */}
+      {!user.platform && (
+        <nav className="mbar" aria-label={t('nav.more')}>
+          {MOBILE_TABS.map((k) => (
+            <button key={k} type="button" className={tab === k && !moreOpen ? 'active' : ''} onClick={() => { setMoreOpen(false); goTo(k); }}>
+              <span className="mbar-icon"><Icon name={k} />{k === 'inbox' && unread > 0 && <span className="nav-count">{unread > 99 ? '99+' : unread}</span>}</span>
+              <span>{t(`nav.m.${k}`)}</span>
+            </button>
+          ))}
+          <button type="button" className={moreOpen || !MOBILE_TABS.includes(tab) ? 'active' : ''} onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen}>
+            <span className="mbar-icon"><Icon name="menu" />{waiting > 0 && <span className="nav-count">{waiting}</span>}</span>
+            <span>{t('nav.more')}</span>
+          </button>
+        </nav>
+      )}
+      {!user.platform && moreOpen && (
+        <div className="msheet" role="dialog" aria-label={t('nav.more')}>
+          <div className="msheet-head">
+            {branding?.logo ? <img src={branding.logo} alt="" /> : <Logo size={24} />}
+            <div><strong>{user.tenant.name}</strong><small>{user.name} · {roleLabel(user.role)}</small></div>
+          </div>
+          <div className="msheet-grid">
+            {TABS.filter((k) => !MOBILE_TABS.includes(k) && (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
+              <button key={k} type="button" className={tab === k ? 'active' : ''} onClick={() => { setMoreOpen(false); goTo(k); }}>
+                <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="msheet-foot">
+            <button type="button" onClick={() => { setMoreOpen(false); setChangingPassword(true); }}>{t('acct.changePassword')}</button>
+            {langButton}
+            <button type="button" onClick={logout}>{t('app.logout')}</button>
+          </div>
+        </div>
+      )}
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
     </div>
   );
