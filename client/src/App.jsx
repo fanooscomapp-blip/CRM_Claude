@@ -23,6 +23,7 @@ import SubscriptionPanel from './pages/SubscriptionPanel.jsx';
 import Logo from './lib/Logo.jsx';
 import { hasSignupReturn, isPopupReturn } from './lib/facebook.js';
 import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
+import { applyTheme, cachedTheme, rememberTheme } from './lib/theme.js';
 
 const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'customers', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
@@ -49,6 +50,17 @@ export default function App() {
   const [unread, setUnread] = useState(0); // unread WhatsApp messages in the conversations this person can see
   usePulse((now) => { if (user && !user.platform) { setWaiting(now.waiting); setUnread(now.unread || 0); } });
   useEffect(() => { pulseEnable(user && !user.platform); return () => pulseEnable(false); }, [user?.id, user?.platform]);
+  // The company's own colours and logo, only inside its workspace: the public pages and the platform console keep the product's.
+  const [branding, setBranding] = useState(null);
+  useEffect(() => {
+    if (!user || user.platform) { applyTheme(null); setBranding(null); return undefined; }
+    applyTheme(cachedTheme());
+    const take = (b) => { setBranding(b); applyTheme(b.theme); rememberTheme(b.theme); };
+    api('/settings/branding').then(take).catch(() => {});
+    const onChange = (e) => take(e.detail);
+    window.addEventListener('branding', onChange);
+    return () => window.removeEventListener('branding', onChange);
+  }, [user?.id, user?.platform]);
   // Open (or start) the WhatsApp conversation with a contact from anywhere in the app.
   const openChat = async (contactId) => { const r = await api('/conversations', { method: 'POST', body: { contact_id: contactId } }); setChatId(r.id); setTab('inbox'); };
 
@@ -104,7 +116,7 @@ export default function App() {
   }
 
   const can = (p) => !user.platform && user.permissions.includes(p);
-  const logout = () => { setToken(null); setUser(null); setEntry(null); };
+  const logout = () => { setToken(null); setUser(null); setEntry(null); rememberTheme(null); };
   // Days left of a free trial that has not been followed by a paid period.
   const sub = user.subscription;
   const trialDays = sub?.trial_ends_at && !sub.paid_until ? Math.max(0, Math.ceil((new Date(sub.trial_ends_at) - Date.now()) / 864e5)) : null;
@@ -124,7 +136,7 @@ export default function App() {
   return (
     <div className="shell" key={lang}>
       <aside className="sidebar">
-        <div className="side-logo"><Logo size={26} onDark /></div>
+        {branding?.logo ? <div className="side-logo own"><img src={branding.logo} alt={user.tenant.name} /></div> : <div className="side-logo"><Logo size={26} onDark /></div>}
         <div className="brand">{user.platform ? t('plat.title') : user.tenant.name}</div>
         <nav>
           {!user.platform && TABS.filter((k) => (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
@@ -143,6 +155,7 @@ export default function App() {
             {langButton}
             <button className="link" onClick={logout}>{t('app.logout')}</button>
           </div>
+          {branding?.logo && <p className="powered" dir="ltr">Powered by TalentLink CRM</p>}
         </div>
       </aside>
       <div className="main">

@@ -144,4 +144,21 @@ router.put('/settings/ai', requirePermission('integrations.manage'), async (req,
   res.json(aiView(saved));
 });
 
+// ---- The company's own look inside the app: one of the built-in colour themes, and its logo ----
+export const THEMES = ['teal', 'blue', 'indigo', 'purple', 'berry', 'orange', 'green', 'slate'];
+router.get('/settings/branding', async (req, res) => {
+  const v = (await req.db((q) => q("SELECT value FROM tenant_settings WHERE key = 'branding'"))).rows[0]?.value || {};
+  res.json({ theme: THEMES.includes(v.theme) ? v.theme : 'teal', logo: v.logo || null });
+});
+router.put('/settings/branding', requirePermission('settings.manage'), async (req, res) => {
+  const b = z.object({
+    theme: z.enum(THEMES),
+    logo: z.string().max(400000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'The logo must be a PNG, JPG or WebP image').nullable().default(null),
+  }).parse(req.body);
+  await req.db((q) => q(
+    `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'branding', $2)
+     ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(b)]));
+  res.json(b);
+});
+
 export default router;

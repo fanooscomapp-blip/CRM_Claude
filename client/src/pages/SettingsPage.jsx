@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import SubscriptionPanel from './SubscriptionPanel.jsx';
+import { THEMES, applyTheme, logoOf } from '../lib/theme.js';
 import ApiCard from './ApiCard.jsx';
 import { api } from '../lib/api.js';
 import { t, SOURCES, sourceLabel, getLang } from '../lib/i18n.js';
@@ -140,13 +141,99 @@ function UserChecks({ users, value, onChange, disabled }) {
   );
 }
 
+// TikTok lead forms reach the CRM through an automation service (Zapier or Make) that posts each lead to the
+// company's own API key. Nothing to approve on TikTok's side, so it works today.
+function TikTokCard({ onApi }) {
+  const [d, setD] = useState(null);
+  useEffect(() => { api('/api-keys').then(setD).catch(() => setD({ keys: [] })); }, []);
+  return (
+    <section className="card">
+      <h2>{t('tt.title')}</h2>
+      <p className="muted">{t('tt.intro')}</p>
+      <ol className="guide-steps">
+        <li>{t('tt.s1')} {d && d.keys.length === 0 && <strong>{t('tt.noKey')}</strong>} <button type="button" className="link" onClick={onApi}>{t('tt.openApi')}</button></li>
+        <li>{t('tt.s2')}</li>
+        <li>{t('tt.s3')}</li>
+        <li>{t('tt.s4')}
+          <table className="guide-map"><tbody>
+            <tr><th>URL</th><td><code>{d?.endpoint || '…/api/v1/leads'}</code></td></tr>
+            <tr><th>Method</th><td><code>POST</code></td></tr>
+            <tr><th>Header</th><td><code>Authorization: Bearer tlk_…</code></td></tr>
+          </tbody></table>
+        </li>
+        <li>{t('tt.s5')}
+          <table className="guide-map"><tbody>
+            <tr><th><code>name</code></th><td>{t('tt.f.name')}</td></tr>
+            <tr><th><code>phone</code></th><td>{t('tt.f.phone')}</td></tr>
+            <tr><th><code>email</code></th><td>{t('tt.f.email')}</td></tr>
+            <tr><th><code>source</code></th><td><code>TikTok</code> {t('tt.f.source')}</td></tr>
+          </tbody></table>
+        </li>
+        <li>{t('tt.s6')}</li>
+      </ol>
+      <p className="muted">{t('tt.where')}</p>
+      <p className="muted">{t('tt.later')}</p>
+    </section>
+  );
+}
+
+// The company's look inside the app: one of the built-in colour themes, and its logo in place of ours.
+function BrandingCard() {
+  const [f, setF] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const input = useRef(null);
+  useEffect(() => { api('/settings/branding').then(setF).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  if (!f) return msg ? <section className="card"><p className="error">{msg.text}</p></section> : null;
+  const pick = (id) => { setF({ ...f, theme: id }); applyTheme(id); }; // shown at once; kept only when saved
+  const pickLogo = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try { setF({ ...f, logo: await logoOf(file) }); setMsg(null); } catch { setMsg({ ok: false, text: t('qt.logoRule') }); }
+    e.target.value = '';
+  };
+  const save = async (e) => {
+    e.preventDefault();
+    try { const r = await api('/settings/branding', { method: 'PUT', body: f }); window.dispatchEvent(new CustomEvent('branding', { detail: r })); setMsg({ ok: true, text: t('ai.saved') }); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <form className="card" onSubmit={save}>
+      <h2>{t('br.title')}</h2>
+      <p className="muted">{t('br.help')}</p>
+      <div className="form-section">{t('br.color')}</div>
+      <div className="theme-grid" role="radiogroup" aria-label={t('br.color')}>
+        {THEMES.map((x) => (
+          <label key={x.id} className={f.theme === x.id ? 'theme-pick active' : 'theme-pick'}>
+            <input type="radio" name="theme" checked={f.theme === x.id} onChange={() => pick(x.id)} />
+            <span className="theme-chip"><i style={{ background: x.dark }} /><i style={{ background: x.swatch }} /></span>
+            {t(`br.t.${x.id}`)}
+          </label>
+        ))}
+      </div>
+      <div className="form-section">{t('br.logo')}</div>
+      <div className="logo-row">
+        <div className="logo-prev">{f.logo ? <div className="side-logo own"><img src={f.logo} alt="" /></div> : <div className="none">{t('br.noLogo')}</div>}</div>
+        <div>
+          <input ref={input} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={pickLogo} />
+          <div className="actions">
+            <button type="button" onClick={() => input.current.click()}>{f.logo ? t('br.changeLogo') : t('br.pickLogo')}</button>
+            {f.logo && <button type="button" className="link" onClick={() => setF({ ...f, logo: null })}>{t('br.removeLogo')}</button>}
+          </div>
+          <p className="muted">{t('br.logoHelp')}</p>
+        </div>
+      </div>
+      <div className="actions"><button className="primary">{t('common.save')}</button></div>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </form>
+  );
+}
+
 // Integrations as a catalogue: one tile per app, opened one at a time, so the page stays short as more are added.
 // `ready: false` tiles are announced but not built yet.
 const CATALOG = [
   { id: 'whatsapp', icon: 'inbox', tone: 'green', ready: true },
   { id: 'ai', icon: 'spark', tone: 'violet', ready: true },
   { id: 'meta', icon: 'megaphone', tone: 'blue', ready: true },
-  { id: 'tiktok', icon: 'video', tone: 'ink' },
+  { id: 'tiktok', icon: 'video', tone: 'ink', ready: true },
   { id: 'email', icon: 'mail', tone: 'sky', ready: true },
   { id: 'api', icon: 'plug', tone: 'amber', ready: true },
 ];
@@ -156,7 +243,7 @@ function Integrations({ can }) {
   const [error, setError] = useState('');
   const manage = can('integrations.manage');
   const load = () => Promise.all([api('/whatsapp/connection'), api('/settings/ai'), api('/settings/email-intake'), api('/meta/config'), api('/meta/pages'), api('/api-keys').catch(() => null)])
-    .then(([wa, ai, em, mc, mp, ak]) => setSt({ api: { allowed: true, on: Boolean(ak?.keys.length) }, meta: { allowed: mc.allowed, soon: mc.available === false, on: mp.some((p) => p.leads_enabled || p.comments_enabled || p.ig_comments_enabled || p.messages_enabled || p.ig_messages_enabled) }, whatsapp: { allowed: wa.allowed, soon: wa.available === false, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
+    .then(([wa, ai, em, mc, mp, ak]) => setSt({ tiktok: { allowed: true, on: false }, api: { allowed: true, on: Boolean(ak?.keys.length) }, meta: { allowed: mc.allowed, soon: mc.available === false, on: mp.some((p) => p.leads_enabled || p.comments_enabled || p.ig_comments_enabled || p.messages_enabled || p.ig_messages_enabled) }, whatsapp: { allowed: wa.allowed, soon: wa.available === false, on: wa.connected }, ai: { allowed: ai.allowed, on: ai.enabled && ai.has_key }, email: { allowed: true, on: em.available && em.enabled } }))
     .catch((e) => setError(e.message));
   useEffect(() => { if (!open) load(); }, [open]);
 
@@ -169,6 +256,7 @@ function Integrations({ can }) {
         {open === 'email' && <EmailCard />}
         {open === 'meta' && <MetaPagesCard />}
         {open === 'api' && <ApiCard />}
+        {open === 'tiktok' && <TikTokCard onApi={() => setOpen('api')} />}
       </>
     );
   }
@@ -632,7 +720,7 @@ export default function SettingsPage({ can, startTab }) {
       {tab === 'integrations' && <Integrations can={can} />}
       {tab === 'subscription' && <SubscriptionPanel />}
       {tab === 'distribution' && <DistributionCard can={can} />}
-      {tab === 'company' && <CompanyCard />}
+      {tab === 'company' && <><BrandingCard /><CompanyCard /></>}
       {tab === 'quoteTemplate' && <QuoteTemplateCard />}
       {tab === 'fields' && (
       <section className="card">

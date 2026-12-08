@@ -1821,3 +1821,15 @@ test('contracts on a customer: warranty, amounts due by the billing cycle, payin
   assert.equal((await api('DELETE', `/api/contracts/${c1.id}`, { token })).status, 204);
   assert.equal((await list()).length, 2);
 });
+
+test('company branding: a built-in theme and a logo, set by someone who manages settings', async () => {
+  const token = await signup('brand');
+  const other = await signup('brand2');
+  assert.deepEqual((await api('GET', '/api/settings/branding', { token })).body, { theme: 'teal', logo: null });
+  const logo = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a', 'hex').toString('base64')}`;
+  assert.equal((await api('PUT', '/api/settings/branding', { token, body: { theme: 'neon', logo: null } })).status, 400);
+  assert.equal((await api('PUT', '/api/settings/branding', { token, body: { theme: 'blue', logo: 'data:text/html;base64,PHNjcmlwdD4=' } })).status, 400);
+  assert.equal((await api('PUT', '/api/settings/branding', { token, body: { theme: 'blue', logo } })).status, 200);
+  assert.deepEqual((await api('GET', '/api/settings/branding', { token })).body, { theme: 'blue', logo });
+  assert.deepEqual((await api('GET', '/api/settings/branding', { token: other })).body, { theme: 'teal', logo: null });
+});
