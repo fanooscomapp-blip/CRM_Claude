@@ -43,3 +43,11 @@ export async function blobUrl(path) {
   if (!res.ok) throw new Error(errorText(''));
   return URL.createObjectURL(await res.blob());
 }
+
+// Sends one file as the request body itself (documents can be bigger than what JSON requests allow).
+export async function upload(path, file) {
+  const res = await fetch('/api' + path, { method: 'POST', headers: { 'content-type': 'application/octet-stream', authorization: `Bearer ${getToken()}` }, body: file });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw Object.assign(new Error(errorText(data?.error)), { status: res.status });
+  return data;
+}

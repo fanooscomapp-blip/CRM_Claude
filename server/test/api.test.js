@@ -1594,6 +1594,30 @@ test('a won deal makes a customer with every later deal under it; a lost deal ne
   const back = (await api('GET', `/api/leads?contact_id=${a.contact_id}&status=open`, { token })).body[0];
   assert.deepEqual([back.id, back.lost_reason_code, back.lost_reason, back.closed_at, Number(back.value)], [c.id, null, null, null, 350]);
 
+  // documents on the account: uploaded as the request body, listed, downloaded, removed; hidden from other companies
+  const delta0 = (await api('GET', '/api/customers?q=Delta', { token })).body[0];
+  const put = (tk, name, bytes, label = '') => fetch(`${base}/api/customers/${delta0.id}/files?name=${encodeURIComponent(name)}${label ? `&label=${encodeURIComponent(label)}` : ''}`,
+    { method: 'POST', headers: { authorization: `Bearer ${tk}`, 'content-type': 'application/octet-stream' }, body: bytes });
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(3 * 1024 * 1024, 1)]); // bigger than the JSON limit on purpose
+  const up = await put(token, 'سجل تجاري.pdf', pdf, 'السجل التجاري');
+  const upBody = await up.json();
+  assert.deepEqual([up.status, upBody.mime, upBody.size, upBody.label], [201, 'application/pdf', pdf.length, 'السجل التجاري']);
+  assert.equal((await put(token, 'page.html', Buffer.from('<script>alert(1)</script>'))).status, 201);
+  assert.equal((await put(token, 'empty.bin', Buffer.alloc(0))).status, 400);
+  assert.equal((await put(token, 'huge.bin', Buffer.alloc(11 * 1024 * 1024))).status, 413);
+  assert.equal((await put(other, 'x.pdf', pdf)).status, 404);
+  const files = (await api('GET', `/api/customers/${delta0.id}/files`, { token })).body;
+  assert.deepEqual(files.map((f) => f.name).sort(), ['page.html', 'سجل تجاري.pdf'].sort());
+  const got = await fetch(`${base}/api/customers/${delta0.id}/files/${upBody.id}`, { headers: { authorization: `Bearer ${token}` } });
+  assert.deepEqual([got.status, got.headers.get('content-type'), (await got.arrayBuffer()).byteLength], [200, 'application/pdf', pdf.length]);
+  const html = files.find((f) => f.name === 'page.html');
+  const raw = await fetch(`${base}/api/customers/${delta0.id}/files/${html.id}`, { headers: { authorization: `Bearer ${token}` } });
+  assert.ok(raw.headers.get('content-disposition').startsWith('attachment') && raw.headers.get('content-type') === 'application/octet-stream'); // never opened as a page
+  assert.equal((await api('GET', `/api/customers/${delta0.id}/files`, { token: other })).status, 404);
+  assert.equal((await api('GET', `/api/customers/${delta0.id}/files/${upBody.id}`, { token: other })).status, 404);
+  assert.equal((await api('DELETE', `/api/customers/${delta0.id}/files/${html.id}`, { token })).status, 204);
+  assert.equal((await api('GET', `/api/customers/${delta0.id}/files`, { token })).body.length, 1);
+
   // removing the account keeps its deals
   const delta = (await api('GET', '/api/customers?q=Delta', { token })).body[0];
   assert.equal((await api('DELETE', `/api/customers/${delta.id}`, { token })).status, 204);

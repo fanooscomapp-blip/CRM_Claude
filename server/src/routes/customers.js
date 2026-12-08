@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
@@ -91,6 +91,70 @@ router.patch('/customers/:id', requirePermission('leads.edit'), async (req, res)
 router.delete('/customers/:id', requirePermission('leads.delete'), async (req, res) => {
   const r = await req.db((q) => q(`DELETE FROM customers cu WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), uuid.parse(req.params.id)]));
   if (!r.rowCount) throw notFound();
+  res.status(204).end();
+});
+
+// ---- Documents on the account (register, tax card, contracts) ----
+const FILE_MAX = 10 * 1024 * 1024;          // one file
+const FILES_PER_CUSTOMER = 60;
+const TENANT_MAX = 2 * 1024 * 1024 * 1024;  // everything a company keeps, so one company cannot fill the disk
+// What the browser may show in place. Anything else is only ever downloaded, never opened as a page.
+const sniff = (buf) => {
+  const hex = buf.subarray(0, 12).toString('hex');
+  return hex.startsWith('ffd8ff') ? 'image/jpeg' : hex.startsWith('89504e47') ? 'image/png' : hex.startsWith('25504446') ? 'application/pdf'
+    : (hex.startsWith('52494646') && hex.slice(16, 24) === '57454250') ? 'image/webp' : 'application/octet-stream';
+};
+const seen = async (q, req, id) => { if (!(await q(`SELECT 1 FROM customers cu WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), id])).rowCount) throw notFound(); };
+
+router.get('/customers/:id/files', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.json(await req.db(async (q) => {
+    await seen(q, req, id);
+    return (await q(
+      `SELECT f.id, f.name, f.label, f.mime, f.size, f.created_at, u.name AS by_name FROM customer_files f LEFT JOIN users u ON u.id = f.uploaded_by
+        WHERE f.customer_id = $1 ORDER BY f.created_at DESC`, [id])).rows;
+  }));
+});
+
+// The file travels as the request body itself (not JSON), its name and label in the address.
+router.post('/customers/:id/files', requirePermission('leads.edit'), express.raw({ type: () => true, limit: FILE_MAX }), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const f = z.object({ name: z.string().trim().min(1).max(200), label: z.string().trim().max(120).optional() }).parse(req.query);
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, 'Choose a file');
+  const row = await req.db(async (q) => {
+    await seen(q, req, id);
+    const use = (await q('SELECT count(*) FILTER (WHERE customer_id = $1)::int AS here, COALESCE(sum(size), 0)::bigint AS total FROM customer_files', [id])).rows[0];
+    if (use.here >= FILES_PER_CUSTOMER) throw new HttpError(400, 'This customer already has the most files allowed');
+    if (Number(use.total) + req.body.length > TENANT_MAX) throw new HttpError(400, 'Your file storage is full');
+    return (await q(
+      `INSERT INTO customer_files (tenant_id, customer_id, name, label, mime, size, data, uploaded_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+       RETURNING id, name, label, mime, size, created_at`,
+      [req.user.tenant_id, id, f.name.replace(/[\\/\x00-\x1f]/g, '_'), f.label || null, sniff(req.body), req.body.length, req.body, req.user.id])).rows[0];
+  });
+  res.status(201).json(row);
+});
+
+router.get('/customers/:id/files/:fileId', async (req, res) => {
+  const id = uuid.parse(req.params.id); const fileId = uuid.parse(req.params.fileId);
+  const row = await req.db(async (q) => {
+    await seen(q, req, id);
+    return (await q('SELECT name, mime, data FROM customer_files WHERE id = $1 AND customer_id = $2', [fileId, id])).rows[0];
+  });
+  if (!row) throw notFound();
+  const inline = row.mime !== 'application/octet-stream';
+  res.set({
+    'Content-Type': row.mime, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store',
+    'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+  }).send(row.data);
+});
+
+router.delete('/customers/:id/files/:fileId', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id); const fileId = uuid.parse(req.params.fileId);
+  const n = await req.db(async (q) => {
+    await seen(q, req, id);
+    return (await q('DELETE FROM customer_files WHERE id = $1 AND customer_id = $2', [fileId, id])).rowCount;
+  });
+  if (!n) throw notFound();
   res.status(204).end();
 });
 

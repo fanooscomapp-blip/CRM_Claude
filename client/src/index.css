@@ -652,3 +652,12 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 
 .toolbar.tight { margin:0; gap:8px; flex-wrap:wrap; } .toolbar.tight .search { min-width:240px; }
 .pager { display:flex; align-items:center; justify-content:flex-end; gap:10px; margin:12px 0 4px; font-variant-numeric:tabular-nums; } .pager .muted { margin-inline-end:auto; } .pager button { padding:5px 14px; }
+
+/* ---- Customer documents ---- */
+.file-add { display:flex; gap:8px; margin-bottom:10px; } .file-add input:not([type=file]) { flex:1; margin:0; min-width:0; } .file-add button { flex:0 0 auto; white-space:nowrap; }
+.file-line { display:flex; align-items:center; gap:6px; border-bottom:1px solid var(--line-soft); }
+.file-open { all:unset; box-sizing:border-box; flex:1; min-width:0; display:flex; align-items:center; gap:10px; padding:8px 4px; cursor:pointer; border-radius:8px; }
+.file-open:hover, .file-open:focus-visible { background:var(--canvas); } .file-open > span:last-child { display:flex; flex-direction:column; min-width:0; }
+.file-open strong, .file-open small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.file-kind { flex:0 0 40px; height:32px; border-radius:7px; background:var(--brand-soft); color:var(--brand); font-size:11px; font-weight:700; display:grid; place-items:center; direction:ltr; }
+.danger-text { color:var(--danger); padding:6px 8px; }

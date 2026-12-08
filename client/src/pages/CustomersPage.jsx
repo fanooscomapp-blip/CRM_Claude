@@ -1,9 +1,62 @@
-import { useCallback, useEffect, useState } from 'react';
-import { api } from '../lib/api.js';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, blobUrl, download, upload } from '../lib/api.js';
 import { t, money, dateOnly, dateTime, initials } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
 
 const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted'];
+
+const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+// The account's documents: the register, the tax card, signed contracts. Pictures and PDFs open in a new tab,
+// anything else downloads.
+function Files({ customerId, editable }) {
+  const [files, setFiles] = useState([]);
+  const [label, setLabel] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const input = useRef(null);
+  const base = `/customers/${customerId}/files`;
+  const load = useCallback(() => api(base).then(setFiles).catch((e) => setError(e.message)), [base]);
+  useEffect(() => { load(); }, [load]);
+  const add = async (list) => {
+    setBusy(true); setError('');
+    try {
+      for (const f of list) {
+        if (f.size > 10 * 1024 * 1024) throw new Error(`${f.name}: ${t('files.tooBig')}`);
+        await upload(`${base}?name=${encodeURIComponent(f.name)}${label.trim() ? `&label=${encodeURIComponent(label.trim())}` : ''}`, f);
+      }
+      setLabel('');
+    } catch (err) { setError(err.message); } finally { setBusy(false); if (input.current) input.current.value = ''; load(); }
+  };
+  const open = (f) => (f.mime === 'application/octet-stream' ? download(`${base}/${f.id}`, f.name) : blobUrl(`${base}/${f.id}`).then((u) => window.open(u, '_blank', 'noopener'))).catch((e) => setError(e.message));
+  const remove = async (f) => {
+    if (!window.confirm(`${t('common.delete')}: ${f.label || f.name}?`)) return;
+    try { await api(`${base}/${f.id}`, { method: 'DELETE' }); load(); } catch (err) { setError(err.message); }
+  };
+  return (
+    <>
+      <div className="side-head spaced-top"><h3>{t('files.title')}{files.length > 0 && <span className="muted"> · {files.length}</span>}</h3></div>
+      {editable && (
+        <div className="file-add">
+          <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t('files.label')} maxLength={120} aria-label={t('files.label')} />
+          <input ref={input} type="file" multiple hidden onChange={(e) => add([...e.target.files])} />
+          <button type="button" onClick={() => input.current.click()} disabled={busy}>{busy ? t('files.sending') : t('files.attach')}</button>
+        </div>
+      )}
+      {error && <p className="error">{error}</p>}
+      {files.length === 0 && <p className="muted">{t('files.none')}</p>}
+      {files.map((f) => (
+        <div key={f.id} className="file-line">
+          <button type="button" className="file-open" onClick={() => open(f)}>
+            <span className="file-kind">{f.mime === 'application/pdf' ? 'PDF' : f.mime.startsWith('image/') ? 'IMG' : (f.name.split('.').pop() || '').slice(0, 4).toUpperCase() || 'FILE'}</span>
+            <span><strong>{f.label || f.name}</strong><small className="muted">{[f.label ? f.name : null, fileSize(f.size), f.by_name, dateOnly(f.created_at)].filter(Boolean).join(' · ')}</small></span>
+          </button>
+          {editable && <button type="button" className="link danger-text" onClick={() => remove(f)} aria-label={t('common.delete')}>✕</button>}
+        </div>
+      ))}
+    </>
+  );
+}
 
 // One customer account: who they are, their people, every deal they ever had, and a single history across them.
 function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onChanged }) {
@@ -109,6 +162,8 @@ function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onC
                 ))}
               </div>
             ))}
+
+            <Files customerId={id} editable={editable} />
 
             <div className="side-head spaced-top"><h3>{t('cust.history')}</h3></div>
             {cu.history.length === 0 && <p className="muted">{t('cust.noHistory')}</p>}
