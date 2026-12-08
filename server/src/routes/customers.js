@@ -10,7 +10,7 @@ const uuid = z.string().uuid();
 const scope = (req) => req.scopeIds;
 
 // A person limited to their own (or their team's) records sees the customers they own or have a deal with.
-const VISIBLE = `($1::uuid[] IS NULL OR cu.owner_id = ANY($1) OR EXISTS (
+export const VISIBLE = `($1::uuid[] IS NULL OR cu.owner_id = ANY($1) OR EXISTS (
   SELECT 1 FROM leads vl JOIN contacts vc ON vc.id = vl.contact_id
    WHERE vl.owner_id = ANY($1) AND (vc.id = cu.contact_id OR vc.company_id = cu.company_id)))`;
 const BASE = `customers cu LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id
@@ -21,7 +21,7 @@ const COLS = `cu.id, cu.kind, cu.company_id, cu.contact_id, cu.owner_id, ou.name
 router.get('/customers', async (req, res) => {
   const f = z.object({ q: z.string().trim().max(80).optional() }).parse(req.query);
   const { rows } = await req.db((q) => q(
-    `SELECT ${COLS}, d.won_deals, d.won_value, d.open_deals, d.open_value, d.last_won_at
+    `SELECT ${COLS}, d.won_deals, d.won_value, d.open_deals, d.open_value, d.last_won_at, m.due_now, m.next_due, m.contracts
        FROM ${BASE}
        LEFT JOIN LATERAL (
          SELECT count(*) FILTER (WHERE s.kind = 'won')::int AS won_deals,
@@ -31,6 +31,11 @@ router.get('/customers', async (req, res) => {
                 max(l.closed_at) FILTER (WHERE s.kind = 'won') AS last_won_at
            FROM leads l JOIN stages s ON s.id = l.stage_id JOIN contacts lc ON lc.id = l.contact_id
           WHERE (lc.id = cu.contact_id OR lc.company_id = cu.company_id) AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))) d ON true
+       LEFT JOIN LATERAL (
+         SELECT COALESCE(sum(d.amount) FILTER (WHERE d.due_date <= CURRENT_DATE), 0)::float AS due_now, min(d.due_date) FILTER (WHERE d.due_date > CURRENT_DATE) AS next_due,
+                (SELECT count(*)::int FROM contracts k WHERE k.customer_id = cu.id AND k.status = 'active') AS contracts
+           FROM contract_dues d JOIN contracts k ON k.id = d.contract_id
+          WHERE k.customer_id = cu.id AND d.paid_at IS NULL AND NOT d.voided) m ON true
       WHERE ${VISIBLE}
         AND ($2::text IS NULL OR co.name ILIKE '%' || $2 || '%' OR pc.name ILIKE '%' || $2 || '%' OR pc.phone ILIKE '%' || $2 || '%' OR co.phone ILIKE '%' || $2 || '%')
       ORDER BY d.last_won_at DESC NULLS LAST, cu.created_at DESC LIMIT 1000`, [scope(req), f.q || null]));

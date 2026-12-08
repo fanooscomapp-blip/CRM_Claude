@@ -24,6 +24,7 @@ import publicRoutes from './routes/public.js';
 import apiV1Routes from './routes/api-v1.js';
 import apiKeyRoutes from './routes/apikeys.js';
 import customerRoutes from './routes/customers.js';
+import contractRoutes from './routes/contracts.js';
 
 export function createApp() {
   const app = express();
@@ -57,7 +58,7 @@ export function createApp() {
   app.use('/api/v1', apiV1Routes); // other systems send leads in with a company key
   app.use('/api/platform', requirePlatform, platformRoutes);
   app.use('/api/subscription', requireAuthEvenExpired, (req, _res, next) => { req.url = `/subscription${req.url === '/' ? '' : req.url}`; next(); }, subscriptionRoutes);
-  app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes, settingsRoutes, whatsappRoutes, quoteRoutes, intakeRoutes, metaRoutes, apiKeyRoutes, customerRoutes);
+  app.use('/api', requireAuth, userRoutes, crmRoutes, contactRoutes, settingsRoutes, whatsappRoutes, quoteRoutes, intakeRoutes, metaRoutes, apiKeyRoutes, customerRoutes, contractRoutes);
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');

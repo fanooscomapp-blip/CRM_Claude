@@ -1,4 +1,5 @@
 import { systemQuery } from '../db/index.js';
+import { sendContractReminders } from './contracts.js';
 
 // Turns tasks that are about to be due into in-app notifications for their assignee.
 // Runs across all companies with the platform connection; each notification row keeps its tenant_id.
@@ -18,4 +19,8 @@ export function startReminders() {
   const tick = () => sendDueReminders().catch((err) => console.error('reminders failed:', err.message));
   tick();
   setInterval(tick, 60 * 1000).unref();
+  // Contracts move by the day, not the minute: twice an hour is plenty.
+  const slow = () => sendContractReminders().catch((err) => console.error('contract reminders failed:', err.message));
+  slow();
+  setInterval(slow, 30 * 60 * 1000).unref();
 }

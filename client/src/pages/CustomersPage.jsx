@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, blobUrl, download, upload } from '../lib/api.js';
 import { t, money, dateOnly, dateTime, initials } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
+import { Contracts, DuesView } from './Contracts.jsx';
 
 const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted'];
 
@@ -35,7 +36,7 @@ function Files({ customerId, editable }) {
   };
   return (
     <>
-      <div className="side-head spaced-top"><h3>{t('files.title')}{files.length > 0 && <span className="muted"> · {files.length}</span>}</h3></div>
+      <div className="side-head"><h3>{t('files.title')}{files.length > 0 && <span className="muted"> · {files.length}</span>}</h3></div>
       {editable && (
         <div className="file-add">
           <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={t('files.label')} maxLength={120} aria-label={t('files.label')} />
@@ -65,6 +66,7 @@ function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onC
   const [ownerId, setOwnerId] = useState('');
   const [dealEditing, setDealEditing] = useState(null);
   const [picking, setPicking] = useState(false); // choosing which person the new deal is for
+  const [side, setSide] = useState('contracts');
   const [error, setError] = useState('');
   const load = useCallback(() => api(`/customers/${id}`).then((c) => { setCu(c); setNotes(c.notes || ''); setOwnerId(c.owner_id || ''); }).catch((e) => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
@@ -135,6 +137,11 @@ function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onC
           </form>
 
           <div className="lead-side">
+            <div className="seg side-tabs" role="tablist">
+              {['contracts', 'deals', 'files', 'history'].map((k) => <button key={k} type="button" role="tab" aria-selected={side === k} className={side === k ? 'active' : ''} onClick={() => setSide(k)}>{t(`cust.tab.${k}`)}</button>)}
+            </div>
+            {side === 'contracts' && <Contracts customerId={id} deals={of('won')} can={can} onChanged={onChanged} />}
+            {side === 'deals' && <>
             <div className="side-head">
               <h3>{t('cust.deals')}</h3>
               {can('leads.create') && cu.contacts.length > 0 && (
@@ -163,9 +170,10 @@ function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onC
               </div>
             ))}
 
-            <Files customerId={id} editable={editable} />
-
-            <div className="side-head spaced-top"><h3>{t('cust.history')}</h3></div>
+            </>}
+            {side === 'files' && <Files customerId={id} editable={editable} />}
+            {side === 'history' && <>
+            <div className="side-head"><h3>{t('cust.history')}</h3></div>
             {cu.history.length === 0 && <p className="muted">{t('cust.noHistory')}</p>}
             <div className="timeline tall">
               {cu.history.map((a) => (
@@ -175,6 +183,7 @@ function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onC
                 </div>
               ))}
             </div>
+            </>}
           </div>
         </div>
       </div>
@@ -194,6 +203,7 @@ export default function CustomersPage({ user, can, openChat }) {
   const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [openId, setOpenId] = useState(null);
+  const [view, setView] = useState('customers');
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     try {
@@ -204,8 +214,17 @@ export default function CustomersPage({ user, can, openChat }) {
   useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); return () => clearTimeout(timer); }, [load, search]);
   const total = rows.reduce((n, c) => n + Number(c.won_value), 0);
 
+  const switcher = (
+    <div className="seg page-switch" role="tablist">
+      {['customers', 'dues'].map((k) => <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? 'active' : ''} onClick={() => setView(k)}>{t(`cust.view.${k}`)}</button>)}
+    </div>
+  );
+  const modal = openId && <CustomerModal id={openId} pipelines={pipelines} users={users} user={user} can={can} openChat={openChat} onClose={() => setOpenId(null)} onChanged={load} />;
+  if (view === 'dues') return <>{switcher}<DuesView key={openId ? 'x' : 'y'} can={can} onOpenCustomer={setOpenId} />{modal}</>;
+
   return (
     <>
+      {switcher}
       <div className="toolbar">
         <input className="search" placeholder={t('cust.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="pipe-stats">
@@ -218,7 +237,7 @@ export default function CustomersPage({ user, can, openChat }) {
         <table className="hover">
           <thead><tr>
             <th>{t('cust.customer')}</th><th>{t('lead.phone')}</th><th>{t('cust.owner')}</th><th>{t('cust.wonDeals')}</th>
-            <th>{t('cust.wonValue')}</th><th>{t('cust.openDeals')}</th><th>{t('cust.lastWon')}</th>
+            <th>{t('cust.wonValue')}</th><th>{t('cust.openDeals')}</th><th>{t('due.col')}</th><th>{t('cust.lastWon')}</th>
           </tr></thead>
           <tbody>
             {rows.map((c) => (
@@ -229,6 +248,7 @@ export default function CustomersPage({ user, can, openChat }) {
                 <td>{c.won_deals}</td>
                 <td>{c.won_value > 0 ? money(c.won_value) : ''}</td>
                 <td>{c.open_deals > 0 ? `${c.open_deals} · ${money(c.open_value)}` : ''}</td>
+                <td>{c.due_now > 0 ? <span className="badge due-overdue">{money(c.due_now)}</span> : c.next_due ? <span className="muted">{dateOnly(c.next_due)}</span> : ''}</td>
                 <td>{c.last_won_at ? dateOnly(c.last_won_at) : ''}</td>
               </tr>
             ))}
@@ -236,7 +256,7 @@ export default function CustomersPage({ user, can, openChat }) {
         </table>
         {rows.length === 0 && <p className="muted pad">{t('cust.empty')}</p>}
       </div>
-      {openId && <CustomerModal id={openId} pipelines={pipelines} users={users} user={user} can={can} openChat={openChat} onClose={() => setOpenId(null)} onChanged={load} />}
+      {modal}
     </>
   );
 }

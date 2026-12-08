@@ -1,0 +1,153 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { HttpError, notFound } from '../lib/errors.js';
+import { requirePermission } from '../middleware/auth.js';
+import { fillDues } from '../lib/contracts.js';
+import { VISIBLE } from './customers.js';
+
+const router = Router();
+const uuid = z.string().uuid();
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish();
+const money = z.number().min(0).max(1e12);
+const scope = (req) => req.scopeIds;
+const d = (col) => `to_char(${col}, 'YYYY-MM-DD')`;
+
+const fields = {
+  title: z.string().trim().min(1).max(160),
+  lead_id: uuid.nullish(),
+  value: money.optional(),
+  start_date: day, end_date: day, warranty_until: day,
+  status: z.enum(['active', 'ended', 'cancelled']).optional(),
+  billing_cycle: z.enum(['none', 'once', 'monthly', 'quarterly', 'semiannual', 'yearly']).optional(),
+  billing_amount: money.nullish(),
+  first_due: day,
+  notes: z.string().trim().max(2000).nullish(),
+};
+const C_COLS = `c.id, c.customer_id, c.lead_id, c.title, c.value::float AS value, ${d('c.start_date')} AS start_date, ${d('c.end_date')} AS end_date,
+  ${d('c.warranty_until')} AS warranty_until, c.status, c.billing_cycle, c.billing_amount::float AS billing_amount, ${d('c.first_due')} AS first_due, c.notes, c.created_at,
+  CASE WHEN c.warranty_until IS NULL THEN 'none' WHEN c.warranty_until >= CURRENT_DATE THEN 'active' ELSE 'expired' END AS warranty`;
+const D_COLS = `d.id, d.contract_id, ${d('d.due_date')} AS due_date, d.amount::float AS amount, d.note, d.manual, d.voided, ${d('d.paid_at')} AS paid_at, d.paid_note,
+  CASE WHEN d.voided THEN 'void' WHEN d.paid_at IS NOT NULL THEN 'paid' WHEN d.due_date < CURRENT_DATE THEN 'overdue' WHEN d.due_date = CURRENT_DATE THEN 'today' ELSE 'upcoming' END AS state`;
+
+// A contract (or a due) the person may see: its customer must be visible to them.
+const seenCustomer = async (q, req, id) => { if (!(await q(`SELECT 1 FROM customers cu WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), id])).rowCount) throw notFound(); };
+const contractOf = async (q, req, id) => {
+  const c = (await q(`SELECT c.id, c.customer_id, c.status, c.billing_cycle, c.billing_amount::float AS billing_amount, ${d('c.first_due')} AS first_due
+                        FROM contracts c JOIN customers cu ON cu.id = c.customer_id WHERE c.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
+  if (!c) throw notFound();
+  return c;
+};
+const check = (b) => {
+  if (b.start_date && b.end_date && b.end_date < b.start_date) throw new HttpError(400, 'The end date is before the start date');
+  if (b.billing_cycle && b.billing_cycle !== 'none' && (!(b.billing_amount > 0) || !b.first_due)) throw new HttpError(400, 'Billing needs an amount and a first due date');
+};
+
+router.get('/customers/:id/contracts', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.json(await req.db(async (q) => {
+    await seenCustomer(q, req, id);
+    const contracts = (await q(`SELECT ${C_COLS}, l.name AS lead_title FROM contracts c LEFT JOIN leads l ON l.id = c.lead_id WHERE c.customer_id = $1 ORDER BY (c.status = 'active') DESC, c.created_at DESC`, [id])).rows;
+    for (const c of contracts) if (c.status === 'active' && c.billing_cycle !== 'none') await fillDues(q, c.id);
+    const dues = (await q(`SELECT ${D_COLS} FROM contract_dues d JOIN contracts c ON c.id = d.contract_id WHERE c.customer_id = $1 ORDER BY d.due_date`, [id])).rows;
+    return contracts.map((c) => ({ ...c, dues: dues.filter((x) => x.contract_id === c.id) }));
+  }));
+});
+
+router.post('/customers/:id/contracts', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object(fields).parse(req.body);
+  check(b);
+  const row = await req.db(async (q) => {
+    await seenCustomer(q, req, id);
+    const made = (await q(
+      `INSERT INTO contracts (tenant_id, customer_id, lead_id, title, value, start_date, end_date, warranty_until, status, billing_cycle, billing_amount, first_due, notes, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+      [req.user.tenant_id, id, b.lead_id || null, b.title, b.value ?? 0, b.start_date || null, b.end_date || null, b.warranty_until || null, b.status || 'active',
+        b.billing_cycle || 'none', b.billing_amount ?? null, b.first_due || null, b.notes || null, req.user.id])).rows[0];
+    await fillDues(q, made.id);
+    return made;
+  }).catch((err) => { if (err.code === '23503') throw new HttpError(400, 'Unknown deal'); throw err; });
+  res.status(201).json(row);
+});
+
+router.patch('/contracts/:id', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object(fields).partial().parse(req.body);
+  await req.db(async (q) => {
+    const cur = await contractOf(q, req, id);
+    const next = { ...cur, ...b };
+    check({ ...b, billing_cycle: next.billing_cycle, billing_amount: next.billing_amount, first_due: next.first_due });
+    const sets = []; const vals = [id];
+    for (const k of Object.keys(fields)) if (b[k] !== undefined) { vals.push(b[k] === '' ? null : b[k]); sets.push(`${k} = $${vals.length}`); }
+    if (b.warranty_until !== undefined) sets.push('warranty_reminded_at = NULL');
+    if (b.end_date !== undefined) sets.push('end_reminded_at = NULL');
+    if (!sets.length) throw new HttpError(400, 'Nothing to update');
+    await q(`UPDATE contracts SET ${sets.join(', ')} WHERE id = $1`, vals);
+    // New billing terms, or a contract that stopped: what is not paid yet is rebuilt (or dropped), what was paid stays.
+    const billingChanged = ['billing_cycle', 'billing_amount', 'first_due', 'end_date'].some((k) => b[k] !== undefined && b[k] !== cur[k]);
+    const stopped = next.status !== 'active';
+    if (billingChanged || stopped) {
+      await q(`DELETE FROM contract_dues WHERE contract_id = $1 AND paid_at IS NULL AND NOT manual AND NOT voided ${stopped && !billingChanged ? 'AND due_date > CURRENT_DATE' : ''}`, [id]);
+    }
+    if (!stopped) await fillDues(q, id);
+  }).catch((err) => { if (err.code === '23503') throw new HttpError(400, 'Unknown deal'); throw err; });
+  res.json({ id });
+});
+
+router.delete('/contracts/:id', requirePermission('leads.delete'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  await req.db(async (q) => { await contractOf(q, req, id); await q('DELETE FROM contracts WHERE id = $1', [id]); });
+  res.status(204).end();
+});
+
+// An amount outside the cycle: a down payment, an extra, a one-time fee.
+router.post('/contracts/:id/dues', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object({ due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), amount: money.positive(), note: z.string().trim().max(200).nullish() }).parse(req.body);
+  const row = await req.db(async (q) => {
+    await contractOf(q, req, id);
+    return (await q('INSERT INTO contract_dues (tenant_id, contract_id, due_date, amount, note, manual) VALUES ($1,$2,$3,$4,$5,true) RETURNING id', [req.user.tenant_id, id, b.due_date, b.amount, b.note || null])).rows[0];
+  });
+  res.status(201).json(row);
+});
+
+// paid / unpaid / cancelled (kept, so the cycle does not bring it back) / restored
+router.post('/dues/:id/:action', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const action = z.enum(['pay', 'unpay', 'void', 'restore']).parse(req.params.action);
+  const b = z.object({ paid_at: day, note: z.string().trim().max(200).nullish() }).parse(req.body || {});
+  const n = await req.db(async (q) => {
+    const due = (await q(`SELECT d.id FROM contract_dues d JOIN contracts c ON c.id = d.contract_id JOIN customers cu ON cu.id = c.customer_id WHERE d.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
+    if (!due) throw notFound();
+    const sql = action === 'pay' ? 'paid_at = COALESCE($2::date, CURRENT_DATE), paid_note = $3, paid_by = $4, voided = false'
+      : action === 'unpay' ? 'paid_at = NULL, paid_note = NULL, paid_by = NULL' : action === 'void' ? 'voided = true, paid_at = NULL' : 'voided = false';
+    return (await q(`UPDATE contract_dues SET ${sql} WHERE id = $1`, action === 'pay' ? [id, b.paid_at || null, b.note || null, req.user.id] : [id])).rowCount;
+  });
+  if (!n) throw notFound();
+  res.json({ id });
+});
+
+// Everything owed across customers: late, coming in the next 30 days, or paid lately.
+router.get('/dues', async (req, res) => {
+  const f = z.object({ state: z.enum(['open', 'overdue', 'upcoming', 'paid']).default('open'), q: z.string().trim().max(80).optional() }).parse(req.query);
+  const when = { open: 'd.paid_at IS NULL AND d.due_date <= CURRENT_DATE + 30', overdue: 'd.paid_at IS NULL AND d.due_date < CURRENT_DATE',
+    upcoming: 'd.paid_at IS NULL AND d.due_date >= CURRENT_DATE AND d.due_date <= CURRENT_DATE + 90', paid: "d.paid_at IS NOT NULL AND d.paid_at > CURRENT_DATE - 180" }[f.state];
+  res.json(await req.db(async (q) => {
+    const rows = (await q(
+      `SELECT ${D_COLS}, c.title AS contract_title, cu.id AS customer_id, COALESCE(co.name, pc.name) AS customer_name, ou.name AS owner_name
+         FROM contract_dues d JOIN contracts c ON c.id = d.contract_id JOIN customers cu ON cu.id = c.customer_id
+         LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id LEFT JOIN users ou ON ou.id = cu.owner_id
+        WHERE ${VISIBLE} AND NOT d.voided AND (c.status = 'active' OR d.paid_at IS NOT NULL OR d.due_date <= CURRENT_DATE) AND ${when}
+          AND ($2::text IS NULL OR co.name ILIKE '%' || $2 || '%' OR pc.name ILIKE '%' || $2 || '%' OR c.title ILIKE '%' || $2 || '%')
+        ORDER BY ${f.state === 'paid' ? 'd.paid_at DESC' : 'd.due_date'} LIMIT 500`, [scope(req), f.q || null])).rows;
+    const totals = (await q(
+      `SELECT COALESCE(sum(d.amount) FILTER (WHERE d.due_date < CURRENT_DATE), 0)::float AS overdue,
+              COALESCE(sum(d.amount) FILTER (WHERE d.due_date >= CURRENT_DATE AND d.due_date <= CURRENT_DATE + 30), 0)::float AS next30,
+              count(*) FILTER (WHERE d.due_date < CURRENT_DATE)::int AS overdue_count
+         FROM contract_dues d JOIN contracts c ON c.id = d.contract_id JOIN customers cu ON cu.id = c.customer_id
+        WHERE ${VISIBLE} AND d.paid_at IS NULL AND NOT d.voided AND (c.status = 'active' OR d.due_date <= CURRENT_DATE)`, [scope(req)])).rows[0];
+    return { items: rows, totals };
+  }));
+});
+
+export default router;

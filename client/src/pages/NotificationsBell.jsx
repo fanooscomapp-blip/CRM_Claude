@@ -34,7 +34,7 @@ export default function NotificationsBell({ goTo }) {
           {data.items.length === 0 && <p className="muted">{t('bell.empty')}</p>}
           {data.items.map((n) => (
             <button key={n.id} className={`bell-item ${n.read_at ? '' : 'unread'}`}
-              onClick={() => { setOpen(false); goTo(n.type === 'lead_assigned' ? 'pipeline' : n.type === 'whatsapp_message' ? 'inbox' : 'tasks'); }}>
+              onClick={() => { setOpen(false); goTo(n.type === 'lead_assigned' ? 'pipeline' : n.type === 'whatsapp_message' ? 'inbox' : ['payment_due', 'warranty_ending', 'contract_ending'].includes(n.type) ? 'customers' : 'tasks'); }}>
               <span className="bell-kind">{t(`bell.${n.type}`)}</span>
               <strong>{n.title}</strong>
               <small className="muted">{n.due_at ? dateTime(n.due_at) : relTime(n.created_at)}</small>

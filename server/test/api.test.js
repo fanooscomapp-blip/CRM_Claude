@@ -1736,3 +1736,70 @@ test('paying by transfer: the amount is worked out, the receipt is attached, and
   const again = (await ask('quote', { action: 'plan', plan_id: basic, cycle: 'monthly' })).body;
   assert.deepEqual([again.kind, again.amount], ['subscribe', 100]);
 });
+
+test('contracts on a customer: warranty, amounts due by the billing cycle, paying them, and reminders', async () => {
+  const token = await signup('ctr');
+  const other = await signup('ctr2');
+  const stages = (await api('GET', '/api/pipeline', { token })).body.stages;
+  const won = stages.find((x) => x.kind === 'won');
+  const lead = (await api('POST', '/api/leads', { token, body: { name: 'Nour Trading', phone: '+201000006001', title: 'ERP rollout', value: 90000, stage_id: won.id } })).body;
+  const cust = (await api('GET', '/api/customers', { token })).body[0];
+  const iso = (offset) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
+  const make = (body) => api('POST', `/api/customers/${cust.id}/contracts`, { token, body });
+  const list = async () => (await api('GET', `/api/customers/${cust.id}/contracts`, { token })).body;
+
+  // what cannot be saved
+  assert.equal((await make({ title: 'Bad', billing_cycle: 'monthly' })).status, 400);                      // billing without an amount or a date
+  assert.equal((await make({ title: 'Bad', start_date: iso(10), end_date: iso(1) })).status, 400);
+  assert.equal((await api('POST', `/api/customers/${cust.id}/contracts`, { token: other, body: { title: 'x' } })).status, 404);
+
+  // a maintenance contract billed monthly since 65 days ago, with cover that ends in 20 days
+  const c1 = (await make({ title: 'Support 2026', lead_id: lead.id, value: 12000, start_date: iso(-65), warranty_until: iso(20), billing_cycle: 'monthly', billing_amount: 1000, first_due: iso(-65) })).body;
+  let cs = await list();
+  const dues = cs[0].dues;
+  assert.deepEqual([cs[0].warranty, cs[0].lead_title, dues[0].state, dues[0].due_date], ['active', 'ERP rollout', 'overdue', iso(-65)]);
+  assert.ok(dues.length >= 5 && dues.filter((x) => x.state === 'overdue').length === 3 && dues.at(-1).state === 'upcoming');
+  assert.equal((await list())[0].dues.length, dues.length); // asking again creates nothing twice
+  // a one-off contract, no warranty; one with cover that ended
+  await make({ title: 'Setup fee', value: 5000, billing_cycle: 'once', billing_amount: 5000, first_due: iso(10) });
+  await make({ title: 'Old devices', warranty_until: iso(-5) });
+  cs = await list();
+  assert.deepEqual(cs.map((c) => [c.title, c.warranty, c.dues.length]).sort(), [['Old devices', 'expired', 0], ['Setup fee', 'none', 1], ['Support 2026', 'active', dues.length]].sort());
+
+  // the customer list and the dues page show what is owed
+  let row = (await api('GET', '/api/customers', { token })).body[0];
+  assert.deepEqual([row.due_now, row.contracts, Boolean(row.next_due)], [3000, 3, true]);
+  let page = (await api('GET', '/api/dues?state=overdue', { token })).body;
+  assert.deepEqual([page.items.length, page.totals.overdue, page.totals.overdue_count, page.items[0].customer_name, page.items[0].contract_title], [3, 3000, 3, 'Nour Trading', 'Support 2026']);
+  assert.equal((await api('GET', '/api/dues', { token: other })).body.items.length, 0);
+
+  // paying, undoing, cancelling one, adding one by hand
+  assert.equal((await api('POST', `/api/dues/${dues[0].id}/pay`, { token: other, body: {} })).status, 404);
+  assert.equal((await api('POST', `/api/dues/${dues[0].id}/pay`, { token, body: { note: 'Bank transfer' } })).status, 200);
+  assert.equal((await api('POST', `/api/dues/${dues[1].id}/void`, { token, body: {} })).status, 200);
+  const extra = await api('POST', `/api/contracts/${c1.id}/dues`, { token, body: { due_date: iso(-1), amount: 250, note: 'On-site visit' } });
+  assert.equal(extra.status, 201);
+  page = (await api('GET', '/api/dues?state=overdue', { token })).body;
+  assert.deepEqual([page.items.length, page.totals.overdue], [2, 1250]);
+  assert.deepEqual((await api('GET', '/api/dues?state=paid', { token })).body.items.map((x) => [x.state, x.paid_note]), [['paid', 'Bank transfer']]);
+  await api('POST', `/api/dues/${dues[0].id}/unpay`, { token, body: {} });
+  assert.equal((await api('GET', '/api/dues?state=overdue', { token })).body.totals.overdue, 2250);
+
+  // reminders: the unpaid dues, and the cover about to end, reach the account owner once
+  const { sendContractReminders } = await import('../src/lib/contracts.js');
+  await sendContractReminders(); await sendContractReminders();
+  const notes = (await api('GET', '/api/notifications', { token })).body.items;
+  assert.deepEqual([notes.filter((n) => n.type === 'payment_due').length, notes.filter((n) => n.type === 'warranty_ending').length], [2, 1]); // the one a few days late and the hand-made one; a due already months old when entered is not announced
+  assert.ok(notes.find((n) => n.type === 'warranty_ending').title.includes('Support 2026'));
+
+  // new billing terms rebuild what is unpaid; a paid one stays; ending the contract drops what is still to come
+  await api('POST', `/api/dues/${dues[0].id}/pay`, { token, body: {} });
+  assert.equal((await api('PATCH', `/api/contracts/${c1.id}`, { token, body: { billing_amount: 1500 } })).status, 200);
+  let after = (await list()).find((c) => c.id === c1.id).dues;
+  assert.deepEqual([after.find((x) => x.due_date === iso(-65)).amount, after.find((x) => x.state === 'upcoming').amount, after.filter((x) => x.manual).length], [1000, 1500, 1]);
+  assert.equal((await api('PATCH', `/api/contracts/${c1.id}`, { token, body: { status: 'ended' } })).status, 200);
+  after = (await list()).find((c) => c.id === c1.id).dues;
+  assert.equal(after.filter((x) => x.state === 'upcoming').length, 0);
+  assert.equal((await api('DELETE', `/api/contracts/${c1.id}`, { token })).status, 204);
+  assert.equal((await list()).length, 2);
+});
