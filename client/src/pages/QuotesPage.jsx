@@ -6,7 +6,7 @@ import QuoteModal from './QuoteModal.jsx';
 const FEATURE = { name: '', name_en: '', description: '', description_en: '' };
 // A product in two languages, with the features that print on quotes. The list price is only a starting point:
 // the real price, quantity and unit are set per client on each quote.
-function ProductModal({ product, onClose, onSaved }) {
+function ProductModal({ product, onClose, onSaved, onClone }) {
   const isNew = !product.id;
   const [f, setF] = useState({ name: product.name || '', name_en: product.name_en || '', sku: product.sku || '', description: product.description || '', description_en: product.description_en || '',
     unit_price: product.unit_price ?? 0, is_active: product.is_active ?? true, billing: product.billing || 'recurring', features: product.features || [] });
@@ -67,6 +67,7 @@ function ProductModal({ product, onClose, onSaved }) {
         {error && <div className="error">{error}</div>}
         <div className="actions">
           <button className="primary">{t('common.save')}</button><button type="button" onClick={onClose}>{t('common.close')}</button>
+          {!isNew && <button type="button" onClick={() => onClone(f)} title={t('p.cloneHelp')}>{t('p.clone')}</button>}
           <div className="spacer" />{!isNew && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
         </div>
       </form>
@@ -141,7 +142,11 @@ export default function QuotesPage({ can }) {
         {rows.length === 0 && <p className="muted pad">{view === 'quotes' ? t('q.empty') : t('p.empty')}</p>}
       </div>
       {editing && view === 'quotes' && <QuoteModal quote={editing} can={can} onClose={() => setEditing(null)} onSaved={done} />}
-      {editing && view === 'products' && <ProductModal product={editing} onClose={() => setEditing(null)} onSaved={done} />}
+      {editing && view === 'products' && (
+        <ProductModal key={editing.id || editing.copyOf || 'new'} product={editing} onClose={() => setEditing(null)} onSaved={done}
+          // A copy opens as a new product with everything filled in: same price, billing and features, a new name, no code.
+          onClone={(f) => setEditing({ ...f, sku: '', copyOf: `copy-${Date.now()}`, name: `${f.name} ${t('p.copyMark')}`, name_en: f.name_en ? `${f.name_en} (copy)` : '', features: f.features.map((x) => ({ ...x })) })} />
+      )}
     </>
   );
 }
