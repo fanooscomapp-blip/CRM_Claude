@@ -32,6 +32,7 @@ router.put('/settings/company', requirePermission('settings.manage'), async (req
   res.json(b);
 });
 
+const short = (max) => z.string().trim().max(max).default('');
 // ---- Quote template: the company's own document, built from sections ----
 // A "text" section is rich text written by the company (cover, features, terms...); the "financial" section is the
 // priced table the system calculates. Section HTML comes from users, so it is cleaned here and only cleaned HTML is stored.
@@ -61,6 +62,20 @@ router.put('/settings/quote-template', requirePermission('settings.manage'), asy
       enabled: z.boolean().default(true), new_page: z.boolean().default(true), center: z.boolean().default(false),
       html: z.string().max(100000).default(''), html_en: z.string().max(100000).default(''), // Arabic and English versions of the same section
     })).max(12),
+    // How the priced page looks and reads: layout, which columns show and what they are called, numbering, footer, signature.
+    opts: z.object({
+      layout: z.enum(['classic', 'modern', 'minimal']).default('classic'),
+      title: short(60), title_en: short(60),
+      number_prefix: z.string().trim().max(12).regex(/^[\w\-/. ]*$/).default(''), number_pad: z.number().int().min(0).max(6).default(0),
+      valid_days: z.number().int().min(0).max(365).default(0),
+      cols: z.object({ num: z.boolean().default(true), qty: z.boolean().default(true), price: z.boolean().default(true), disc: z.boolean().default(true), total: z.boolean().default(true) }).prefault({}),
+      labels: z.object(Object.fromEntries(['item', 'qty', 'price', 'disc', 'total'].flatMap((k) => [[k, short(40)], [`${k}_en`, short(40)]]))).prefault({}),
+      period: z.enum(['none', 'year', 'month']).default('none'),
+      show: z.object({ tax_number: z.boolean().default(true), validity: z.boolean().default(true), notes: z.boolean().default(true), prepared_by: z.boolean().default(true) }).prefault({}),
+      footer: short(600), footer_en: short(600),
+      signature: z.enum(['none', 'line', 'image']).default('none'), signature_name: short(80), signature_name_en: short(80),
+      signature_img: z.string().max(400000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'The signature must be a PNG, JPG or WebP image').nullable().default(null),
+    }).optional(),
   }).parse(req.body);
   if (b.sections.length && b.sections.filter((x) => x.kind === 'financial').length !== 1) throw new HttpError(400, 'The template needs exactly one financial section');
   if (b.sections.filter((x) => x.kind === 'product_features').length > 1) throw new HttpError(400, 'The template can have one product features section');

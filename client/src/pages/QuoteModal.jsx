@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api.js';
 import { t, money2, getLang } from '../lib/i18n.js';
-import { previewTotals, pick as pickText } from '../lib/quoteTemplate.js';
+import { previewTotals, pick as pickText, quoteNo } from '../lib/quoteTemplate.js';
 import QuoteDoc from './QuoteDoc.jsx';
 
 const STATUSES = ['draft', 'sent', 'accepted', 'rejected'];
@@ -27,7 +27,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
       try {
         const [co, pr, tpl] = await Promise.all([api('/settings/company'), api('/products?active=1'), api('/settings/quote-template')]);
         setCompany(co); setProducts(pr); setTemplate(tpl);
-        if (isNew) setQ({ lead_id: quote.lead_id, lang: getLang(), status: 'draft', issue_date: new Date().toISOString().slice(0, 10), valid_until: '', currency: co.currency, discount_pct: 0, tax_rate: co.tax_rate, notes: co.quote_terms || '', items: [blank()] });
+        if (isNew) setQ({ lead_id: quote.lead_id, lang: getLang(), status: 'draft', issue_date: new Date().toISOString().slice(0, 10), valid_until: tpl?.opts?.valid_days ? new Date(Date.now() + tpl.opts.valid_days * 864e5).toISOString().slice(0, 10) : '', currency: co.currency, discount_pct: 0, tax_rate: co.tax_rate, notes: co.quote_terms || '', items: [blank()] });
         else { const saved = await api(`/quotes/${quote.id}`); setQ(saved); setSentAs(saved.status); }
       } catch (err) { setError(err.message); }
     })();
@@ -73,7 +73,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
     <div className="overlay top">
       <form className="card modal quote-modal" onClick={(e) => e.stopPropagation()} onSubmit={save}>
         <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
-        <h2>{t('q.title')} {isNew ? '' : `#${q.seq}`} {!isNew && <span className="muted">· {q.contact_name}</span>}</h2>
+        <h2>{t('q.title')} {isNew ? '' : quoteNo(q.seq, template)} {!isNew && <span className="muted">· {q.contact_name}</span>}</h2>
         <fieldset disabled={!editable}>
           <div className="row">
             <label>{t('team.status')}<select value={q.status} onChange={set('status')}>{STATUSES.map((s) => <option key={s} value={s}>{t(`q.status.${s}`)}</option>)}</select></label>

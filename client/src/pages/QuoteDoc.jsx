@@ -1,29 +1,38 @@
 import { tl, money2, getLang } from '../lib/i18n.js';
-import { fillVars, quoteValues, pick } from '../lib/quoteTemplate.js';
+import { fillVars, quoteValues, pick, optsOf, quoteNo } from '../lib/quoteTemplate.js';
 
 const num = (v) => Number(v) || 0;
 
-function ItemsTable({ q, totals, rows, T }) {
+// The items table. The company chooses which columns show and may give each its own heading; with a billing period
+// set, a subscription line's price reads "1,000 / year" while a one-time fee stays a plain amount.
+function ItemsTable({ q, totals, rows, T, o, lang }) {
+  const head = (k, key) => pick(o.labels, k, lang) || T(key);
+  const per = o.period === 'none' ? '' : ` / ${T(`q.per.${o.period}`)}`;
+  const anyDisc = o.cols.disc && q.items.some((it) => num(it.discount_pct));
   return (
     <table className="sheet-table">
-      <thead><tr><th>#</th><th>{T('q.item')}</th><th>{T('q.qty')}</th><th>{T('q.price')}</th><th>{T('q.disc')}</th><th>{T('q.lineTotal')}</th></tr></thead>
+      <thead><tr>
+        {o.cols.num && <th>#</th>}<th>{head('item', 'q.item')}</th>{o.cols.qty && <th>{head('qty', 'q.qty')}</th>}{o.cols.price && <th>{head('price', 'q.price')}</th>}
+        {anyDisc && <th>{head('disc', 'q.disc')}</th>}{o.cols.total && <th>{head('total', 'q.lineTotal')}</th>}
+      </tr></thead>
       <tbody>
         {rows.map((i, n) => {
           const it = q.items[i];
           return (
-            <tr key={i}><td>{n + 1}</td><td>{it.description}</td><td>{num(it.quantity)}{it.unit && !/^[\d.,\s]+$/.test(it.unit) ? ` ${it.unit}` : ''}</td><td>{money2(it.unit_price)}</td>
-              <td>{num(it.discount_pct) ? `${num(it.discount_pct)}%` : ''}</td><td>{money2(totals.lines[i])}</td></tr>
+            <tr key={i}>{o.cols.num && <td>{n + 1}</td>}<td>{it.description}</td>
+              {o.cols.qty && <td>{num(it.quantity)}{it.unit && !/^[\d.,\s]+$/.test(it.unit) ? ` ${it.unit}` : ''}</td>}
+              {o.cols.price && <td>{money2(it.unit_price)}{it.billing !== 'one_time' && per}</td>}
+              {anyDisc && <td>{num(it.discount_pct) ? `${num(it.discount_pct)}%` : ''}</td>}{o.cols.total && <td>{money2(totals.lines[i])}{it.billing !== 'one_time' && per}</td>}</tr>
           );
         })}
       </tbody>
     </table>
   );
 }
-
 // The priced part of a quote: always calculated by the system, never typed by hand.
 // With both one-time fees and a yearly subscription it shows a table for each and a first-year / renewal summary;
 // with only one kind it is a single table, so a quote without one-time fees shows no one-time table at all.
-function Financial({ q, totals, T }) {
+function Financial({ q, totals, T, o, lang }) {
   const rows = { one_time: [], recurring: [] };
   q.items.forEach((it, i) => rows[it.billing === 'one_time' ? 'one_time' : 'recurring'].push(i));
   const both = rows.one_time.length > 0 && rows.recurring.length > 0;
@@ -33,9 +42,9 @@ function Financial({ q, totals, T }) {
       {both ? ['one_time', 'recurring'].map((k) => (
         <div key={k}>
           <h3 className="doc-group">{T(`q.group.${k}`)}</h3>
-          <ItemsTable q={q} totals={totals} rows={rows[k]} T={T} />
+          <ItemsTable q={q} totals={totals} rows={rows[k]} T={T} o={o} lang={lang} />
         </div>
-      )) : <ItemsTable q={q} totals={totals} rows={q.items.map((_, i) => i)} T={T} />}
+      )) : <ItemsTable q={q} totals={totals} rows={q.items.map((_, i) => i)} T={T} o={o} lang={lang} />}
       {both && g ? (
         <table className="doc-summary">
           <thead><tr><th>{T('q.summary')}</th><th>{T('q.firstYear')}</th><th>{T('q.renewal')}</th></tr></thead>
@@ -55,7 +64,14 @@ function Financial({ q, totals, T }) {
           <div className="grand"><span>{T('q.total')}</span><b>{money2(totals.total)} {q.currency}</b></div>
         </div>
       )}
-      {q.notes && <section className="sheet-notes"><strong>{T('q.notes')}</strong><p>{q.notes}</p></section>}
+      {o.show.notes && q.notes && <section className="sheet-notes"><strong>{T('q.notes')}</strong><p>{q.notes}</p></section>}
+      {o.signature !== 'none' && (
+        <div className="doc-sign">
+          {o.signature === 'image' && o.signature_img ? <img src={o.signature_img} alt="" /> : <span className="doc-sign-line" />}
+          <strong>{pick(o, 'signature_name', lang) || T('q.signature')}</strong>
+        </div>
+      )}
+      {pick(o, 'footer', lang) && <p className="doc-footer">{pick(o, 'footer', lang)}</p>}
     </>
   );
 }
@@ -74,12 +90,12 @@ function ProductFeatures({ q, lang, T }) {
   ));
 }
 
-const Meta = ({ q, T }) => (
+const Meta = ({ q, T, o, lang, template }) => (
   <div className="sheet-meta">
-    <h2>{T('q.title')}</h2>
-    <p>{T('q.number')}: <b>#{q.seq}</b></p>
+    <h2>{pick(o, 'title', lang) || T('q.title')}</h2>
+    <p>{T('q.number')}: <b dir="ltr">{quoteNo(q.seq, template)}</b></p>
     <p>{T('q.issueDate')}: <span dir="ltr">{q.issue_date}</span></p>
-    {q.valid_until && <p>{T('q.validUntil')}: <span dir="ltr">{q.valid_until}</span></p>}
+    {o.show.validity && q.valid_until && <p>{T('q.validUntil')}: <span dir="ltr">{q.valid_until}</span></p>}
   </div>
 );
 const To = ({ q, T }) => (
@@ -97,31 +113,35 @@ export default function QuoteDoc({ q, company, totals, template }) {
   const sections = (template?.sections || []).filter((s) => s.enabled);
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
   const style = { '--doc-accent': template?.accent || '#0E3A45' };
+  const o = optsOf(template);
+  const cls = `quote-doc lay-${o.layout}`;
+  const meta = <Meta q={q} T={T} o={o} lang={lang} template={template} />;
+  const fin = <Financial q={q} totals={totals} T={T} o={o} lang={lang} />;
   if (!sections.length) {
     return (
-      <div className="quote-doc" dir={dir} lang={lang} style={style}>
+      <div className={cls} dir={dir} lang={lang} style={style}>
         <header className="sheet-head">
           <div>
             {template?.logo && <img className="doc-logo" src={template.logo} alt="" />}
             <h1>{company.name}</h1>
             {company.address && <p>{company.address}</p>}
             <p dir="ltr">{[company.phone, company.email].filter(Boolean).join('  |  ')}</p>
-            {company.tax_number && <p>{T('q.taxNumber')}: <span dir="ltr">{company.tax_number}</span></p>}
+            {o.show.tax_number && company.tax_number && <p>{T('q.taxNumber')}: <span dir="ltr">{company.tax_number}</span></p>}
           </div>
-          <Meta q={q} T={T} />
+          {meta}
         </header>
         <To q={q} T={T} />
-        <Financial q={q} totals={totals} T={T} />
+        {fin}
         <ProductFeatures q={q} lang={lang} T={T} />
-        {q.created_by_name && <p className="sheet-foot">{T('q.preparedBy')}: {q.created_by_name}</p>}
+        {o.show.prepared_by && q.created_by_name && <p className="sheet-foot">{T('q.preparedBy')}: {q.created_by_name}</p>}
       </div>
     );
   }
-  const values = quoteValues(q, company, totals, money2);
+  const values = quoteValues(q, company, totals, money2, template);
   // A template saved before product features existed has no place for them: they go just above the prices.
   const placed = (template.sections || []).some((s) => s.kind === 'product_features');
   return (
-    <div className="quote-doc" dir={dir} lang={lang} style={style}>
+    <div className={cls} dir={dir} lang={lang} style={style}>
       {sections.map((s, i) => {
         const html = pick(s, 'html', lang);
         return (
@@ -138,8 +158,8 @@ export default function QuoteDoc({ q, company, totals, template }) {
             {s.kind === 'financial' && (
               <>
                 {!placed && <ProductFeatures q={q} lang={lang} T={T} />}
-                <div className="sheet-head slim"><To q={q} T={T} /><Meta q={q} T={T} /></div>
-                <Financial q={q} totals={totals} T={T} />
+                <div className="sheet-head slim"><To q={q} T={T} />{meta}</div>
+                {fin}
               </>
             )}
           </section>

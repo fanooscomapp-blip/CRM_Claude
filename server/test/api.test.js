@@ -985,6 +985,14 @@ test('quote template: sections are saved with unsafe HTML removed', async () => 
   assert.match(saved.body.sections[1].html, /<td colspan="2">ok<\/td>/);
   assert.deepEqual([saved.body.sections[0].center, saved.body.sections[0].new_page, saved.body.sections[0].enabled], [true, true, true]);
   assert.equal((await api('GET', '/api/settings/quote-template', { token })).body.accent, '#123456');
+  // how the priced page reads: columns, their names, numbering, signature; defaults fill what is not sent; bad values are refused
+  const withOpts = await api('PUT', '/api/settings/quote-template', { token, body: { accent: '#123456', sections, opts: { layout: 'modern', number_prefix: 'Q-', number_pad: 4, period: 'year', cols: { disc: false }, labels: { price: 'السعر / سنوي' }, valid_days: 30 } } });
+  assert.deepEqual([withOpts.status, withOpts.body.opts.layout, withOpts.body.opts.cols, withOpts.body.opts.labels.price, withOpts.body.opts.show.notes, withOpts.body.opts.signature],
+    [200, 'modern', { num: true, qty: true, price: true, disc: false, total: true }, 'السعر / سنوي', true, 'none']);
+  assert.equal((await api('GET', '/api/settings/quote-template', { token })).body.opts.number_prefix, 'Q-');
+  assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { sections, opts: { layout: 'fancy' } } })).status, 400);
+  assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { sections, opts: { number_prefix: '<b>' } } })).status, 400);
+  assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { sections, opts: { signature: 'image', signature_img: 'data:text/html;base64,PHNjcmlwdD4=' } } })).status, 400);
   // a script disguised as a logo, two financial sections, and other companies are all refused or isolated
   assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { logo: 'data:image/svg+xml;base64,PHN2Zz4=', sections } })).status, 400);
   assert.equal((await api('PUT', '/api/settings/quote-template', { token, body: { sections: [sections[1], { ...sections[1], id: 'f2' }] } })).status, 400);

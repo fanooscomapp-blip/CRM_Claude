@@ -9,10 +9,10 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // keep their own direction inside Arabic text. Unknown placeholders stay visible.
 export const fillVars = (html, values) => (html || '').replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (m, k) => (k in values ? `<bdi>${esc(values[k])}</bdi>` : m));
 
-export const quoteValues = (q, company, totals, money) => ({
+export const quoteValues = (q, company, totals, money, template) => ({
   client_name: q.contact_name || '', client_company: q.company_name || q.contact_name || '', client_phone: q.contact_phone || '',
   company_name: company.name || '', company_phone: company.phone || '', company_email: company.email || '', company_address: company.address || '',
-  quote_number: q.seq ? `#${q.seq}` : '', issue_date: q.issue_date || '', valid_until: q.valid_until || '',
+  quote_number: quoteNo(q.seq, template), issue_date: q.issue_date || '', valid_until: q.valid_until || '',
   subtotal: `${money(totals.subtotal)} ${q.currency}`, discount: `${money(totals.discount)} ${q.currency}`, tax: `${money(totals.tax)} ${q.currency}`,
   total: `${money(totals.total)} ${q.currency}`, currency: q.currency || '', prepared_by: q.created_by_name || '',
 });
@@ -50,4 +50,23 @@ export const previewTotals = (items, discountPct, taxRate) => {
   const g = { one_time: group('one_time'), recurring: group('recurring') };
   const sum = (k) => Math.round((g.one_time[k] + g.recurring[k]) * 100) / 100;
   return { lines: lines.map((c) => c / 100), subtotal: sum('subtotal'), discount: sum('discount'), tax: sum('tax'), total: sum('total'), groups: g };
+};
+
+// How the priced page looks and reads. Templates saved before these existed get the defaults, which print exactly as before.
+export const OPTS_DEFAULT = {
+  layout: 'classic', title: '', title_en: '', number_prefix: '', number_pad: 0, valid_days: 0,
+  cols: { num: true, qty: true, price: true, disc: true, total: true },
+  labels: { item: '', item_en: '', qty: '', qty_en: '', price: '', price_en: '', disc: '', disc_en: '', total: '', total_en: '' },
+  period: 'none', show: { tax_number: true, validity: true, notes: true, prepared_by: true },
+  footer: '', footer_en: '', signature: 'none', signature_name: '', signature_name_en: '', signature_img: null,
+};
+export const optsOf = (template) => {
+  const o = template?.opts || {};
+  return { ...OPTS_DEFAULT, ...o, cols: { ...OPTS_DEFAULT.cols, ...o.cols }, labels: { ...OPTS_DEFAULT.labels, ...o.labels }, show: { ...OPTS_DEFAULT.show, ...o.show } };
+};
+// The quote number as the company writes it: a prefix and leading zeros ("Q-0012"), or the plain "#12".
+export const quoteNo = (seq, template) => {
+  const o = optsOf(template);
+  if (!seq) return '';
+  return o.number_prefix || o.number_pad ? `${o.number_prefix}${String(seq).padStart(o.number_pad, '0')}` : `#${seq}`;
 };
