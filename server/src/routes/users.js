@@ -27,7 +27,7 @@ const uuid = z.string().uuid();
 // Anyone signed in can list teammates (needed for assigning leads).
 router.get('/users', async (req, res) => {
   const { rows } = await req.db((q) => q(
-    `SELECT u.id, u.name, u.email, u.is_active, u.invite_pending, u.role_id, r.name AS role, u.manager_id, m.name AS manager_name,
+    `SELECT u.id, u.name, u.email, u.is_active, u.invite_pending, u.role_id, r.name AS role, u.manager_id, m.name AS manager_name, u.code,
             u.is_available, (${AVAILABLE_SQL}) AS available_now,
             EXISTS (SELECT 1 FROM user_leaves lv WHERE lv.user_id = u.id AND CURRENT_DATE BETWEEN lv.starts_on AND lv.ends_on) AS on_leave
        FROM users u JOIN roles r ON r.id = u.role_id LEFT JOIN users m ON m.id = u.manager_id ORDER BY u.created_at`));
@@ -100,6 +100,8 @@ router.patch('/users/:id', requirePermission('users.manage'), async (req, res) =
     is_active: z.boolean().optional(),
     password: z.string().min(8).max(200).optional(),
     manager_id: uuid.nullable().optional(),
+    // A short code of the person's own, unique in the company; it can be part of their quote numbers.
+    code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{1,6}$/, 'The code is 1 to 6 letters or digits').nullable().optional(),
   }).parse(req.body);
   if (id === req.user.id && (body.is_active === false || body.role_id)) {
     throw new HttpError(400, 'You cannot change your own role or deactivate yourself');
@@ -118,13 +120,14 @@ router.patch('/users/:id', requirePermission('users.manage'), async (req, res) =
       return q(
         `UPDATE users SET name = COALESCE($2, name), role_id = COALESCE($3, role_id),
                 is_active = COALESCE($4, is_active), password_hash = COALESCE($5, password_hash),
-                invite_pending = invite_pending AND $5 IS NULL
-          WHERE id = $1 RETURNING id, name, email, is_active, role_id`,
-        [id, body.name ?? null, body.role_id ?? null, body.is_active ?? null, hash]);
+                invite_pending = invite_pending AND $5 IS NULL, code = CASE WHEN $6::boolean THEN $7 ELSE code END
+          WHERE id = $1 RETURNING id, name, email, is_active, role_id, code`,
+        [id, body.name ?? null, body.role_id ?? null, body.is_active ?? null, hash, body.code !== undefined, body.code ?? null]);
     });
     if (!rows[0]) throw notFound();
     res.json(rows[0]);
   } catch (err) {
+    if (err.code === '23505' && err.constraint === 'users_code_key') throw new HttpError(409, 'This code is used by another person');
     if (err.code === '23503') throw new HttpError(400, 'Unknown role or manager');
     throw err;
   }

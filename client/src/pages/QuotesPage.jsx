@@ -119,7 +119,7 @@ export default function QuotesPage({ can }) {
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} onClick={() => setEditing(r)}>
-                  <td><strong>#{r.seq}</strong></td><td>{r.contact_name}{r.company_name && <div className="muted">{r.company_name}</div>}</td>
+                  <td><strong dir="ltr">{r.ref || `#${r.seq}`}</strong></td><td>{r.contact_name}{r.company_name && <div className="muted">{r.company_name}</div>}</td>
                   <td dir="ltr" className="num">{r.issue_date}</td><td dir="ltr" className="num">{r.valid_until}</td>
                   <td className="num"><b>{money2(r.total)}</b> {r.currency}</td><td><span className={`badge q-${r.status}`}>{t(`q.status.${r.status}`)}</span></td>
                 </tr>

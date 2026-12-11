@@ -93,7 +93,7 @@ function ProductFeatures({ q, lang, T }) {
 const Meta = ({ q, T, o, lang, template }) => (
   <div className="sheet-meta">
     <h2>{pick(o, 'title', lang) || T('q.title')}</h2>
-    <p>{T('q.number')}: <b dir="ltr">{quoteNo(q.seq, template)}</b></p>
+    <p>{T('q.number')}: <b dir="ltr">{quoteNo(q.seq, template, { ref: q.ref, code: q.created_by_code, year: q.issue_date?.slice(0, 4) })}</b></p>
     <p>{T('q.issueDate')}: <span dir="ltr">{q.issue_date}</span></p>
     {o.show.validity && q.valid_until && <p>{T('q.validUntil')}: <span dir="ltr">{q.valid_until}</span></p>}
   </div>

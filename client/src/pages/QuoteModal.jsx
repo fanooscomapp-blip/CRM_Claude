@@ -73,7 +73,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
     <div className="overlay top">
       <form className="card modal quote-modal" onClick={(e) => e.stopPropagation()} onSubmit={save}>
         <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
-        <h2>{t('q.title')} {isNew ? '' : quoteNo(q.seq, template)} {!isNew && <span className="muted">· {q.contact_name}</span>}</h2>
+        <h2>{t('q.title')} {isNew ? '' : quoteNo(q.seq, template, { ref: q.ref })} {!isNew && <span className="muted">· {q.contact_name}</span>}</h2>
         <fieldset disabled={!editable}>
           <div className="row">
             <label>{t('team.status')}<select value={q.status} onChange={set('status')}>{STATUSES.map((s) => <option key={s} value={s}>{t(`q.status.${s}`)}</option>)}</select></label>

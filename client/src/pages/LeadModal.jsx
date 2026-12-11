@@ -199,7 +199,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
               </div>
               {quotes.map((qt) => (
                 <button key={qt.id} type="button" className="deal-line" onClick={() => setQuoteEditing(qt)}>
-                  <span><strong>#{qt.seq}</strong><small className="muted" dir="ltr">{qt.issue_date}</small></span>
+                  <span><strong dir="ltr">{qt.ref || `#${qt.seq}`}</strong><small className="muted" dir="ltr">{qt.issue_date}</small></span>
                   <span className="deal-line-end"><b>{money2(qt.total)} {qt.currency}</b><span className={`badge q-${qt.status}`}>{t(`q.status.${qt.status}`)}</span></span>
                 </button>
               ))}

@@ -107,11 +107,15 @@ export default function TeamPage({ user, can }) {
         )}
         <div className="table-wrap">
         <table>
-          <thead><tr><th>{t('team.name')}</th><th>{t('team.email')}</th><th>{t('team.role')}</th><th>{t('team.manager')}</th><th>{t('avail.col')}</th><th>{t('team.status')}</th></tr></thead>
+          <thead><tr><th>{t('team.name')}</th><th>{t('team.code')}</th><th>{t('team.email')}</th><th>{t('team.role')}</th><th>{t('team.manager')}</th><th>{t('avail.col')}</th><th>{t('team.status')}</th></tr></thead>
           <tbody>
             {users.map((u) => (
               <tr key={u.id}>
                 <td>{u.name} {u.invite_pending && <span className="badge pending">{t('team.invited')}</span>}</td>
+                <td>{can('users.manage')
+                  ? <input className="code-in" dir="ltr" defaultValue={u.code || ''} key={u.code || ''} maxLength={6} placeholder="—" aria-label={t('team.code')} title={t('team.codeHelp')}
+                      onBlur={(e) => { const v = e.target.value.trim().toUpperCase(); if (v !== (u.code || '')) run(() => api(`/users/${u.id}`, { method: 'PATCH', body: { code: v || null } })).then(() => { e.target.value = v; }); }} />
+                  : <span dir="ltr">{u.code}</span>}</td>
                 <td dir="ltr">{u.email}</td>
                 <td>
                   {can('users.manage') && u.id !== user.id ? (

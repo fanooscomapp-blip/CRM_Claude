@@ -67,6 +67,7 @@ router.put('/settings/quote-template', requirePermission('settings.manage'), asy
       layout: z.enum(['classic', 'modern', 'minimal']).default('classic'),
       title: short(60), title_en: short(60),
       number_prefix: z.string().trim().max(12).regex(/^[\w\-/. ]*$/).default(''), number_pad: z.number().int().min(0).max(6).default(0),
+      number_emp: z.boolean().default(false), number_year: z.boolean().default(false), number_sep: z.enum(['-', '/', '.', '']).default('-'),
       valid_days: z.number().int().min(0).max(365).default(0),
       cols: z.object({ num: z.boolean().default(true), qty: z.boolean().default(true), price: z.boolean().default(true), disc: z.boolean().default(true), total: z.boolean().default(true) }).prefault({}),
       labels: z.object(Object.fromEntries(['item', 'qty', 'price', 'disc', 'total'].flatMap((k) => [[k, short(40)], [`${k}_en`, short(40)]]))).prefault({}),
@@ -86,6 +87,17 @@ router.put('/settings/quote-template', requirePermission('settings.manage'), asy
      ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(value)]));
   res.json(value);
 });
+
+// The number a quote is issued under, built from the company's numbering choices: prefix, the employee's code, the
+// year, then the company-wide counter. Null when nothing is set up, so the quote shows as the plain "#12".
+// (The same rule lives in the client's quoteTemplate.js for the live preview.)
+export function quoteRef(opts, seq, code, year) {
+  const o = opts || {};
+  if (!o.number_prefix && !o.number_pad && !o.number_emp && !o.number_year) return null;
+  const sep = o.number_sep ?? '-';
+  const parts = [o.number_emp && code ? code : null, o.number_year ? String(year) : null, String(seq).padStart(o.number_pad || 0, '0')].filter(Boolean);
+  return `${o.number_prefix || ''}${parts.join(sep)}`;
+}
 
 // ---- Products ----
 const BILLING = z.enum(['recurring', 'one_time']);
@@ -161,10 +173,10 @@ export function computeTotals(items, discountPct, taxRate) {
     groups: { one_time: money(g.one_time), recurring: money(g.recurring) } };
 }
 
-const QUOTE_COLS = `qt.id, qt.lead_id, qt.seq, qt.status, to_char(qt.issue_date, 'YYYY-MM-DD') AS issue_date, to_char(qt.valid_until, 'YYYY-MM-DD') AS valid_until,
+const QUOTE_COLS = `qt.id, qt.lead_id, qt.seq, qt.ref, qt.status, to_char(qt.issue_date, 'YYYY-MM-DD') AS issue_date, to_char(qt.valid_until, 'YYYY-MM-DD') AS valid_until,
   qt.currency, qt.lang, qt.discount_pct::float AS discount_pct, qt.tax_rate::float AS tax_rate, qt.notes,
   qt.subtotal::float AS subtotal, qt.discount_total::float AS discount_total, qt.tax_total::float AS tax_total, qt.total::float AS total, qt.created_at,
-  c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, co.name AS company_name, l.name AS lead_title, u.name AS created_by_name`;
+  c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, co.name AS company_name, l.name AS lead_title, u.name AS created_by_name, u.code AS created_by_code`;
 const QUOTE_FROM = `quotes qt JOIN leads l ON l.id = qt.lead_id JOIN contacts c ON c.id = l.contact_id
   LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = qt.created_by`;
 // A quote is visible exactly when its deal is.
@@ -239,9 +251,13 @@ router.post('/quotes', requirePermission('leads.edit'), async (req, res) => {
          VALUES ($1,$2,(SELECT COALESCE(max(seq), 0) + 1 FROM quotes),$3,COALESCE($4::date, CURRENT_DATE),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id, seq`,
         [req.user.tenant_id, b.lead_id, b.status, b.issue_date || null, b.valid_until || null, b.currency || company.currency, b.discount_pct, taxRate,
           b.notes ?? (company.quote_terms || null), t.subtotal, t.discount_total, t.tax_total, t.total, req.user.id, b.lang || 'ar'])).rows[0];
+      // The number is fixed now: later changes to the numbering, or to the person's code, leave issued quotes alone.
+      const me = (await q("SELECT u.code, to_char(COALESCE($2::date, CURRENT_DATE), 'YYYY') AS year FROM users u WHERE u.id = $1", [req.user.id, b.issue_date || null])).rows[0];
+      quote.ref = quoteRef((await getTemplate(q)).opts, quote.seq, me?.code, me?.year);
+      if (quote.ref) await q('UPDATE quotes SET ref = $2 WHERE id = $1', [quote.id, quote.ref]);
       await writeItems(q, req, quote.id, b.items, t.lines);
       await freeze(q, quote.id, b.status);
-      await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'quote_created',$4)", [req.user.tenant_id, b.lead_id, req.user.id, `#${quote.seq}`]);
+      await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'quote_created',$4)", [req.user.tenant_id, b.lead_id, req.user.id, quote.ref || `#${quote.seq}`]);
       if (b.status === 'accepted') await onAccepted(q, req, b.lead_id, quote.seq, t.total);
       return quote;
     });

@@ -4,13 +4,13 @@ import { t, tl, getLang } from '../lib/i18n.js';
 import { logoOf } from '../lib/theme.js';
 import RichEditor from './RichEditor.jsx';
 import QuoteDoc from './QuoteDoc.jsx';
-import { defaultSections, previewTotals, optsOf } from '../lib/quoteTemplate.js';
+import { defaultSections, previewTotals, optsOf, quoteNo } from '../lib/quoteTemplate.js';
 
 // The quote shown beside the settings: made-up numbers, with both a subscription and a one-time fee so every part shows.
 const sample = (lang) => ({
   seq: 12, lang, issue_date: new Date().toISOString().slice(0, 10), valid_until: new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10), currency: 'EGP', discount_pct: 10, tax_rate: 14,
   contact_name: lang === 'ar' ? 'أحمد حسن' : 'Ahmed Hassan', company_name: lang === 'ar' ? 'شركة النيل للأغذية' : 'Nile Foods', contact_phone: '+20 100 000 0000',
-  created_by_name: lang === 'ar' ? 'سارة محمود' : 'Sara Mahmoud', notes: lang === 'ar' ? 'الأسعار سارية خلال مدة العرض.' : 'Prices hold for the validity of this offer.',
+  created_by_name: lang === 'ar' ? 'سارة محمود' : 'Sara Mahmoud', created_by_code: 'SM', notes: lang === 'ar' ? 'الأسعار سارية خلال مدة العرض.' : 'Prices hold for the validity of this offer.',
   items: [
     { description: lang === 'ar' ? 'اشتراك النظام' : 'System subscription', quantity: 40, unit: lang === 'ar' ? 'مستخدم' : 'user', unit_price: 50, discount_pct: 0, billing: 'recurring' },
     { description: lang === 'ar' ? 'الإعداد والتدريب' : 'Setup and training', quantity: 1, unit_price: 3000, discount_pct: 5, billing: 'one_time' }],
@@ -157,6 +157,18 @@ export default function QuoteSettings() {
               </select>
             </label>
           </div>
+          <Switch on={o.number_emp} onChange={(v) => setO({ number_emp: v })}>{t('qs.numEmp')}</Switch>
+          {o.number_emp && <p className="muted">{t('qs.numEmpHelp')}</p>}
+          <Switch on={o.number_year} onChange={(v) => setO({ number_year: v })}>{t('qs.numYear')}</Switch>
+          {(o.number_emp || o.number_year) && (
+            <label>{t('qs.numSep')}
+              <select value={o.number_sep} onChange={(e) => setO({ number_sep: e.target.value })}>
+                {['-', '/', '.', ''].map((x) => <option key={x || 'none'} value={x}>{x ? `${x}   (SM${x}0012)` : t('qs.numSepNone')}</option>)}
+              </select>
+            </label>
+          )}
+          <p className="qs-example">{t('qs.numExample')} <b dir="ltr">{quoteNo(12, f, { code: 'SM' })}</b></p>
+          <p className="muted">{t('qs.numFixed')}</p>
           <label>{t('qs.validDays')}<input dir="ltr" type="number" min="0" max="365" value={o.valid_days || ''} placeholder="0" onChange={(e) => setO({ valid_days: Math.min(365, Math.max(0, Math.round(Number(e.target.value)) || 0)) })} /></label>
           <p className="muted">{t('qs.validHelp')}</p>
           <Switch on={o.show.validity} onChange={(v) => setIn('show', 'validity', v)}>{t('qs.showValidity')}</Switch>

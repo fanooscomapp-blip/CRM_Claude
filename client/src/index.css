@@ -803,3 +803,6 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 .quote-doc .doc-sign { margin-top:36px; width:230px; max-width:60%; margin-inline-start:auto; text-align:center; display:flex; flex-direction:column; gap:6px; align-items:center; }
 .quote-doc .doc-sign img { max-height:90px; max-width:100%; } .quote-doc .doc-sign-line { display:block; width:100%; height:52px; border-bottom:1px solid #333; }
 .quote-doc .doc-footer { margin-top:30px; padding-top:10px; border-top:1px solid #ccc; color:#555; font-size:12px; white-space:pre-wrap; text-align:center; }
+
+.code-in { width:74px; margin:0; padding:5px 8px; text-transform:uppercase; font-variant-numeric:tabular-nums; }
+.qs-example { background:var(--canvas); border-radius:9px; padding:8px 12px; margin:4px 0 6px; font-size:14px; } .qs-example b { font-size:16px; }

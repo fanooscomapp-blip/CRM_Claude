@@ -1841,3 +1841,37 @@ test('company branding: a built-in theme and a logo, set by someone who manages 
   assert.deepEqual((await api('GET', '/api/settings/branding', { token })).body, { theme: 'blue', logo });
   assert.deepEqual((await api('GET', '/api/settings/branding', { token: other })).body, { theme: 'teal', logo: null });
 });
+
+test('quote numbers: a company-wide counter, with the unique employee code and the year as parts, fixed when the quote is created', async () => {
+  const token = await signup('qno');
+  const me = (await api('GET', '/api/auth/me', { token })).body;
+  const role = (await api('GET', '/api/roles', { token })).body.roles[0];
+  const mate = (await api('POST', '/api/users', { token, body: { name: 'Mona Kamel', email: `mk-${uniq}@example.com`, role_id: role.id, password: 'Passw0rd!123' } })).body;
+  const mateToken = (await api('POST', '/api/auth/login', { body: { email: `mk-${uniq}@example.com`, password: 'Passw0rd!123' } })).body.token;
+  // codes: short, upper-cased, unique in the company, removable
+  assert.equal((await api('PATCH', `/api/users/${me.id}`, { token, body: { code: 'as' } })).body.code, 'AS');
+  assert.equal((await api('PATCH', `/api/users/${mate.id}`, { token, body: { code: 'AS' } })).status, 409);
+  assert.equal((await api('PATCH', `/api/users/${mate.id}`, { token, body: { code: 'A-S!' } })).status, 400);
+  assert.equal((await api('PATCH', `/api/users/${mate.id}`, { token, body: { code: 'MK' } })).status, 200);
+  assert.deepEqual((await api('GET', '/api/users', { token })).body.map((u) => u.code).sort(), ['AS', 'MK']);
+  const other = await signup('qno2');
+  const otherMe = (await api('GET', '/api/auth/me', { token: other })).body;
+  assert.equal((await api('PATCH', `/api/users/${otherMe.id}`, { token: other, body: { code: 'AS' } })).status, 200); // another company may use the same code
+
+  const lead = (await api('POST', '/api/leads', { token, body: { name: 'Ref Client', phone: '+201000007001' } })).body;
+  const mk = (tk) => api('POST', '/api/quotes', { token: tk, body: { lead_id: lead.id, issue_date: '2026-03-05', items: [{ description: 'Item', quantity: 1, unit_price: 100 }] } });
+  const first = (await mk(token)).body;
+  assert.deepEqual([first.seq, first.ref], [1, null]); // nothing set up: the plain "#1"
+  const sections = [];
+  await api('PUT', '/api/settings/quote-template', { token, body: { sections, opts: { number_prefix: 'Q-', number_pad: 4, number_emp: true, number_year: true, number_sep: '/' } } });
+  assert.equal((await mk(token)).body.ref, 'Q-AS/2026/0002');
+  const third = (await mk(mateToken)).body;
+  assert.equal(third.ref, 'Q-MK/2026/0003'); // one counter for the company, each person's own code
+  // changing the code or the numbering afterwards leaves issued quotes as they were; someone with no code gets no code part
+  await api('PATCH', `/api/users/${mate.id}`, { token, body: { code: null } });
+  await api('PUT', '/api/settings/quote-template', { token, body: { sections, opts: { number_prefix: 'X', number_emp: true } } });
+  assert.equal((await api('GET', `/api/quotes/${third.id}`, { token })).body.ref, 'Q-MK/2026/0003');
+  assert.equal((await mk(mateToken)).body.ref, 'X4');
+  assert.equal((await mk(token)).body.ref, 'XAS-5');
+  assert.deepEqual((await api('GET', '/api/quotes', { token })).body.map((r) => r.ref).sort(), ['Q-AS/2026/0002', 'Q-MK/2026/0003', 'X4', 'XAS-5', null].sort());
+});

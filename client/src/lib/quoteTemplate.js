@@ -12,7 +12,7 @@ export const fillVars = (html, values) => (html || '').replace(/\{\{\s*([a-z_]+)
 export const quoteValues = (q, company, totals, money, template) => ({
   client_name: q.contact_name || '', client_company: q.company_name || q.contact_name || '', client_phone: q.contact_phone || '',
   company_name: company.name || '', company_phone: company.phone || '', company_email: company.email || '', company_address: company.address || '',
-  quote_number: quoteNo(q.seq, template), issue_date: q.issue_date || '', valid_until: q.valid_until || '',
+  quote_number: quoteNo(q.seq, template, { ref: q.ref, code: q.created_by_code, year: q.issue_date?.slice(0, 4) }), issue_date: q.issue_date || '', valid_until: q.valid_until || '',
   subtotal: `${money(totals.subtotal)} ${q.currency}`, discount: `${money(totals.discount)} ${q.currency}`, tax: `${money(totals.tax)} ${q.currency}`,
   total: `${money(totals.total)} ${q.currency}`, currency: q.currency || '', prepared_by: q.created_by_name || '',
 });
@@ -54,7 +54,7 @@ export const previewTotals = (items, discountPct, taxRate) => {
 
 // How the priced page looks and reads. Templates saved before these existed get the defaults, which print exactly as before.
 export const OPTS_DEFAULT = {
-  layout: 'classic', title: '', title_en: '', number_prefix: '', number_pad: 0, valid_days: 0,
+  layout: 'classic', title: '', title_en: '', number_prefix: '', number_pad: 0, number_emp: false, number_year: false, number_sep: '-', valid_days: 0,
   cols: { num: true, qty: true, price: true, disc: true, total: true },
   labels: { item: '', item_en: '', qty: '', qty_en: '', price: '', price_en: '', disc: '', disc_en: '', total: '', total_en: '' },
   period: 'none', show: { tax_number: true, validity: true, notes: true, prepared_by: true },
@@ -64,9 +64,13 @@ export const optsOf = (template) => {
   const o = template?.opts || {};
   return { ...OPTS_DEFAULT, ...o, cols: { ...OPTS_DEFAULT.cols, ...o.cols }, labels: { ...OPTS_DEFAULT.labels, ...o.labels }, show: { ...OPTS_DEFAULT.show, ...o.show } };
 };
-// The quote number as the company writes it: a prefix and leading zeros ("Q-0012"), or the plain "#12".
-export const quoteNo = (seq, template) => {
-  const o = optsOf(template);
+// The quote number as the company writes it: prefix, the employee's code, the year, then the counter ("Q-AS-0012"),
+// or the plain "#12" when nothing is set up. An issued quote carries its own number (ref), which always wins.
+export const quoteNo = (seq, template, { ref, code, year } = {}) => {
+  if (ref) return ref;
   if (!seq) return '';
-  return o.number_prefix || o.number_pad ? `${o.number_prefix}${String(seq).padStart(o.number_pad, '0')}` : `#${seq}`;
+  const o = optsOf(template);
+  if (!o.number_prefix && !o.number_pad && !o.number_emp && !o.number_year) return `#${seq}`;
+  const parts = [o.number_emp && code ? code : null, o.number_year ? String(year || new Date().getFullYear()) : null, String(seq).padStart(o.number_pad, '0')].filter(Boolean);
+  return `${o.number_prefix}${parts.join(o.number_sep)}`;
 };
