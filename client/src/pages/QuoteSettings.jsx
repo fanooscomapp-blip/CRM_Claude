@@ -113,6 +113,21 @@ export default function QuoteSettings() {
           </div>
         </> })}
 
+        {Panel({ id: 'cover', title: t('qs.cover'), hint: t('qs.coverHint'), children: <>
+          <div className="qs-layouts four" role="radiogroup" aria-label={t('qs.cover')}>
+            {['none', 'frame', 'band', 'block'].map((k) => (
+              <label key={k} className={o.cover === k ? 'qs-layout active' : 'qs-layout'}>
+                <input type="radio" name="qs-cover" checked={o.cover === k} onChange={() => setO({ cover: k })} />
+                <span className={`qs-cthumb ${k}`} style={{ '--a': f.accent }}><i /><b /><u /></span>{t(`qs.cv.${k}`)}
+              </label>
+            ))}
+          </div>
+          {o.cover !== 'none' && <>
+            <label>{t('qs.coverSub')}<input dir={en ? 'ltr' : 'rtl'} value={o[L('cover_sub')]} maxLength={140} placeholder={t('qs.coverSubEx')} onChange={(e) => setO({ [L('cover_sub')]: e.target.value })} /></label>
+            <p className="muted">{t('qs.coverHelp')}</p>
+          </>}
+        </> })}
+
         {Panel({ id: 'company', title: t('qs.company'), hint: t('qs.companyHint'), children: <>
           <label>{t('co.name')}<input value={co.name} onChange={setC('name')} /></label>
           <label>{t('co.address')}<input value={co.address} onChange={setC('address')} /></label>
@@ -121,6 +136,11 @@ export default function QuoteSettings() {
             <label>{t('lead.email')}<input dir="ltr" value={co.email} onChange={setC('email')} /></label>
           </div>
           <label>{t('q.taxNumber')}<input dir="ltr" value={co.tax_number} onChange={setC('tax_number')} /></label>
+          <label>{t('qs.contactPlace')}
+            <select value={o.contact_place} onChange={(e) => setO({ contact_place: e.target.value })}>
+              <option value="footer">{t('qs.place.footer')}</option><option value="header">{t('qs.place.header')}</option><option value="none">{t('qs.place.none')}</option>
+            </select>
+          </label>
           <div className="qs-field">{t('qs.showOnQuote')}</div>
           <div className="qs-switches">
             <Switch on={o.show.address} onChange={(v) => setIn('show', 'address', v)}>{t('co.address')}</Switch>
@@ -188,7 +208,7 @@ export default function QuoteSettings() {
         {Panel({ id: 'foot', title: t('qs.foot'), hint: t('qs.footHint'), children: <>
           <label>{t('co.terms')}<textarea rows="3" value={co.quote_terms} onChange={setC('quote_terms')} /></label>
           <Switch on={o.show.notes} onChange={(v) => setIn('show', 'notes', v)}>{t('qs.showNotes')}</Switch>
-          <label>{t('qs.footer')}<textarea rows="2" dir={en ? 'ltr' : 'rtl'} value={o[L('footer')]} maxLength={600} placeholder={t('qs.footerEx')} onChange={(e) => setO({ [L('footer')]: e.target.value })} /></label>
+          <label>{t('qs.footer')}<textarea rows="2" dir={en ? 'ltr' : 'rtl'} value={o[L('footer')]} maxLength={300} placeholder={t('qs.footerEx')} onChange={(e) => setO({ [L('footer')]: e.target.value })} /></label>
           <label>{t('qs.sign')}
             <select value={o.signature} onChange={(e) => setO({ signature: e.target.value })}>
               <option value="none">{t('qs.sign.none')}</option><option value="line">{t('qs.sign.line')}</option><option value="image">{t('qs.sign.image')}</option>

@@ -71,7 +71,6 @@ function Financial({ q, totals, T, o, lang }) {
           <strong>{pick(o, 'signature_name', lang) || T('q.signature')}</strong>
         </div>
       )}
-      {pick(o, 'footer', lang) && <p className="doc-footer">{pick(o, 'footer', lang)}</p>}
     </>
   );
 }
@@ -119,6 +118,77 @@ const CompanyLines = ({ company, T, o }) => {
 
 // A whole quote document, in the quote's own language whatever the screen language is. With no template sections it is
 // the plain one-page quote; with a template it is the company's sections in order, each starting a page when asked to.
+// What prints at the bottom of every page: the company's contact line (when the company chose the footer for it)
+// and its own fixed footer text. Null when there is nothing to show.
+function footOf(company, o, lang, T) {
+  const contact = o.contact_place === 'footer'
+    ? [o.show.address && company.address, o.show.phone && company.phone, o.show.email && company.email, o.show.tax_number && company.tax_number && `${T('q.taxNumber')}: ${company.tax_number}`].filter(Boolean)
+    : [];
+  const text = pick(o, 'footer', lang);
+  if (!contact.length && !text) return null;
+  return (
+    <>
+      {contact.length > 0 && <p className="pf-contact">{contact.map((x, i) => <span key={i}><bdi>{x}</bdi></span>)}</p>}
+      {text && <p className="pf-text">{text}</p>}
+    </>
+  );
+}
+
+// One part of the document as a table, so that when it runs over several printed pages its header repeats at the
+// top of each and room is kept at the bottom of each for the page footer.
+function Page({ head, foot, children }) {
+  return (
+    <table className="doc-page">
+      {head && <thead><tr><td>{head}</td></tr></thead>}
+      <tbody><tr><td>{children}</td></tr></tbody>
+      {foot && <tfoot><tr><td><div className="doc-foot-space" /><div className="doc-pagefoot">{foot}</div></td></tr></tfoot>}
+    </table>
+  );
+}
+
+// A designed first page: who the offer is from, what it is, who it is for, and its number and dates.
+function Cover({ q, company, template, o, lang, T }) {
+  const meta = [
+    [T('q.number'), quoteNo(q.seq, template, { ref: q.ref, code: q.created_by_code, year: q.issue_date?.slice(0, 4) })],
+    [T('q.issueDate'), q.issue_date],
+    o.show.validity && q.valid_until ? [T('q.validUntil'), q.valid_until] : null,
+    o.show.prepared_by && q.created_by_name ? [T('q.preparedBy'), q.created_by_name] : null,
+  ].filter((x) => x && x[1]);
+  const contact = [o.show.address && company.address, o.show.phone && company.phone, o.show.email && company.email].filter(Boolean);
+  const client = q.company_name || q.contact_name;
+  const logo = template?.logo ? <img className="cv-logo" src={template.logo} alt="" /> : null;
+  const title = <h1 className="cv-title">{pick(o, 'title', lang) || T('q.title')}</h1>;
+  const sub = pick(o, 'cover_sub', lang) ? <p className="cv-sub">{pick(o, 'cover_sub', lang)}</p> : null;
+  const to = client ? <div className="cv-to"><span>{T('q.preparedFor')}</span><strong><bdi>{client}</bdi></strong>{q.company_name && q.contact_name && <small><bdi>{q.contact_name}</bdi></small>}</div> : null;
+  const facts = <dl className="cv-meta">{meta.map(([k, v]) => <div key={k}><dt>{k}</dt><dd><bdi>{v}</bdi></dd></div>)}</dl>;
+  const lines = contact.length > 0 ? <p className="cv-contact">{contact.map((x, i) => <span key={i}><bdi>{x}</bdi></span>)}</p> : null;
+  if (o.cover === 'band') {
+    return (
+      <section className="doc-cover cv-band">
+        <div className="cv-side">{logo && <div className="cv-plate">{logo}</div>}<div className="cv-side-end"><strong>{company.name}</strong>{lines}</div></div>
+        <div className="cv-main"><div className="cv-head">{title}{sub}</div>{to}{facts}</div>
+      </section>
+    );
+  }
+  if (o.cover === 'block') {
+    return (
+      <section className="doc-cover cv-block">
+        <div className="cv-top">{logo ? <div className="cv-plate">{logo}</div> : <strong className="cv-name">{company.name}</strong>}<div className="cv-head">{title}{sub}</div></div>
+        <div className="cv-main">{to}{facts}<div className="cv-base"><strong>{company.name}</strong>{lines}</div></div>
+      </section>
+    );
+  }
+  return (
+    <section className="doc-cover cv-frame">
+      <div className="cv-brand">{logo || <strong className="cv-name">{company.name}</strong>}</div>
+      <div className="cv-head">{title}<i className="cv-rule" />{sub}</div>
+      {to}
+      {facts}
+      <div className="cv-base">{logo && <strong>{company.name}</strong>}{lines}</div>
+    </section>
+  );
+}
+
 export default function QuoteDoc({ q, company, totals, template }) {
   const lang = q.lang || getLang();
   const T = tl(lang);
@@ -129,54 +199,69 @@ export default function QuoteDoc({ q, company, totals, template }) {
   const cls = `quote-doc lay-${o.layout}`;
   const meta = <Meta q={q} T={T} o={o} lang={lang} template={template} />;
   const fin = <Financial q={q} totals={totals} T={T} o={o} lang={lang} />;
+  const foot = footOf(company, o, lang, T);
+  const inHead = o.contact_place === 'header';
+  const cover = o.cover !== 'none' ? <Cover q={q} company={company} template={template} o={o} lang={lang} T={T} /> : null;
   if (!sections.length) {
     return (
       <div className={cls} dir={dir} lang={lang} style={style}>
-        <header className="sheet-head">
-          <div>
-            {template?.logo && <img className="doc-logo" src={template.logo} alt="" />}
-            <h1>{company.name}</h1>
-            <CompanyLines company={company} T={T} o={o} />
-          </div>
-          {meta}
-        </header>
-        <To q={q} T={T} o={o} />
-        {fin}
-        <ProductFeatures q={q} lang={lang} T={T} />
-        {o.show.prepared_by && q.created_by_name && <p className="sheet-foot">{T('q.preparedBy')}: {q.created_by_name}</p>}
+        {cover}
+        <section className={cover ? 'doc-section page-break' : 'doc-section'}>
+          <Page foot={foot}>
+            <header className="sheet-head">
+              <div>
+                {template?.logo && <img className="doc-logo" src={template.logo} alt="" />}
+                <h1>{company.name}</h1>
+                {inHead && <CompanyLines company={company} T={T} o={o} />}
+              </div>
+              {meta}
+            </header>
+            <To q={q} T={T} o={o} />
+            {fin}
+            <ProductFeatures q={q} lang={lang} T={T} />
+            {o.show.prepared_by && q.created_by_name && <p className="sheet-foot">{T('q.preparedBy')}: {q.created_by_name}</p>}
+          </Page>
+        </section>
+        {foot && <div className="doc-pagefoot fixed">{foot}</div>}
       </div>
     );
   }
   const values = quoteValues(q, company, totals, money2, template);
+  // With a designed cover on, the written cover page steps aside so the quote does not open with two covers.
+  const shown = cover ? sections.filter((x) => x.id !== 'cover') : sections;
   // A template saved before product features existed has no place for them: they go just above the prices.
   const placed = (template.sections || []).some((s) => s.kind === 'product_features');
   return (
     <div className={cls} dir={dir} lang={lang} style={style}>
-      {sections.map((s, i) => {
+      {cover}
+      {shown.map((s, i) => {
         const html = pick(s, 'html', lang);
+        const band = s.center ? null : (
+          <header className="doc-band">
+            {template.logo && <img className="doc-logo" src={template.logo} alt="" />}
+            <strong>{company.name}</strong><span className="doc-band-end">{pick(s, 'title', lang)}</span>
+          </header>
+        );
         return (
-          <section key={s.id} className={`doc-section${i > 0 && s.new_page ? ' page-break' : ''}${s.center ? ' doc-center' : ''}`}>
-            {s.center ? (template.logo && <img className="doc-logo big" src={template.logo} alt="" />) : (
-              <header className="doc-band">
-                {template.logo && <img className="doc-logo" src={template.logo} alt="" />}
-                <strong>{company.name}</strong><span className="doc-band-end">{pick(s, 'title', lang)}</span>
-              </header>
-            )}
-            {/* Cleaned by the server when the template was saved; placeholder values are escaped. */}
-            {html && <div className="doc-html" dangerouslySetInnerHTML={{ __html: fillVars(html, values) }} />}
-            {s.kind === 'product_features' && <ProductFeatures q={q} lang={lang} T={T} />}
-            {s.kind === 'financial' && (
-              <>
-                {!placed && <ProductFeatures q={q} lang={lang} T={T} />}
-                {/* On a multi-page quote the priced page carries the company's contact lines, so it stands on its own. */}
-                <div className="doc-co"><CompanyLines company={company} T={T} o={o} /></div>
-                <div className="sheet-head slim"><To q={q} T={T} o={o} />{meta}</div>
-                {fin}
-              </>
-            )}
+          <section key={s.id} className={`doc-section${(i > 0 || cover) && s.new_page ? ' page-break' : ''}${s.center ? ' doc-center' : ''}`}>
+            <Page head={band} foot={s.center ? null : foot}>
+              {s.center && template.logo && <img className="doc-logo big" src={template.logo} alt="" />}
+              {/* Cleaned by the server when the template was saved; placeholder values are escaped. */}
+              {html && <div className="doc-html" dangerouslySetInnerHTML={{ __html: fillVars(html, values) }} />}
+              {s.kind === 'product_features' && <ProductFeatures q={q} lang={lang} T={T} />}
+              {s.kind === 'financial' && (
+                <>
+                  {!placed && <ProductFeatures q={q} lang={lang} T={T} />}
+                  {inHead && <div className="doc-co"><CompanyLines company={company} T={T} o={o} /></div>}
+                  <div className="sheet-head slim"><To q={q} T={T} o={o} />{meta}</div>
+                  {fin}
+                </>
+              )}
+            </Page>
           </section>
         );
       })}
+      {foot && <div className="doc-pagefoot fixed">{foot}</div>}
     </div>
   );
 }
