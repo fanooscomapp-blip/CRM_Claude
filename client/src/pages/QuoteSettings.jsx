@@ -129,8 +129,9 @@ export default function QuoteSettings() {
         </> })}
 
         {Panel({ id: 'company', title: t('qs.company'), hint: t('qs.companyHint'), children: <>
-          <label>{t('co.name')}<input value={co.name} onChange={setC('name')} /></label>
-          <label>{t('co.address')}<input value={co.address} onChange={setC('address')} /></label>
+          <p className="qs-langnote">{t(en ? 'qs.editingEn' : 'qs.editingAr')}</p>
+          <label>{t('co.name')}<input dir={en ? 'ltr' : 'rtl'} value={co[L('name')] || ''} placeholder={en ? co.name : co.name_en} onChange={setC(L('name'))} maxLength={160} /></label>
+          <label>{t('co.address')}<input dir={en ? 'ltr' : 'rtl'} value={co[L('address')] || ''} placeholder={en ? co.address : co.address_en} onChange={setC(L('address'))} maxLength={300} /></label>
           <div className="row">
             <label>{t('lead.phone')}<input dir="ltr" value={co.phone} onChange={setC('phone')} /></label>
             <label>{t('lead.email')}<input dir="ltr" value={co.email} onChange={setC('email')} /></label>
@@ -206,7 +207,7 @@ export default function QuoteSettings() {
         </> })}
 
         {Panel({ id: 'foot', title: t('qs.foot'), hint: t('qs.footHint'), children: <>
-          <label>{t('co.terms')}<textarea rows="3" value={co.quote_terms} onChange={setC('quote_terms')} /></label>
+          <label>{t('co.terms')}<textarea rows="3" dir={en ? 'ltr' : 'rtl'} value={co[L('quote_terms')] || ''} placeholder={en ? co.quote_terms : co.quote_terms_en} onChange={setC(L('quote_terms'))} /></label>
           <Switch on={o.show.notes} onChange={(v) => setIn('show', 'notes', v)}>{t('qs.showNotes')}</Switch>
           <label>{t('qs.footer')}<textarea rows="2" dir={en ? 'ltr' : 'rtl'} value={o[L('footer')]} maxLength={300} placeholder={t('qs.footerEx')} onChange={(e) => setO({ [L('footer')]: e.target.value })} /></label>
           <label>{t('qs.sign')}

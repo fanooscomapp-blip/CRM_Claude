@@ -27,7 +27,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
       try {
         const [co, pr, tpl] = await Promise.all([api('/settings/company'), api('/products?active=1'), api('/settings/quote-template')]);
         setCompany(co); setProducts(pr); setTemplate(tpl);
-        if (isNew) setQ({ lead_id: quote.lead_id, lang: getLang(), status: 'draft', issue_date: new Date().toISOString().slice(0, 10), valid_until: tpl?.opts?.valid_days ? new Date(Date.now() + tpl.opts.valid_days * 864e5).toISOString().slice(0, 10) : '', currency: co.currency, discount_pct: 0, tax_rate: co.tax_rate, notes: co.quote_terms || '', items: [blank()] });
+        if (isNew) setQ({ lead_id: quote.lead_id, lang: getLang(), status: 'draft', issue_date: new Date().toISOString().slice(0, 10), valid_until: tpl?.opts?.valid_days ? new Date(Date.now() + tpl.opts.valid_days * 864e5).toISOString().slice(0, 10) : '', currency: co.currency, discount_pct: 0, tax_rate: co.tax_rate, notes: (getLang() === 'en' && co.quote_terms_en) || co.quote_terms || '', items: [blank()] });
         else { const saved = await api(`/quotes/${quote.id}`); setQ(saved); setSentAs(saved.status); }
       } catch (err) { setError(err.message); }
     })();
@@ -42,7 +42,10 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
   // Choosing a product fills the line in the quote's language; the price, quantity and unit stay yours to set per client.
   const pick = (i, id) => { const p = products.find((x) => x.id === id); setItem(i, p ? { product_id: p.id, description: nameOf(p, q.lang), unit_price: p.unit_price, billing: p.billing } : { product_id: '' }); };
   // Switching the language renames the lines that still carry the product's own name; lines you reworded are left alone.
-  const setLangTo = (lang) => setQ({ ...q, lang, items: q.items.map((it) => {
+  // Switching the quote's language swaps what was filled in for it (product names, the default terms) and leaves
+  // anything the person typed themselves.
+  const termsIn = (l) => (l === 'en' && company.quote_terms_en) || company.quote_terms || '';
+  const setLangTo = (lang) => setQ({ ...q, lang, notes: (q.notes || '') === termsIn(q.lang) ? termsIn(lang) : q.notes, items: q.items.map((it) => {
     const p = products.find((x) => x.id === it.product_id);
     return p && it.description === nameOf(p, q.lang) ? { ...it, description: nameOf(p, lang) } : it;
   }) });

@@ -564,6 +564,10 @@ function CompanyCard() {
         </div>
         <label>{t('co.address')}<input value={f.address} onChange={set('address')} /></label>
         <div className="row">
+          <label>{t('co.nameEn')}<input dir="ltr" value={f.name_en || ''} onChange={set('name_en')} maxLength={160} /></label>
+          <label>{t('co.addressEn')}<input dir="ltr" value={f.address_en || ''} onChange={set('address_en')} maxLength={300} /></label>
+        </div>
+        <div className="row">
           <label>{t('lead.phone')}<input dir="ltr" value={f.phone} onChange={set('phone')} /></label>
           <label>{t('lead.email')}<input dir="ltr" value={f.email} onChange={set('email')} /></label>
         </div>
@@ -572,6 +576,7 @@ function CompanyCard() {
           <label>{t('co.defaultTax')}<input dir="ltr" type="number" min="0" max="100" step="0.01" value={f.tax_rate} onChange={set('tax_rate')} /></label>
         </div>
         <label>{t('co.terms')}<textarea rows="3" value={f.quote_terms} onChange={set('quote_terms')} /></label>
+        <label>{t('co.termsEn')}<textarea rows="3" dir="ltr" value={f.quote_terms_en || ''} onChange={set('quote_terms_en')} /></label>
         <div className="actions"><button className="primary">{t('common.save')}</button></div>
       </form>
       {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}

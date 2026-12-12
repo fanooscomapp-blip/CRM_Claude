@@ -870,3 +870,5 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 .qs-cthumb.band i { inset-block:0; inset-inline-start:0; width:32%; background:var(--a); border-radius:0; } .qs-cthumb.band b { top:30px; inset-inline-start:42%; width:44%; height:7px; background:var(--a); } .qs-cthumb.band u { top:44px; inset-inline-start:42%; width:30%; height:4px; background:#C7D1D3; }
 .qs-cthumb.block i { inset-inline:0; top:0; height:46%; background:var(--a); border-radius:0; } .qs-cthumb.block b { top:22px; inset-inline-start:10%; width:50%; height:7px; background:#fff; } .qs-cthumb.block u { top:48px; inset-inline-start:10%; width:36%; height:4px; background:#C7D1D3; }
 .qs-layouts { margin-bottom:12px; }
+
+.qs-langnote { font-size:12.5px; background:var(--saffron-soft); color:#6B4500; border-radius:8px; padding:7px 10px; margin:0 0 10px; }

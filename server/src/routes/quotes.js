@@ -11,7 +11,8 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const scope = (req) => req.scopeIds;
 
 // ---- Company details shown on quotes ----
-const COMPANY_DEFAULT = { name: '', address: '', phone: '', email: '', tax_number: '', currency: 'EGP', tax_rate: 0, quote_terms: '' };
+// name / address / quote_terms are the Arabic wording; the _en ones print on quotes written in English.
+const COMPANY_DEFAULT = { name: '', name_en: '', address: '', address_en: '', phone: '', email: '', tax_number: '', currency: 'EGP', tax_rate: 0, quote_terms: '', quote_terms_en: '' };
 const getCompany = async (q) => ({ ...COMPANY_DEFAULT, ...((await q("SELECT value FROM tenant_settings WHERE key = 'company'")).rows[0]?.value || {}) });
 
 router.get('/settings/company', async (req, res) => {
@@ -25,6 +26,7 @@ router.put('/settings/company', requirePermission('settings.manage'), async (req
     email: z.string().trim().max(160).default(''), tax_number: z.string().trim().max(60).default(''),
     currency: z.string().trim().min(1).max(8).default('EGP'), tax_rate: z.coerce.number().min(0).max(100).default(0),
     quote_terms: z.string().trim().max(2000).default(''),
+    name_en: z.string().trim().max(160).default(''), address_en: z.string().trim().max(300).default(''), quote_terms_en: z.string().trim().max(2000).default(''),
   }).parse(req.body);
   await req.db((q) => q(
     `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'company', $2)
@@ -252,7 +254,7 @@ router.post('/quotes', requirePermission('leads.edit'), async (req, res) => {
         `INSERT INTO quotes (tenant_id, lead_id, seq, status, issue_date, valid_until, currency, discount_pct, tax_rate, notes, subtotal, discount_total, tax_total, total, created_by, lang)
          VALUES ($1,$2,(SELECT COALESCE(max(seq), 0) + 1 FROM quotes),$3,COALESCE($4::date, CURRENT_DATE),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id, seq`,
         [req.user.tenant_id, b.lead_id, b.status, b.issue_date || null, b.valid_until || null, b.currency || company.currency, b.discount_pct, taxRate,
-          b.notes ?? (company.quote_terms || null), t.subtotal, t.discount_total, t.tax_total, t.total, req.user.id, b.lang || 'ar'])).rows[0];
+          b.notes ?? ((b.lang === 'en' && company.quote_terms_en) || company.quote_terms || null), t.subtotal, t.discount_total, t.tax_total, t.total, req.user.id, b.lang || 'ar'])).rows[0];
       // The number is fixed now: later changes to the numbering, or to the person's code, leave issued quotes alone.
       const me = (await q("SELECT u.code, to_char(COALESCE($2::date, CURRENT_DATE), 'YYYY') AS year FROM users u WHERE u.id = $1", [req.user.id, b.issue_date || null])).rows[0];
       quote.ref = quoteRef((await getTemplate(q)).opts, quote.seq, me?.code, me?.year);

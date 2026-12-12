@@ -189,8 +189,10 @@ function Cover({ q, company, template, o, lang, T }) {
   );
 }
 
-export default function QuoteDoc({ q, company, totals, template }) {
+export default function QuoteDoc({ q, company: saved, totals, template }) {
   const lang = q.lang || getLang();
+  // The company's name and address in the quote's own language (the other language fills in where one is missing).
+  const company = { ...saved, name: pick(saved, 'name', lang), address: pick(saved, 'address', lang) };
   const T = tl(lang);
   const sections = (template?.sections || []).filter((s) => s.enabled);
   const dir = lang === 'ar' ? 'rtl' : 'ltr';
