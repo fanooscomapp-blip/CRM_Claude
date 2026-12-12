@@ -98,12 +98,24 @@ const Meta = ({ q, T, o, lang, template }) => (
     {o.show.validity && q.valid_until && <p>{T('q.validUntil')}: <span dir="ltr">{q.valid_until}</span></p>}
   </div>
 );
-const To = ({ q, T }) => (
+const To = ({ q, T, o }) => (
   <section className="sheet-to">
     <strong>{T('q.to')}:</strong> <bdi>{q.contact_name}</bdi>{q.company_name && <>, <bdi>{q.company_name}</bdi></>}
-    {q.contact_phone && <> · <span dir="ltr">{q.contact_phone}</span></>}
+    {o.show.client_phone && q.contact_phone && <> · <span dir="ltr">{q.contact_phone}</span></>}
+    {o.show.client_email && q.contact_email && <> · <span dir="ltr">{q.contact_email}</span></>}
   </section>
 );
+// The company's own contact lines; each one shows only when it is filled in and switched on.
+const CompanyLines = ({ company, T, o }) => {
+  const contact = [o.show.phone && company.phone, o.show.email && company.email].filter(Boolean);
+  return (
+    <>
+      {o.show.address && company.address && <p>{company.address}</p>}
+      {contact.length > 0 && <p dir="ltr">{contact.join('  |  ')}</p>}
+      {o.show.tax_number && company.tax_number && <p>{T('q.taxNumber')}: <span dir="ltr">{company.tax_number}</span></p>}
+    </>
+  );
+};
 
 // A whole quote document, in the quote's own language whatever the screen language is. With no template sections it is
 // the plain one-page quote; with a template it is the company's sections in order, each starting a page when asked to.
@@ -124,13 +136,11 @@ export default function QuoteDoc({ q, company, totals, template }) {
           <div>
             {template?.logo && <img className="doc-logo" src={template.logo} alt="" />}
             <h1>{company.name}</h1>
-            {company.address && <p>{company.address}</p>}
-            <p dir="ltr">{[company.phone, company.email].filter(Boolean).join('  |  ')}</p>
-            {o.show.tax_number && company.tax_number && <p>{T('q.taxNumber')}: <span dir="ltr">{company.tax_number}</span></p>}
+            <CompanyLines company={company} T={T} o={o} />
           </div>
           {meta}
         </header>
-        <To q={q} T={T} />
+        <To q={q} T={T} o={o} />
         {fin}
         <ProductFeatures q={q} lang={lang} T={T} />
         {o.show.prepared_by && q.created_by_name && <p className="sheet-foot">{T('q.preparedBy')}: {q.created_by_name}</p>}
@@ -158,7 +168,9 @@ export default function QuoteDoc({ q, company, totals, template }) {
             {s.kind === 'financial' && (
               <>
                 {!placed && <ProductFeatures q={q} lang={lang} T={T} />}
-                <div className="sheet-head slim"><To q={q} T={T} />{meta}</div>
+                {/* On a multi-page quote the priced page carries the company's contact lines, so it stands on its own. */}
+                <div className="doc-co"><CompanyLines company={company} T={T} o={o} /></div>
+                <div className="sheet-head slim"><To q={q} T={T} o={o} />{meta}</div>
                 {fin}
               </>
             )}

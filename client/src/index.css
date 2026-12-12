@@ -806,3 +806,5 @@ table.pickable tbody tr { cursor:pointer; } table.pickable tbody tr:hover, table
 
 .code-in { width:74px; margin:0; padding:5px 8px; text-transform:uppercase; font-variant-numeric:tabular-nums; }
 .qs-example { background:var(--canvas); border-radius:9px; padding:8px 12px; margin:4px 0 6px; font-size:14px; } .qs-example b { font-size:16px; }
+
+.quote-doc .doc-co { font-size:12.5px; color:#444; margin:-8px 0 14px; line-height:1.6; } .quote-doc .doc-co p { margin:0; } .quote-doc .doc-co:empty { display:none; }

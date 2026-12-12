@@ -57,7 +57,7 @@ export const OPTS_DEFAULT = {
   layout: 'classic', title: '', title_en: '', number_prefix: '', number_pad: 0, number_emp: false, number_year: false, number_sep: '-', valid_days: 0,
   cols: { num: true, qty: true, price: true, disc: true, total: true },
   labels: { item: '', item_en: '', qty: '', qty_en: '', price: '', price_en: '', disc: '', disc_en: '', total: '', total_en: '' },
-  period: 'none', show: { tax_number: true, validity: true, notes: true, prepared_by: true },
+  period: 'none', show: { tax_number: true, validity: true, notes: true, prepared_by: true, address: true, phone: true, email: true, client_phone: true, client_email: false },
   footer: '', footer_en: '', signature: 'none', signature_name: '', signature_name_en: '', signature_img: null,
 };
 export const optsOf = (template) => {

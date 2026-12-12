@@ -9,7 +9,7 @@ import { defaultSections, previewTotals, optsOf, quoteNo } from '../lib/quoteTem
 // The quote shown beside the settings: made-up numbers, with both a subscription and a one-time fee so every part shows.
 const sample = (lang) => ({
   seq: 12, lang, issue_date: new Date().toISOString().slice(0, 10), valid_until: new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10), currency: 'EGP', discount_pct: 10, tax_rate: 14,
-  contact_name: lang === 'ar' ? 'أحمد حسن' : 'Ahmed Hassan', company_name: lang === 'ar' ? 'شركة النيل للأغذية' : 'Nile Foods', contact_phone: '+20 100 000 0000',
+  contact_name: lang === 'ar' ? 'أحمد حسن' : 'Ahmed Hassan', company_name: lang === 'ar' ? 'شركة النيل للأغذية' : 'Nile Foods', contact_phone: '+20 100 000 0000', contact_email: 'ahmed@nilefoods.example',
   created_by_name: lang === 'ar' ? 'سارة محمود' : 'Sara Mahmoud', created_by_code: 'SM', notes: lang === 'ar' ? 'الأسعار سارية خلال مدة العرض.' : 'Prices hold for the validity of this offer.',
   items: [
     { description: lang === 'ar' ? 'اشتراك النظام' : 'System subscription', quantity: 40, unit: lang === 'ar' ? 'مستخدم' : 'user', unit_price: 50, discount_pct: 0, billing: 'recurring' },
@@ -121,7 +121,18 @@ export default function QuoteSettings() {
             <label>{t('lead.email')}<input dir="ltr" value={co.email} onChange={setC('email')} /></label>
           </div>
           <label>{t('q.taxNumber')}<input dir="ltr" value={co.tax_number} onChange={setC('tax_number')} /></label>
-          <Switch on={o.show.tax_number} onChange={(v) => setIn('show', 'tax_number', v)}>{t('qs.showTaxNo')}</Switch>
+          <div className="qs-field">{t('qs.showOnQuote')}</div>
+          <div className="qs-switches">
+            <Switch on={o.show.address} onChange={(v) => setIn('show', 'address', v)}>{t('co.address')}</Switch>
+            <Switch on={o.show.phone} onChange={(v) => setIn('show', 'phone', v)}>{t('lead.phone')}</Switch>
+            <Switch on={o.show.email} onChange={(v) => setIn('show', 'email', v)}>{t('lead.email')}</Switch>
+            <Switch on={o.show.tax_number} onChange={(v) => setIn('show', 'tax_number', v)}>{t('q.taxNumber')}</Switch>
+          </div>
+          <div className="qs-field">{t('qs.clientOnQuote')}</div>
+          <div className="qs-switches">
+            <Switch on={o.show.client_phone} onChange={(v) => setIn('show', 'client_phone', v)}>{t('lead.phone')}</Switch>
+            <Switch on={o.show.client_email} onChange={(v) => setIn('show', 'client_email', v)}>{t('lead.email')}</Switch>
+          </div>
         </> })}
 
         {Panel({ id: 'table', title: t('qs.table'), hint: t('qs.tableHint'), children: <>
