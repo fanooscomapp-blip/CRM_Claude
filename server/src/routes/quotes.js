@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
 import sanitizeHtml from 'sanitize-html';
+import { getRule, topDiscount, managersOf, approvalState } from '../lib/approvals.js';
+import { notify } from '../lib/contacts.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -103,6 +105,61 @@ export function quoteRef(opts, seq, code, year) {
   return `${o.number_prefix || ''}${parts.join(sep)}`;
 }
 
+// ---- Approvals ----
+router.get('/settings/approvals', async (req, res) => res.json(await req.db(getRule)));
+router.put('/settings/approvals', requirePermission('settings.manage'), async (req, res) => {
+  const limit = z.number().min(0).max(1e12).nullable().default(null);
+  const b = z.object({ mode: z.enum(['off', 'always', 'rules']), discount_over: limit, total_over: limit }).parse(req.body);
+  if (b.mode === 'rules' && b.discount_over == null && b.total_over == null) throw new HttpError(400, 'Set a discount or a total for the rule');
+  await req.db((q) => q(
+    `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'approvals', $2)
+     ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify({ quotes: b })]));
+  res.json(b);
+});
+
+// Quotes waiting for this person's decision: pending ones written by anyone below them.
+const BELOW = `WITH RECURSIVE below AS (
+  SELECT u.id FROM users u WHERE u.manager_id = $1
+  UNION SELECT u.id FROM users u JOIN below b ON u.manager_id = b.id)`;
+router.get('/approvals', async (req, res) => {
+  const { rows } = await req.db((q) => q(
+    `${BELOW} SELECT qt.id, qt.seq, qt.ref, qt.total::float AS total, qt.currency, qt.discount_pct::float AS discount_pct, qt.approval_requested_at, qt.lead_id,
+            c.name AS contact_name, co.name AS company_name, u.name AS created_by_name
+       FROM quotes qt JOIN leads l ON l.id = qt.lead_id JOIN contacts c ON c.id = l.contact_id LEFT JOIN companies co ON co.id = c.company_id JOIN users u ON u.id = qt.created_by
+      WHERE qt.approval = 'pending' AND qt.created_by IN (SELECT id FROM below) ORDER BY qt.approval_requested_at`, [req.user.id]));
+  res.json(rows);
+});
+
+// request (by whoever works on the quote) · approve / reject (by a manager above its author)
+router.post('/quotes/:id/approval', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object({ action: z.enum(['request', 'approve', 'reject']), note: z.string().trim().max(300).nullish() }).parse(req.body);
+  await req.db(async (q) => {
+    const cur = await loadQuote(q, req, id);
+    const label = `${cur.ref || `#${cur.seq}`} · ${cur.company_name || cur.contact_name} · ${Number(cur.total).toLocaleString('en')} ${cur.currency}`;
+    const log = (text) => q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'quote_approval',$4)", [req.user.tenant_id, cur.lead_id, req.user.id, text]);
+    if (b.action === 'request') {
+      if (!req.can('leads.edit')) throw new HttpError(403, 'Forbidden');
+      if (!['needed', 'rejected'].includes(cur.approval_state)) throw new HttpError(409, 'This quote does not need an approval now');
+      await q("UPDATE quotes SET approval = 'pending', approval_requested_at = now(), approval_by = NULL, approval_at = NULL, approval_note = NULL WHERE id = $1", [id]);
+      const to = (await managersOf(q, cur.created_by)).find((m) => m.is_active);
+      if (to) await notify(q, req.user.tenant_id, to.id, 'approval_request', label, { leadId: cur.lead_id });
+      await log(`${cur.ref || `#${cur.seq}`}: requested`);
+      return;
+    }
+    if (!cur.can_approve) throw new HttpError(403, 'Only a manager above the quote\'s author can decide');
+    if (cur.approval_state !== 'pending') throw new HttpError(409, 'This quote is not waiting for an approval');
+    if (b.action === 'reject' && !b.note) throw new HttpError(400, 'Write why the quote is rejected');
+    await q(
+      `UPDATE quotes SET approval = $2, approval_by = $3, approval_at = now(), approval_note = $4, approved_total = $5, approved_discount = $6 WHERE id = $1`,
+      [id, b.action === 'approve' ? 'approved' : 'rejected', req.user.id, b.note || null,
+        b.action === 'approve' ? cur.total : null, b.action === 'approve' ? topDiscount(cur.items, cur.discount_pct) : null]);
+    if (cur.created_by) await notify(q, req.user.tenant_id, cur.created_by, b.action === 'approve' ? 'approval_approved' : 'approval_rejected', label, { leadId: cur.lead_id });
+    await log(`${cur.ref || `#${cur.seq}`}: ${b.action === 'approve' ? 'approved' : 'rejected'}${b.note ? ` · ${b.note}` : ''}`);
+  });
+  res.json({ id });
+});
+
 // ---- Products ----
 const BILLING = z.enum(['recurring', 'one_time']);
 // Arabic (or the company's main language) is the primary text; the English fields are optional translations.
@@ -180,7 +237,9 @@ export function computeTotals(items, discountPct, taxRate) {
 const QUOTE_COLS = `qt.id, qt.lead_id, qt.seq, qt.ref, qt.status, to_char(qt.issue_date, 'YYYY-MM-DD') AS issue_date, to_char(qt.valid_until, 'YYYY-MM-DD') AS valid_until,
   qt.currency, qt.lang, qt.discount_pct::float AS discount_pct, qt.tax_rate::float AS tax_rate, qt.notes,
   qt.subtotal::float AS subtotal, qt.discount_total::float AS discount_total, qt.tax_total::float AS tax_total, qt.total::float AS total, qt.created_at,
-  c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, co.name AS company_name, l.name AS lead_title, u.name AS created_by_name, u.code AS created_by_code`;
+  c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, co.name AS company_name, l.name AS lead_title, u.name AS created_by_name, u.code AS created_by_code, qt.created_by,
+  qt.approval, qt.approval_note, qt.approval_at, qt.approval_requested_at, qt.approved_total::float AS approved_total, qt.approved_discount::float AS approved_discount,
+  (SELECT au.name FROM users au WHERE au.id = qt.approval_by) AS approval_by_name`;
 const QUOTE_FROM = `quotes qt JOIN leads l ON l.id = qt.lead_id JOIN contacts c ON c.id = l.contact_id
   LEFT JOIN companies co ON co.id = c.company_id LEFT JOIN users u ON u.id = qt.created_by`;
 // A quote is visible exactly when its deal is.
@@ -215,7 +274,19 @@ const loadQuote = async (q, req, id) => {
   // A draft shows the products' features as they are now; once sent, the quote keeps the ones it went out with.
   const frozen = (await q('SELECT snapshot FROM quotes WHERE id = $1', [id])).rows[0].snapshot;
   quote.product_features = frozen?.product_features || await liveFeatures(q, id);
+  // Approval: where it stands, who is asked, and whether the person looking is one of the managers who may decide.
+  const chain = await managersOf(q, quote.created_by);
+  quote.approval_state = approvalState(await getRule(q), quote, quote.total, topDiscount(quote.items, quote.discount_pct), chain.length > 0);
+  quote.approver_name = chain.find((m) => m.is_active)?.name || null;
+  quote.can_approve = chain.some((m) => m.id === req.user.id);
   return quote;
+};
+// Sending or accepting a quote that still needs a manager's approval is refused.
+const guardApproval = async (q, quote, status, total, discount) => {
+  if (!['sent', 'accepted'].includes(status)) return;
+  const chain = await managersOf(q, quote.created_by);
+  const state = approvalState(await getRule(q), quote, total, discount, chain.length > 0);
+  if (state !== 'not_needed' && state !== 'approved') throw new HttpError(409, 'This quote needs a manager\'s approval before it is sent');
 };
 
 router.get('/quotes/:id', async (req, res) => {
@@ -248,6 +319,7 @@ router.post('/quotes', requirePermission('leads.edit'), async (req, res) => {
       const company = await getCompany(q);
       const taxRate = b.tax_rate ?? Number(company.tax_rate) ?? 0;
       const t = computeTotals(b.items, b.discount_pct, taxRate);
+      await guardApproval(q, { created_by: req.user.id, approval: null }, b.status, t.total, topDiscount(b.items, b.discount_pct));
       // One number at a time per company, so two people saving together cannot get the same quote number.
       await q('SELECT pg_advisory_xact_lock(hashtext($1))', [`quote-seq-${req.user.tenant_id}`]);
       const quote = (await q(
@@ -280,6 +352,12 @@ router.patch('/quotes/:id', requirePermission('leads.edit'), async (req, res) =>
       const cur = await loadQuote(q, req, id);
       const taxRate = b.tax_rate ?? cur.tax_rate;
       const t = computeTotals(b.items, b.discount_pct, taxRate);
+      const disc = topDiscount(b.items, b.discount_pct);
+      await guardApproval(q, cur, b.status, t.total, disc);
+      // An approval covers the numbers it was given for: a new total or discount puts the quote back to "ask again".
+      if (cur.approval === 'approved' && (Number(cur.approved_total) !== t.total || Number(cur.approved_discount) !== disc)) {
+        await q('UPDATE quotes SET approval = NULL, approval_by = NULL, approval_at = NULL, approval_note = NULL, approved_total = NULL, approved_discount = NULL WHERE id = $1', [id]);
+      }
       await q(
         `UPDATE quotes SET status = $2, issue_date = COALESCE($3::date, issue_date), valid_until = $4, currency = COALESCE($5, currency),
                 discount_pct = $6, tax_rate = $7, notes = $8, subtotal = $9, discount_total = $10, tax_total = $11, total = $12, lang = COALESCE($13, lang), updated_at = now()

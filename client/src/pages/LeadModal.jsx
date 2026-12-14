@@ -8,7 +8,7 @@ import QuoteModal from './QuoteModal.jsx';
 import { LOST_REASONS } from './LostDialog.jsx';
 
 const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email', 'whatsapp'];
-const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted'];
+const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted', 'quote_approval'];
 
 export default function LeadModal({ lead, pipelines, pipelineId, users, user, can, openChat, onClose, onSaved }) {
   const isNew = !lead.id;

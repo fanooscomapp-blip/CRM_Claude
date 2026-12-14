@@ -1471,7 +1471,7 @@ test('page sources the platform has not opened stay off', async () => {
 test('pulse moves when something arrives, and the dashboard carries the trend and outcomes', async () => {
   const token = await signup('pulse');
   const a = (await api('GET', '/api/pulse', { token })).body;
-  assert.deepEqual(Object.keys(a).sort(), ['inbox', 'intake', 'leads', 'unread', 'waiting']);
+  assert.deepEqual(Object.keys(a).sort(), ['approvals', 'due', 'inbox', 'intake', 'leads', 'unread', 'waiting']);
   assert.equal(a.unread, 0);
   assert.deepEqual((await api('GET', '/api/pulse', { token })).body, a); // nothing happened: nothing moved
   const lead = await api('POST', '/api/leads', { token, body: { name: 'Pulse Lead', phone: '+201000000777', source: 'facebook' } });
@@ -1874,4 +1874,114 @@ test('quote numbers: a company-wide counter, with the unique employee code and t
   assert.equal((await mk(mateToken)).body.ref, 'X4');
   assert.equal((await mk(token)).body.ref, 'XAS-5');
   assert.deepEqual((await api('GET', '/api/quotes', { token })).body.map((r) => r.ref).sort(), ['Q-AS/2026/0002', 'Q-MK/2026/0003', 'X4', 'XAS-5', null].sort());
+});
+
+test('task reminders: timing, the pop-up feed, snooze and dismiss, emails only for those who asked, and the dashboard lists', async () => {
+  const token = await signup('rem');
+  const me = (await api('GET', '/api/auth/me', { token })).body;
+  const at = (min) => new Date(Date.now() + min * 60000).toISOString();
+  const mk = (title, min, extra = {}) => api('POST', '/api/tasks', { token, body: { title, type: 'call', due_at: at(min), ...extra } });
+  const soon = (await mk('Call Nour', 10)).body;                       // 15-minute reminder (default): its time has come
+  const later = (await mk('Meeting next week', 600, { remind_minutes: 60 })).body; // reminder in 9 hours
+  await mk('Logged call', -120);                                         // entered for the past: never pops up
+  const feed = async () => (await api('GET', '/api/reminders', { token })).body.map((x) => x.title);
+  assert.deepEqual(await feed(), ['Call Nour']);
+  assert.equal((await api('GET', '/api/pulse', { token })).body.due.split(':')[0], '1');
+  // snooze hides it and brings it back later; dismiss ends it; moving the task arms it again
+  assert.equal((await api('POST', `/api/tasks/${soon.id}/remind`, { token, body: { action: 'snooze', minutes: 10 } })).status, 200);
+  assert.deepEqual(await feed(), []);
+  await pool.query("UPDATE tasks SET remind_at = now() - interval '1 minute' WHERE id = $1", [soon.id]);
+  assert.deepEqual(await feed(), ['Call Nour']);
+  await api('POST', `/api/tasks/${soon.id}/remind`, { token, body: { action: 'dismiss' } });
+  assert.deepEqual(await feed(), []);
+  await api('PATCH', `/api/tasks/${later.id}`, { token, body: { remind_minutes: 1440 } }); // a day before a task 10 hours away: now
+  assert.deepEqual(await feed(), ['Meeting next week']);
+  await api('PATCH', `/api/tasks/${later.id}`, { token, body: { done: true } });
+  assert.deepEqual(await feed(), []);
+  const other = await signup('rem2');
+  assert.equal((await api('POST', `/api/tasks/${soon.id}/remind`, { token: other, body: { action: 'dismiss' } })).status, 404);
+
+  // emails: off until the person turns them on
+  const { sendDueReminders, sendDigests } = await import('../src/lib/reminders.js');
+  const { outbox } = await import('../src/lib/mailer.js');
+  assert.deepEqual((await api('GET', '/api/me/alerts', { token })).body, { email_reminders: false, email_digest: false });
+  await mk('Quiet task', 5); await sendDueReminders();
+  assert.equal(outbox.filter((m) => m.to === me.email && m.subject.includes('Quiet task')).length, 0);
+  await api('PUT', '/api/me/alerts', { token, body: { email_reminders: true, email_digest: true } });
+  await mk('Loud task', 5); await sendDueReminders(); await new Promise((r) => setTimeout(r, 50));
+  assert.equal(outbox.filter((m) => m.to === me.email && m.subject.includes('Loud task')).length, 1);
+  // the morning summary: once a day, after 8 in the company's own time zone
+  await pool.query("UPDATE tenants SET country = 'EG' WHERE id = $1", [await tenantIdOf('rem')]);
+  const hour = (await pool.query("SELECT extract(hour FROM now() AT TIME ZONE 'Africa/Cairo')::int AS h")).rows[0].h;
+  await sendDigests(); await sendDigests();
+  const digests = outbox.filter((m) => m.to === me.email && m.subject.includes('Your tasks today'));
+  assert.equal(digests.length, hour >= 8 ? 1 : 0);
+  if (hour >= 8) assert.ok(digests[0].text.includes('Loud task') && digests[0].text.includes('Logged call'));
+
+  // the dashboard lists what is late and what is today, by name
+  const d = (await api('GET', '/api/dashboard?tz=%2B02:00', { token })).body.myTasks;
+  assert.ok(d.overdue.some((x) => x.title === 'Logged call') && Array.isArray(d.today) && Array.isArray(d.team));
+});
+
+test('quote approvals: the company rule, asking a manager, deciding, and asking again after a price change', async () => {
+  const boss = await signup('apr');
+  const bossMe = (await api('GET', '/api/auth/me', { token: boss })).body;
+  const role = (await api('GET', '/api/roles', { token: boss })).body.roles[0];
+  const mkUser = async (name, mail, manager) => {
+    const u = (await api('POST', '/api/users', { token: boss, body: { name, email: `${mail}-${uniq}@example.com`, role_id: role.id, password: 'Passw0rd!123', manager_id: manager } })).body;
+    return { id: u.id, token: (await api('POST', '/api/auth/login', { body: { email: `${mail}-${uniq}@example.com`, password: 'Passw0rd!123' } })).body.token };
+  };
+  const lead1 = await mkUser('Team Lead', 'tl', bossMe.id);
+  const rep = await mkUser('Sales Rep', 'rep', lead1.id);
+  const peer = await mkUser('Other Rep', 'peer', bossMe.id);
+  const lead = (await api('POST', '/api/leads', { token: rep.token, body: { name: 'Approval Client', phone: '+201000008001' } })).body;
+  const items = (price, disc = 0) => [{ description: 'Licence', quantity: 1, unit_price: price, discount_pct: disc }];
+  const mk = (tk, body) => api('POST', '/api/quotes', { token: tk, body: { lead_id: lead.id, ...body } });
+  const get = async (tk, id) => (await api('GET', `/api/quotes/${id}`, { token: tk })).body;
+  const act = (tk, id, body) => api('POST', `/api/quotes/${id}/approval`, { token: tk, body });
+
+  // no rule: nothing needs approval
+  const free = (await mk(rep.token, { items: items(1000), status: 'sent' }));
+  assert.equal(free.status, 201);
+  // rule: a discount above 10% or a total above 5,000
+  assert.equal((await api('PUT', '/api/settings/approvals', { token: boss, body: { mode: 'rules' } })).status, 400);
+  assert.equal((await api('PUT', '/api/settings/approvals', { token: rep.token, body: { mode: 'always' } })).status === 200, role.name && (await api('GET', '/api/auth/me', { token: rep.token })).body.permissions.includes('settings.manage'));
+  await api('PUT', '/api/settings/approvals', { token: boss, body: { mode: 'rules', discount_over: 10, total_over: 5000 } });
+  const small = (await mk(rep.token, { items: items(1000, 10) })).body;
+  assert.equal((await get(rep.token, small.id)).approval_state, 'not_needed');
+  assert.equal((await mk(rep.token, { items: items(1000, 15), status: 'sent' })).status, 409); // cannot go out unapproved
+  const q1 = (await mk(rep.token, { items: items(1000, 15) })).body;                             // as a draft it is fine
+  let s = await get(rep.token, q1.id);
+  assert.deepEqual([s.approval_state, s.approver_name, s.can_approve], ['needed', 'Team Lead', false]);
+  assert.equal((await api('PATCH', `/api/quotes/${q1.id}`, { token: rep.token, body: { items: items(1000, 15), status: 'sent' } })).status, 409);
+  // the boss's own quotes need no approval: nobody is above them
+  assert.equal((await mk(boss, { items: items(9000), status: 'sent' })).status, 201);
+
+  // ask: the direct manager is told; only people above the author may decide
+  assert.equal((await act(rep.token, q1.id, { action: 'request' })).status, 200);
+  assert.equal((await act(rep.token, q1.id, { action: 'request' })).status, 409);
+  assert.equal((await api('GET', '/api/notifications', { token: lead1.token })).body.items.filter((n) => n.type === 'approval_request').length, 1);
+  assert.deepEqual([(await api('GET', '/api/approvals', { token: lead1.token })).body.length, (await api('GET', '/api/approvals', { token: boss })).body.length, (await api('GET', '/api/approvals', { token: peer.token })).body.length], [1, 1, 0]);
+  assert.equal((await api('GET', '/api/pulse', { token: lead1.token })).body.approvals, 1);
+  assert.equal((await act(rep.token, q1.id, { action: 'approve' })).status, 403);
+  assert.ok([403, 404].includes((await act(peer.token, q1.id, { action: 'approve' })).status));
+  assert.equal((await act(lead1.token, q1.id, { action: 'reject' })).status, 400); // a reason is required
+  assert.equal((await act(lead1.token, q1.id, { action: 'reject', note: 'Too much discount' })).status, 200);
+  s = await get(rep.token, q1.id);
+  assert.deepEqual([s.approval_state, s.approval_note, s.approval_by_name], ['rejected', 'Too much discount', 'Team Lead']);
+  // ask again; this time the manager above the manager approves
+  await act(rep.token, q1.id, { action: 'request' });
+  assert.equal((await act(boss, q1.id, { action: 'approve' })).status, 200);
+  assert.equal((await get(rep.token, q1.id)).approval_state, 'approved');
+  assert.equal((await api('GET', '/api/notifications', { token: rep.token })).body.items.filter((n) => n.type === 'approval_approved').length, 1);
+  assert.equal((await api('PATCH', `/api/quotes/${q1.id}`, { token: rep.token, body: { items: items(1000, 15), status: 'sent' } })).status, 200);
+  // a bigger discount after approval needs a new one, and cannot stay "sent" on the old approval
+  assert.equal((await api('PATCH', `/api/quotes/${q1.id}`, { token: rep.token, body: { items: items(1000, 30), status: 'sent' } })).status, 409);
+  assert.equal((await api('PATCH', `/api/quotes/${q1.id}`, { token: rep.token, body: { items: items(1000, 30), status: 'draft' } })).status, 200);
+  assert.equal((await get(rep.token, q1.id)).approval_state, 'needed');
+  // "always": every quote by someone with a manager
+  await api('PUT', '/api/settings/approvals', { token: boss, body: { mode: 'always' } });
+  assert.equal((await get(rep.token, small.id)).approval_state, 'needed');
+  const acts = (await api('GET', `/api/leads/${lead.id}/activities`, { token: boss })).body.filter((a) => a.type === 'quote_approval').map((a) => a.body.split(': ')[1]);
+  assert.deepEqual(acts.sort(), ['approved', 'rejected · Too much discount', 'requested', 'requested'].sort());
 });

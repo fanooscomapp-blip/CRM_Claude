@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, money, sourceLabel, getLang } from '../lib/i18n.js';
+import { MyTasks } from './Reminders.jsx';
 import { useOnPulse } from '../lib/pulse.js';
 
 // Sources keep one colour each wherever they appear; anything outside these six is folded into "Other".
@@ -114,7 +115,9 @@ function Sources({ data, onPick }) {
 export default function DashboardPage({ goTo }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
-  const load = () => api('/dashboard').then(setD).catch((e) => setError(e.message));
+  // The browser's own offset goes along, so "today" on the dashboard is the person's day, not the server's.
+  const tz = (() => { const m = -new Date().getTimezoneOffset(); const p = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0'); return `${m < 0 ? '-' : '+'}${p(m / 60)}:${p(m % 60)}`; })();
+  const load = () => api(`/dashboard?tz=${encodeURIComponent(tz)}`).then(setD).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
   useOnPulse('leads', load); // the figures follow new leads and moved deals by themselves
   if (error) return <div className="error">{error}</div>;
@@ -142,6 +145,8 @@ export default function DashboardPage({ goTo }) {
           <div className="muted">{t('dash.next24')}</div><div className="kpi-value">{d.tasks.next_24h}</div>
         </button>
       </div>
+
+      {d.myTasks && <MyTasks data={d.myTasks} goTo={goTo} onChanged={load} />}
 
       <div className="dash-row wide-first">
         <section className="card">

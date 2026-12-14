@@ -4,7 +4,7 @@ import { t, money, dateOnly, dateTime, initials } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
 import { Contracts, DuesView } from './Contracts.jsx';
 
-const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted'];
+const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted', 'quote_approval'];
 
 const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 

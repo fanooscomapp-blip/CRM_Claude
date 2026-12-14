@@ -24,6 +24,7 @@ import Logo from './lib/Logo.jsx';
 import { hasSignupReturn, isPopupReturn } from './lib/facebook.js';
 import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
 import { applyTheme, cachedTheme, rememberTheme } from './lib/theme.js';
+import Reminders from './pages/Reminders.jsx';
 
 const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'customers', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
 const MOBILE_TABS = ['dashboard', 'pipeline', 'inbox', 'tasks']; // the phone's bottom bar; everything else sits under "More"
@@ -49,7 +50,8 @@ export default function App() {
   const [waiting, setWaiting] = useState(0);
   const refreshWaiting = () => pulseNow();
   const [unread, setUnread] = useState(0); // unread WhatsApp messages in the conversations this person can see
-  usePulse((now) => { if (user && !user.platform) { setWaiting(now.waiting); setUnread(now.unread || 0); } });
+  const [approvals, setApprovals] = useState(0); // quotes waiting for this person's approval
+  usePulse((now) => { if (user && !user.platform) { setWaiting(now.waiting); setUnread(now.unread || 0); setApprovals(now.approvals || 0); } });
   useEffect(() => { pulseEnable(user && !user.platform); return () => pulseEnable(false); }, [user?.id, user?.platform]);
   // The company's own colours and logo, only inside its workspace: the public pages and the platform console keep the product's.
   const [branding, setBranding] = useState(null);
@@ -143,7 +145,7 @@ export default function App() {
         <nav>
           {!user.platform && TABS.filter((k) => (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
             <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => goTo(k)}>
-              <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'inbox' && unread > 0 && <span className="nav-count">{unread > 99 ? '99+' : unread}</span>}
+              <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'quotes' && approvals > 0 && <span className="nav-count" title={t('ap.mine')}>{approvals}</span>}{k === 'inbox' && unread > 0 && <span className="nav-count">{unread > 99 ? '99+' : unread}</span>}
             </button>
           ))}
         </nav>
@@ -178,7 +180,7 @@ export default function App() {
             </button>
           ))}
           <button type="button" className={moreOpen || !MOBILE_TABS.includes(tab) ? 'active' : ''} onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen}>
-            <span className="mbar-icon"><Icon name="menu" />{waiting > 0 && <span className="nav-count">{waiting}</span>}</span>
+            <span className="mbar-icon"><Icon name="menu" />{waiting + approvals > 0 && <span className="nav-count">{waiting + approvals}</span>}</span>
             <span>{t('nav.more')}</span>
           </button>
         </nav>
@@ -192,7 +194,7 @@ export default function App() {
           <div className="msheet-grid">
             {TABS.filter((k) => !MOBILE_TABS.includes(k) && (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
               <button key={k} type="button" className={tab === k ? 'active' : ''} onClick={() => { setMoreOpen(false); goTo(k); }}>
-                <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}
+                <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'quotes' && approvals > 0 && <span className="nav-count">{approvals}</span>}
               </button>
             ))}
           </div>
@@ -203,6 +205,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {!user.platform && <Reminders goTo={goTo} />}
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
     </div>
   );

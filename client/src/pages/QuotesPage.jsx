@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
-import { t, money2 } from '../lib/i18n.js';
+import { t, money2, dateOnly } from '../lib/i18n.js';
 import QuoteModal from './QuoteModal.jsx';
 
 const FEATURE = { name: '', name_en: '', description: '', description_en: '' };
@@ -82,12 +82,13 @@ export default function QuotesPage({ can }) {
   const [status, setStatus] = useState('');
   const [editing, setEditing] = useState(null);
   const [error, setError] = useState('');
+  const [waiting, setWaiting] = useState(0); // quotes waiting for this person's approval
 
   const load = useCallback(async () => {
     const p = new URLSearchParams();
     if (search) p.set('q', search);
     if (view === 'quotes' && status) p.set('status', status);
-    try { setRows(await api(`/${view}?${p}`)); setError(''); } catch (err) { setError(err.message); }
+    try { setRows(await api(view === 'approvals' ? '/approvals' : `/${view}?${p}`)); setError(''); api('/approvals').then((a) => setWaiting(a.length)).catch(() => {}); } catch (err) { setError(err.message); }
   }, [view, search, status]);
   useEffect(() => { setRows([]); }, [view]);
   useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); return () => clearTimeout(timer); }, [load, search]);
@@ -99,6 +100,7 @@ export default function QuotesPage({ can }) {
         <div className="seg">
           <button className={view === 'quotes' ? 'active' : ''} onClick={() => setView('quotes')}>{t('q.quotes')}</button>
           <button className={view === 'products' ? 'active' : ''} onClick={() => setView('products')}>{t('q.products')}</button>
+          {(waiting > 0 || view === 'approvals') && <button className={view === 'approvals' ? 'active' : ''} onClick={() => setView('approvals')}>{t('ap.mine')} {waiting > 0 && <span className="nav-count">{waiting}</span>}</button>}
         </div>
         <input className="search" placeholder={view === 'quotes' ? t('con.search') : t('p.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
         {view === 'quotes' && (
@@ -113,7 +115,19 @@ export default function QuotesPage({ can }) {
       </div>
       {error && <div className="error">{error}</div>}
       <div className="card table-wrap flush">
-        {view === 'quotes' ? (
+        {view === 'approvals' ? (
+          <table className="hover">
+            <thead><tr><th>{t('q.number')}</th><th>{t('q.client')}</th><th>{t('ap.by')}</th><th>{t('q.total')}</th><th>{t('q.discount')}</th><th>{t('ap.asked')}</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} onClick={() => setEditing(r)}>
+                  <td><strong dir="ltr">{r.ref || `#${r.seq}`}</strong></td><td>{r.contact_name}{r.company_name && <div className="muted">{r.company_name}</div>}</td>
+                  <td>{r.created_by_name}</td><td className="num">{money2(r.total)} {r.currency}</td><td className="num">{r.discount_pct ? `${r.discount_pct}%` : ''}</td><td>{r.approval_requested_at ? dateOnly(r.approval_requested_at) : ''}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : view === 'quotes' ? (
           <table className="hover">
             <thead><tr><th>{t('q.number')}</th><th>{t('q.client')}</th><th>{t('q.issueDate')}</th><th>{t('q.validUntil')}</th><th>{t('q.total')}</th><th>{t('team.status')}</th></tr></thead>
             <tbody>
@@ -121,7 +135,7 @@ export default function QuotesPage({ can }) {
                 <tr key={r.id} onClick={() => setEditing(r)}>
                   <td><strong dir="ltr">{r.ref || `#${r.seq}`}</strong></td><td>{r.contact_name}{r.company_name && <div className="muted">{r.company_name}</div>}</td>
                   <td dir="ltr" className="num">{r.issue_date}</td><td dir="ltr" className="num">{r.valid_until}</td>
-                  <td className="num"><b>{money2(r.total)}</b> {r.currency}</td><td><span className={`badge q-${r.status}`}>{t(`q.status.${r.status}`)}</span></td>
+                  <td className="num"><b>{money2(r.total)}</b> {r.currency}</td><td>{r.approval === 'pending' && <span className="badge pending">{t('ap.s.pending')}</span>}{r.approval === 'rejected' && <span className="badge suspended">{t('ap.s.rejected')}</span>} <span className={`badge q-${r.status}`}>{t(`q.status.${r.status}`)}</span></td>
                 </tr>
               ))}
             </tbody>
@@ -139,9 +153,9 @@ export default function QuotesPage({ can }) {
             </tbody>
           </table>
         )}
-        {rows.length === 0 && <p className="muted pad">{view === 'quotes' ? t('q.empty') : t('p.empty')}</p>}
+        {rows.length === 0 && <p className="muted pad">{view === 'approvals' ? t('ap.none') : view === 'quotes' ? t('q.empty') : t('p.empty')}</p>}
       </div>
-      {editing && view === 'quotes' && <QuoteModal quote={editing} can={can} onClose={() => setEditing(null)} onSaved={done} />}
+      {editing && view !== 'products' && <QuoteModal quote={editing} can={can} onClose={() => setEditing(null)} onSaved={done} />}
       {editing && view === 'products' && (
         <ProductModal key={editing.id || editing.copyOf || 'new'} product={editing} onClose={() => setEditing(null)} onSaved={done}
           // A copy opens as a new product with everything filled in: same price, billing and features, a new name, no code.

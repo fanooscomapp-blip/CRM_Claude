@@ -29,6 +29,7 @@ const Switch = ({ on, onChange, children }) => (
 export default function QuoteSettings() {
   const [f, setF] = useState(null);          // the template (accent, logo, sections, opts)
   const [co, setCo] = useState(null);        // company details printed on the quote
+  const [rule, setRule] = useState(null);    // when a quote needs a manager's approval
   const [lang, setLang] = useState(getLang());
   const [panel, setPanel] = useState('look');
   const [openSec, setOpenSec] = useState(null);
@@ -38,9 +39,9 @@ export default function QuoteSettings() {
   const [peek, setPeek] = useState(false);   // phones: the preview opens as a full screen
   const logoIn = useRef(null); const signIn = useRef(null);
   useEffect(() => {
-    Promise.all([api('/settings/quote-template'), api('/settings/company')]).then(([tp, c]) => { setF({ ...tp, opts: optsOf(tp) }); setCo(c); }).catch((e) => setMsg({ ok: false, text: e.message }));
+    Promise.all([api('/settings/quote-template'), api('/settings/company'), api('/settings/approvals')]).then(([tp, c, r]) => { setF({ ...tp, opts: optsOf(tp) }); setCo(c); setRule(r); }).catch((e) => setMsg({ ok: false, text: e.message }));
   }, []);
-  if (!f || !co) return msg ? <section className="card"><p className="error">{msg.text}</p></section> : null;
+  if (!f || !co || !rule) return msg ? <section className="card"><p className="error">{msg.text}</p></section> : null;
 
   const en = lang === 'en';
   const T = tl(lang);
@@ -61,7 +62,8 @@ export default function QuoteSettings() {
   };
   const save = async () => {
     try {
-      const [tp, c] = await Promise.all([api('/settings/quote-template', { method: 'PUT', body: f }), api('/settings/company', { method: 'PUT', body: co })]);
+      const [tp, c] = await Promise.all([api('/settings/quote-template', { method: 'PUT', body: f }), api('/settings/company', { method: 'PUT', body: co }),
+        api('/settings/approvals', { method: 'PUT', body: { mode: rule.mode, discount_over: rule.mode === 'rules' && rule.discount_over !== '' && rule.discount_over != null ? Number(rule.discount_over) : null, total_over: rule.mode === 'rules' && rule.total_over !== '' && rule.total_over != null ? Number(rule.total_over) : null } })]);
       setF({ ...tp, opts: optsOf(tp) }); setCo(c); setRev((n) => n + 1); setDirty(false); setMsg({ ok: true, text: t('qt.saved') });
     } catch (err) { setMsg({ ok: false, text: err.message }); }
   };
@@ -224,6 +226,21 @@ export default function QuoteSettings() {
             </div>
           )}
           <Switch on={o.show.prepared_by} onChange={(v) => setIn('show', 'prepared_by', v)}>{t('qs.showPrepared')}</Switch>
+        </> })}
+
+        {Panel({ id: 'approval', title: t('ap.rule'), hint: t('ap.ruleHint'), children: <>
+          <div className="qs-radios" role="radiogroup" aria-label={t('ap.rule')}>
+            {['off', 'always', 'rules'].map((k) => (
+              <label key={k} className="check"><input type="radio" name="ap-mode" checked={rule.mode === k} onChange={() => { setRule({ ...rule, mode: k }); touch(); }} />{t(`ap.mode.${k}`)}</label>
+            ))}
+          </div>
+          {rule.mode === 'rules' && (
+            <div className="row">
+              <label>{t('ap.discOver')}<input dir="ltr" type="number" min="0" max="100" step="0.01" value={rule.discount_over ?? ''} placeholder="10" onChange={(e) => { setRule({ ...rule, discount_over: e.target.value }); touch(); }} /></label>
+              <label>{t('ap.totalOver')} ({co.currency})<input dir="ltr" type="number" min="0" step="0.01" value={rule.total_over ?? ''} placeholder="50000" onChange={(e) => { setRule({ ...rule, total_over: e.target.value }); touch(); }} /></label>
+            </div>
+          )}
+          <p className="muted">{t(rule.mode === 'rules' ? 'ap.rulesHelp' : 'ap.help')}</p>
         </> })}
 
         {Panel({ id: 'pages', title: t('qs.pages'), hint: t('qs.pagesHint'), children: f.sections.length === 0 ? (

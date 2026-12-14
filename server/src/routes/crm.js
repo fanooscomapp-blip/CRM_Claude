@@ -363,9 +363,10 @@ const taskFields = z.object({
   notes: z.string().trim().max(2000).nullish(),
   lead_id: uuid.nullish(),
   assigned_to: uuid.optional(),
+  remind_minutes: z.number().int().min(0).max(10080).optional(), // how long before the task its reminder shows; default 15
 });
 
-const TASK_COLS = `t.id, t.type, t.title, t.notes, t.due_at, t.duration_min, t.done_at, t.lead_id, t.assigned_to,
+const TASK_COLS = `t.id, t.type, t.title, t.notes, t.due_at, t.duration_min, t.done_at, t.lead_id, t.assigned_to, t.remind_minutes,
   c.name AS lead_name, u.name AS assignee_name`;
 
 router.get('/tasks', async (req, res) => {
@@ -396,10 +397,11 @@ router.post('/tasks', async (req, res) => {
     const row = await req.db(async (q) => {
       if (body.lead_id) await visibleLead(q, req, body.lead_id);
       const created = (await q(
-        `INSERT INTO tasks (tenant_id, lead_id, assigned_to, created_by, type, title, notes, due_at, duration_min)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        // A task entered for a time already past (logging a call that happened) does not pop up as a reminder.
+        `INSERT INTO tasks (tenant_id, lead_id, assigned_to, created_by, type, title, notes, due_at, duration_min, remind_minutes, remind_at, popup_dismissed_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, $8::timestamptz - make_interval(mins => $10), CASE WHEN $8::timestamptz < now() THEN now() END) RETURNING id`,
         [req.user.tenant_id, body.lead_id ?? null, assignee, req.user.id, body.type, body.title, body.notes ?? null,
-          body.due_at, body.duration_min ?? null])).rows[0];
+          body.due_at, body.duration_min ?? null, body.remind_minutes ?? 15])).rows[0];
       if (assignee !== req.user.id) {
         await notify(q, req.user.tenant_id, assignee, 'task_assigned', body.title, { taskId: created.id, leadId: body.lead_id ?? null, dueAt: body.due_at });
       }
@@ -419,11 +421,15 @@ router.patch('/tasks/:id', async (req, res) => {
   req.assertAssignable(body.assigned_to);
   const sets = []; const params = [id, scope(req)];
   const add = (sql, v) => { params.push(v); sets.push(sql.replace('?', `$${params.length}`)); };
-  for (const k of ['title', 'type', 'due_at', 'duration_min', 'notes', 'lead_id', 'assigned_to']) {
+  for (const k of ['title', 'type', 'due_at', 'duration_min', 'notes', 'lead_id', 'assigned_to', 'remind_minutes']) {
     if (body[k] !== undefined) add(`${k} = ?`, body[k]);
   }
   if (body.done !== undefined) sets.push(body.done ? 'done_at = COALESCE(done_at, now())' : 'done_at = NULL');
-  if (body.due_at !== undefined) sets.push('reminded_at = NULL'); // a moved task reminds again
+  // A moved task, or a new lead time, reminds again. (SET reads the row's old values, so the new ones are passed in.)
+  if (body.due_at !== undefined || body.remind_minutes !== undefined) {
+    params.push(body.due_at ?? null, body.remind_minutes ?? null);
+    sets.push(`remind_at = COALESCE($${params.length - 1}::timestamptz, due_at) - make_interval(mins => COALESCE($${params.length}::int, remind_minutes))`, 'reminded_at = NULL', 'popup_dismissed_at = NULL');
+  }
   if (!sets.length) throw new HttpError(400, 'Nothing to update');
   try {
     const row = await req.db(async (q) => {
@@ -448,6 +454,33 @@ router.delete('/tasks/:id', async (req, res) => {
   const r = await req.db((q) => q('DELETE FROM tasks WHERE id = $1 AND ($2::uuid[] IS NULL OR assigned_to = ANY($2))', [id, scope(req)]));
   if (!r.rowCount) throw notFound();
   res.status(204).end();
+});
+
+// ---- Reminders that pop up (always personal) ----
+const DUE_NOW = `t.assigned_to = $1 AND t.done_at IS NULL AND t.popup_dismissed_at IS NULL AND t.remind_at <= now() AND t.due_at > now() - interval '7 days'`;
+router.get('/reminders', async (req, res) => {
+  const { rows } = await req.db((q) => q(
+    `SELECT ${TASK_COLS} FROM tasks t LEFT JOIN leads l ON l.id = t.lead_id LEFT JOIN contacts c ON c.id = l.contact_id JOIN users u ON u.id = t.assigned_to
+      WHERE ${DUE_NOW} ORDER BY t.due_at LIMIT 10`, [req.user.id]));
+  res.set('Cache-Control', 'no-store').json(rows);
+});
+// dismiss: stop showing it · snooze: show it again in a while
+router.post('/tasks/:id/remind', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object({ action: z.enum(['dismiss', 'snooze']), minutes: z.number().int().min(1).max(10080).default(10) }).parse(req.body);
+  const r = await req.db((q) => (b.action === 'dismiss'
+    ? q('UPDATE tasks SET popup_dismissed_at = now() WHERE id = $1 AND assigned_to = $2', [id, req.user.id])
+    : q('UPDATE tasks SET remind_at = now() + make_interval(mins => $3), reminded_at = now(), popup_dismissed_at = NULL WHERE id = $1 AND assigned_to = $2', [id, req.user.id, b.minutes])));
+  if (!r.rowCount) throw notFound();
+  res.json({ id });
+});
+
+// What each person wants by email: a reminder when a task is due, and a morning summary. Both off until they choose.
+router.get('/me/alerts', async (req, res) => res.json((await req.db((q) => q('SELECT email_reminders, email_digest FROM users WHERE id = $1', [req.user.id]))).rows[0]));
+router.put('/me/alerts', async (req, res) => {
+  const b = z.object({ email_reminders: z.boolean(), email_digest: z.boolean() }).parse(req.body);
+  await req.db((q) => q('UPDATE users SET email_reminders = $2, email_digest = $3 WHERE id = $1', [req.user.id, b.email_reminders, b.email_digest]));
+  res.json(b);
 });
 
 // ---- Notifications (always personal) ----
@@ -496,6 +529,17 @@ router.get('/dashboard', async (req, res) => {
       `SELECT count(*) FILTER (WHERE due_at < now())::int AS overdue,
               count(*) FILTER (WHERE due_at >= now() AND due_at < now() + interval '24 hours')::int AS next_24h
          FROM tasks WHERE done_at IS NULL AND assigned_to = $1`, [req.user.id])).rows[0];
+    // The tasks themselves: what is late and what is today, for me; and what is late in my team, for a manager.
+    const taskList = (where, args, limit = 8) => q(
+      `SELECT ${TASK_COLS} FROM tasks t LEFT JOIN leads l ON l.id = t.lead_id LEFT JOIN contacts c ON c.id = l.contact_id JOIN users u ON u.id = t.assigned_to
+        WHERE t.done_at IS NULL AND ${where} ORDER BY t.due_at LIMIT ${limit}`, args).then((r) => r.rows);
+    const day = z.string().regex(/^[+-]\d{2}:\d{2}$/).catch('+00:00').parse(req.query.tz); // the browser's offset, so "today" is the person's day
+    const myTasks = {
+      overdue: await taskList('t.assigned_to = $1 AND t.due_at < now()', [req.user.id]),
+      today: await taskList(`t.assigned_to = $1 AND t.due_at >= now() AND (t.due_at AT TIME ZONE $2::interval)::date = (now() AT TIME ZONE $2::interval)::date`, [req.user.id, day]),
+      team: req.scopeIds === null || (req.scopeIds && req.scopeIds.length > 1)
+        ? await taskList('t.assigned_to <> $1 AND ($2::uuid[] IS NULL OR t.assigned_to = ANY($2)) AND t.due_at < now()', [req.user.id, req.scopeIds ?? null]) : [],
+    };
     // New leads per day for the last 30 days, days without leads included.
     const trend = (await q(
       `SELECT to_char(d, 'YYYY-MM-DD') AS day, count(l.id)::int AS count
@@ -510,7 +554,7 @@ router.get('/dashboard', async (req, res) => {
     const lostReasons = (await q(
       `SELECT COALESCE(l.lost_reason_code, 'other') AS code, count(*)::int AS count FROM leads l JOIN stages s ON s.id = l.stage_id
         WHERE s.kind = 'lost' AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY 1 ORDER BY count DESC`, [me])).rows;
-    return { byStage, byOwner, bySource, month, tasks, trend, outcome, lostReasons };
+    return { byStage, byOwner, bySource, month, tasks, myTasks, trend, outcome, lostReasons };
   });
   res.json(data);
 });
@@ -525,8 +569,12 @@ router.get('/pulse', async (req, res) => {
             -- unread messages in the conversations this person can see (their own and their team's, or all for a manager)
             (SELECT COALESCE(sum(cv.unread), 0)::int FROM conversations cv
               WHERE $1::uuid[] IS NULL OR cv.assigned_to = ANY($1) OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = ANY($1))) AS unread,
-            (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM leads) AS leads`, [req.scopeIds ?? null]))).rows[0];
-  res.set('Cache-Control', 'no-store').json({ waiting: req.can('leads.create') ? r.waiting : 0, unread: r.unread, intake: `${r.waiting}:${r.intake}`, inbox: r.inbox, leads: r.leads });
+            (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM leads) AS leads,
+            -- reminders waiting to pop up for this person, and quotes waiting for their approval
+            (SELECT count(*) || ':' || COALESCE(max(t.remind_at)::text, '') FROM tasks t WHERE ${DUE_NOW.replace('$1', '$2')}) AS due,
+            (SELECT count(*)::int FROM quotes qt WHERE qt.approval = 'pending' AND qt.created_by IN (
+               WITH RECURSIVE below AS (SELECT u.id FROM users u WHERE u.manager_id = $2 UNION SELECT u.id FROM users u JOIN below b ON u.manager_id = b.id) SELECT id FROM below)) AS approvals`, [req.scopeIds ?? null, req.user.id]))).rows[0];
+  res.set('Cache-Control', 'no-store').json({ waiting: req.can('leads.create') ? r.waiting : 0, unread: r.unread, intake: `${r.waiting}:${r.intake}`, inbox: r.inbox, leads: r.leads, due: r.due, approvals: r.approvals });
 });
 
 export default router;

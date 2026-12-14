@@ -11,7 +11,7 @@ export default function TaskModal({ task, lead, leads, users, user, can, initial
   const [form, setForm] = useState({
     title: task?.title || '', type: task?.type || 'task', due: task?.due_at ? toLocalInput(task.due_at) : (initialDue || defaultDue()),
     duration_min: task?.duration_min || '', notes: task?.notes || '', assigned_to: task?.assigned_to || user.id,
-    lead_id: task?.lead_id || lead?.id || '',
+    lead_id: task?.lead_id || lead?.id || '', remind_minutes: task?.remind_minutes ?? 15,
   });
   const [error, setError] = useState('');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -20,7 +20,7 @@ export default function TaskModal({ task, lead, leads, users, user, can, initial
     e.preventDefault();
     const body = {
       title: form.title, type: form.type, due_at: fromLocalInput(form.due), notes: form.notes || null,
-      duration_min: form.duration_min ? Number(form.duration_min) : null, lead_id: form.lead_id || null,
+      duration_min: form.duration_min ? Number(form.duration_min) : null, lead_id: form.lead_id || null, remind_minutes: Number(form.remind_minutes),
     };
     if (can('leads.assign')) body.assigned_to = form.assigned_to;
     try { await api(isNew ? '/tasks' : `/tasks/${task.id}`, { method: isNew ? 'POST' : 'PATCH', body }); onSaved(); }
@@ -43,7 +43,14 @@ export default function TaskModal({ task, lead, leads, users, user, can, initial
           </label>
           <label>{t('task.duration')}<input type="number" min="1" dir="ltr" value={form.duration_min} onChange={set('duration_min')} /></label>
         </div>
-        <label>{t('task.due')}<input type="datetime-local" dir="ltr" value={form.due} onChange={set('due')} required /></label>
+        <div className="row">
+          <label>{t('task.due')}<input type="datetime-local" dir="ltr" value={form.due} onChange={set('due')} required /></label>
+          <label>{t('task.remind')}
+            <select value={form.remind_minutes} onChange={set('remind_minutes')}>
+              {[0, 5, 15, 30, 60, 120, 1440].map((m) => <option key={m} value={m}>{t(`task.remind.${m}`)}</option>)}
+            </select>
+          </label>
+        </div>
         {can('leads.assign') && (
           <label>{t('task.assignee')}
             <select value={form.assigned_to} onChange={set('assigned_to')}>

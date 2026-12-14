@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api.js';
 import { t, money2, getLang } from '../lib/i18n.js';
+import { pulseNow } from '../lib/pulse.js';
 import { previewTotals, pick as pickText, quoteNo } from '../lib/quoteTemplate.js';
 import QuoteDoc from './QuoteDoc.jsx';
 
@@ -67,6 +68,18 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
       onSaved();
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
+  // Approval: ask the manager, or (for a manager above the author) decide. The quote is read again afterwards.
+  const ap = q?.approval_state || 'not_needed';
+  const blocked = !isNew && ap !== 'not_needed' && ap !== 'approved'; // cannot be sent or printed yet
+  const approval = async (action) => {
+    let note = null;
+    if (action === 'reject') { note = window.prompt(t('ap.why')); if (!note) return; }
+    try {
+      setError('');
+      await api(`/quotes/${quote.id}/approval`, { method: 'POST', body: { action, note } });
+      const saved = await api(`/quotes/${quote.id}`); setQ(saved); pulseNow();
+    } catch (err) { setError(err.message); }
+  };
   const remove = async () => {
     if (!window.confirm(t('q.deleteConfirm'))) return;
     try { await api(`/quotes/${quote.id}`, { method: 'DELETE' }); onSaved(); } catch (err) { setError(err.message); }
@@ -77,9 +90,22 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
       <form className="card modal quote-modal" onClick={(e) => e.stopPropagation()} onSubmit={save}>
         <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{t('q.title')} {isNew ? '' : quoteNo(q.seq, template, { ref: q.ref })} {!isNew && <span className="muted">· {q.contact_name}</span>}</h2>
+        {!isNew && ap !== 'not_needed' && (
+          <div className={`ap-bar ${ap}`}>
+            <div>
+              <strong>{t(`ap.s.${ap}`)}</strong>
+              <span>{ap === 'needed' ? `${t('ap.needHelp')}${q.approver_name ? ` (${q.approver_name})` : ''}`
+                : ap === 'pending' ? `${t('ap.waiting')} ${q.approver_name || ''}`
+                : ap === 'rejected' ? `${q.approval_by_name || ''}${q.approval_note ? `: ${q.approval_note}` : ''}`
+                : `${q.approval_by_name || ''}`}</span>
+            </div>
+            {ap === 'pending' && q.can_approve && <><button type="button" className="primary" onClick={() => approval('approve')}>{t('ap.approve')}</button><button type="button" className="danger" onClick={() => approval('reject')}>{t('ap.reject')}</button></>}
+            {(ap === 'needed' || ap === 'rejected') && editable && <button type="button" className="primary" onClick={() => approval('request')}>{t(ap === 'rejected' ? 'ap.askAgain' : 'ap.ask')}</button>}
+          </div>
+        )}
         <fieldset disabled={!editable}>
           <div className="row">
-            <label>{t('team.status')}<select value={q.status} onChange={set('status')}>{STATUSES.map((s) => <option key={s} value={s}>{t(`q.status.${s}`)}</option>)}</select></label>
+            <label>{t('team.status')}<select value={q.status} onChange={set('status')}>{STATUSES.map((s) => <option key={s} value={s} disabled={blocked && ['sent', 'accepted'].includes(s)}>{t(`q.status.${s}`)}</option>)}</select></label>
             <label>{t('q.issueDate')}<input type="date" dir="ltr" value={q.issue_date} onChange={set('issue_date')} required /></label>
             <label>{t('q.validUntil')}<input type="date" dir="ltr" value={q.valid_until || ''} onChange={set('valid_until')} /></label>
             <label className="narrow-field">{t('q.currency')}<input dir="ltr" value={q.currency} onChange={set('currency')} maxLength={8} required /></label>
@@ -131,7 +157,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
         <div className="actions">
           {editable && <button className="primary" disabled={busy}>{t('common.save')}</button>}
           <button type="button" disabled={isNew} title={isNew ? t('q.saveFirst') : ''} onClick={() => setShowing(true)}>{t('q.preview')}</button>
-          <button type="button" disabled={isNew} title={isNew ? t('q.saveFirst') : ''} onClick={() => window.print()}>{t('q.print')}</button>
+          <button type="button" disabled={isNew || blocked} title={isNew ? t('q.saveFirst') : blocked ? t('ap.printBlocked') : ''} onClick={() => window.print()}>{t('q.print')}</button>
           <button type="button" onClick={onClose}>{t('common.close')}</button>
           <div className="spacer" />
           {!isNew && editable && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
