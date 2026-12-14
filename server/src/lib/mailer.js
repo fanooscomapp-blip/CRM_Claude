@@ -18,15 +18,15 @@ export async function getSmtp() {
 
 export const mailConfigured = async () => Boolean(await getSmtp());
 
-export async function sendMail({ to, subject, text }) {
+export async function sendMail({ to, subject, text, replyTo, attachments }) {
   const smtp = await getSmtp();
   if (!smtp) return false;
-  if (smtp.host === 'test') { outbox.push({ to, subject, text }); return true; }
+  if (smtp.host === 'test') { outbox.push({ to, subject, text, replyTo, attachments }); return true; }
   const transport = nodemailer.createTransport({
     host: smtp.host, port: smtp.port, secure: smtp.port === 465,
     auth: smtp.user ? { user: smtp.user, pass: smtp.pass } : undefined,
     connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000,
   });
-  await transport.sendMail({ from: smtp.from, to, subject, text });
+  await transport.sendMail({ from: smtp.from, to, subject, text, replyTo, attachments });
   return true;
 }

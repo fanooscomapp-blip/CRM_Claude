@@ -5,6 +5,7 @@ import { t, money2, getLang } from '../lib/i18n.js';
 import { pulseNow } from '../lib/pulse.js';
 import { previewTotals, pick as pickText, quoteNo } from '../lib/quoteTemplate.js';
 import QuoteDoc from './QuoteDoc.jsx';
+import { SendMaterials } from './LibraryPage.jsx';
 
 const STATUSES = ['draft', 'sent', 'accepted', 'rejected'];
 const num = (v) => Number(v) || 0;
@@ -18,6 +19,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
   const [company, setCompany] = useState(null);
   const [template, setTemplate] = useState(null);
   const [showing, setShowing] = useState(false);
+  const [sendingMat, setSendingMat] = useState(false);
   const [sentAs, setSentAs] = useState(null); // the status the quote was last saved with
   const [products, setProducts] = useState([]);
   const [error, setError] = useState('');
@@ -158,6 +160,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
           {editable && <button className="primary" disabled={busy}>{t('common.save')}</button>}
           <button type="button" disabled={isNew} title={isNew ? t('q.saveFirst') : ''} onClick={() => setShowing(true)}>{t('q.preview')}</button>
           <button type="button" disabled={isNew || blocked} title={isNew ? t('q.saveFirst') : blocked ? t('ap.printBlocked') : ''} onClick={() => window.print()}>{t('q.print')}</button>
+          {!isNew && can('leads.edit') && <button type="button" onClick={() => setSendingMat(true)}>{t('lib.send')}</button>}
           <button type="button" onClick={onClose}>{t('common.close')}</button>
           <div className="spacer" />
           {!isNew && editable && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
@@ -165,6 +168,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
       </form>
       {/* Rendered straight under <body> so that printing can hide the whole app and show only this sheet. */}
       {!isNew && createPortal(<div className="print-area"><QuoteDoc q={docQ} company={company} totals={totals} template={template} /></div>, document.body)}
+      {sendingMat && <SendMaterials top leadId={q.lead_id} productIds={q.items.map((it) => it.product_id).filter(Boolean)} onClose={() => setSendingMat(false)} />}
       {showing && (
         <div className="overlay top">
           <div className="card modal large doc-preview" onClick={(e) => e.stopPropagation()}>

@@ -1985,3 +1985,94 @@ test('quote approvals: the company rule, asking a manager, deciding, and asking 
   const acts = (await api('GET', `/api/leads/${lead.id}/activities`, { token: boss })).body.filter((a) => a.type === 'quote_approval').map((a) => a.body.split(': ')[1]);
   assert.deepEqual(acts.sort(), ['approved', 'rejected · Too much discount', 'requested', 'requested'].sort());
 });
+
+test('materials library: upload within the company quota, send by link or email, the client opens it without signing in, and the sender hears', async () => {
+  const boss = await signup('lib');
+  const tid = await tenantIdOf('lib');
+  const role = (await api('GET', '/api/roles', { token: boss })).body.roles.find((r) => r.name === 'Sales Agent');
+  await api('POST', '/api/users', { token: boss, body: { name: 'Lib Rep', email: `librep-${uniq}@example.com`, role_id: role.id, password } });
+  const rep = (await login(`librep-${uniq}@example.com`)).body.token;
+  const product = (await api('POST', '/api/products', { token: boss, body: { name: 'Attendance', unit_price: 100 } })).body;
+  const put = (tk, q, bytes) => fetch(`${base}/api/library?${new URLSearchParams(q)}`, { method: 'POST', headers: { authorization: `Bearer ${tk}`, 'content-type': 'application/octet-stream' }, body: bytes });
+  const pdf = Buffer.concat([Buffer.from('%PDF-1.4 brochure'), Buffer.alloc(2000)]);
+
+  assert.equal((await put(rep, { name: 'b.pdf', title: 'Brochure' }, pdf)).status, 403); // only those who manage products add files
+  assert.equal((await put(boss, { name: 'b.pdf', title: 'Brochure', product_id: crypto.randomUUID() }, pdf)).status, 400);
+  const f1 = await (await put(boss, { name: 'attendance.pdf', title: 'Attendance brochure', kind: 'brochure', product_id: product.id, description: 'Two pages' }, pdf)).json();
+  const f2 = await (await put(boss, { name: 'deck.pptx', title: 'Company deck', kind: 'presentation' }, Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), Buffer.alloc(500)]))).json();
+  const f3 = await (await put(boss, { name: 'page.html', title: 'Odd file', kind: 'other' }, Buffer.from('<script>alert(1)</script>'))).json();
+  let lib = (await api('GET', '/api/library', { token: rep })).body;
+  assert.deepEqual(lib.files.map((f) => [f.title, f.product_name, f.mime.split('/')[1].slice(0, 12)]).sort(), [['Attendance brochure', 'Attendance', 'pdf'], ['Company deck', null, 'vnd.openxmlf'], ['Odd file', null, 'octet-stream']]);
+  assert.deepEqual([lib.usage.max, lib.usage.used], [1024 * 1024 * 1024, pdf.length + 504 + 25]); // 1 GB unless the platform says otherwise
+
+  // the platform sets how much a company may keep
+  assert.equal((await api('PATCH', `/api/platform/tenants/${tid}`, { token: platformToken, body: { library_mb: 0 } })).status, 200);
+  assert.equal((await put(boss, { name: 'c.pdf', title: 'More' }, pdf)).status, 400);
+  await api('PATCH', `/api/platform/tenants/${tid}`, { token: platformToken, body: { library_mb: 5 } });
+  const seenByPlatform = (await api('GET', `/api/platform/tenants?q=${encodeURIComponent('Company lib')}`, { token: platformToken })).body;
+  const mine = (seenByPlatform.tenants || seenByPlatform).find((c) => c.id === tid);
+  assert.deepEqual([mine.library_mb, Number(mine.library_used)], [5, pdf.length + 529]);
+
+  assert.equal((await api('PATCH', `/api/library/${f2.id}`, { token: rep, body: { title: 'x' } })).status, 403);
+  assert.equal((await api('PATCH', `/api/library/${f2.id}`, { token: boss, body: { title: 'Bridgecom deck', kind: 'presentation', product_id: '' } })).status, 200);
+  const own = await fetch(`${base}/api/library/${f1.id}/file`, { headers: { authorization: `Bearer ${rep}` } });
+  assert.deepEqual([own.status, own.headers.get('content-type'), own.headers.get('content-disposition').startsWith('inline')], [200, 'application/pdf', true]);
+
+  // sending: a link per file for this client
+  const lead = (await api('POST', '/api/leads', { token: rep, body: { name: 'Nile Co', phone: '+201000009001' } })).body;
+  const share = (body) => api('POST', '/api/library/share', { token: rep, body });
+  assert.equal((await share({ file_ids: [f1.id], lead_id: lead.id, channel: 'email' })).status, 400); // no email address
+  const wa = (await share({ file_ids: [f1.id, f3.id], lead_id: lead.id, channel: 'whatsapp' })).body;
+  assert.equal(wa.links.length, 2);
+  assert.ok(wa.links[0].url.startsWith('https://crm.test/m/'));
+  const path = (l) => new URL(l.url).pathname;
+
+  // the client's side: a page first (a link preview fetching it is not an opening), then the file
+  const page = await fetch(base + path(wa.links[0]));
+  const html = await page.text();
+  assert.ok(page.status === 200 && html.includes('Attendance brochure') && html.includes('Company lib') && html.includes(`${path(wa.links[0])}/file`));
+  await fetch(`${base}${path(wa.links[0])}/file`, { headers: { 'user-agent': 'WhatsApp/2.23' } });
+  let sent = (await api('GET', `/api/leads/${lead.id}/materials`, { token: rep })).body.sent;
+  assert.deepEqual(sent.map((s) => [s.title, s.channel, s.opens]).sort(), [['Attendance brochure', 'whatsapp', 0], ['Odd file', 'whatsapp', 0]]);
+  const got = await fetch(`${base}${path(wa.links[0])}/file`, { headers: { 'user-agent': 'Mozilla/5.0 (iPhone)' } });
+  assert.deepEqual([got.status, got.headers.get('content-type'), (await got.arrayBuffer()).byteLength], [200, 'application/pdf', pdf.length]);
+  await fetch(`${base}${path(wa.links[0])}/file`, { headers: { 'user-agent': 'Mozilla/5.0 (iPhone)' } });
+  const odd = await fetch(`${base}${path(wa.links[1])}/file`, { headers: { 'user-agent': 'Mozilla/5.0' } });
+  assert.ok(odd.headers.get('content-disposition').startsWith('attachment') && odd.headers.get('content-type') === 'application/octet-stream'); // never opened as a page
+  sent = (await api('GET', `/api/leads/${lead.id}/materials`, { token: rep })).body.sent;
+  assert.deepEqual(sent.map((s) => [s.title, s.opens, Boolean(s.first_opened_at)]).sort(), [['Attendance brochure', 2, true], ['Odd file', 1, true]]);
+  const bell = (await api('GET', '/api/notifications', { token: rep })).body;
+  assert.equal((bell.items || bell.notifications || bell).filter((n) => n.type === 'material_opened').length, 2); // once per file, not per opening
+  const acts = (await api('GET', `/api/leads/${lead.id}/activities`, { token: rep })).body.map((a) => a.type);
+  assert.deepEqual([acts.filter((a) => a === 'material_sent').length, acts.filter((a) => a === 'material_opened').length], [1, 2]);
+  assert.equal((await fetch(`${base}/m/nope`)).status, 404);
+  assert.equal((await fetch(`${base}/m/nope/file`)).status, 404);
+
+  // email: the files go attached, replies come back to the person who sent them
+  const { outbox } = await import('../src/lib/mailer.js');
+  await api('PATCH', `/api/leads/${lead.id}`, { token: rep, body: { email: 'buyer@nile.test' } });
+  const mail = await share({ file_ids: [f1.id, f2.id], lead_id: lead.id, channel: 'email', subject: 'Our brochure', message: 'As promised.' });
+  assert.deepEqual([mail.status, mail.body.attached], [201, true]);
+  const m = outbox.at(-1);
+  assert.deepEqual([m.to, m.subject, m.replyTo, m.attachments.map((a) => a.filename), m.text.includes('/m/')], ['buyer@nile.test', 'Our brochure', `librep-${uniq}@example.com`, ['attendance.pdf', 'deck.pptx'], false]);
+  await share({ file_ids: [f1.id], lead_id: lead.id, channel: 'email', attach: false });
+  assert.ok(!outbox.at(-1).attachments && outbox.at(-1).text.includes('https://crm.test/m/'));
+
+  // a link with no client, someone else's client, and counts on the library
+  assert.equal((await share({ file_ids: [f2.id], channel: 'link' })).body.links.length, 1);
+  const other = (await api('POST', '/api/leads', { token: boss, body: { name: 'Boss Client', phone: '+201000009002' } })).body;
+  assert.equal((await share({ file_ids: [f1.id], lead_id: other.id, channel: 'link' })).status, 404);
+  lib = (await api('GET', '/api/library', { token: boss })).body;
+  assert.deepEqual(lib.files.find((f) => f.id === f1.id).sent >= 3 && lib.files.find((f) => f.id === f1.id).opened, 1);
+
+  // another company sees none of it; a suspended company's links stop working; deleting a file ends its links
+  const stranger = await signup('lib2');
+  assert.equal((await api('GET', '/api/library', { token: stranger })).body.files.length, 0);
+  assert.equal((await fetch(`${base}/api/library/${f1.id}/file`, { headers: { authorization: `Bearer ${stranger}` } })).status, 404);
+  assert.equal((await api('DELETE', `/api/library/${f1.id}`, { token: rep })).status, 403);
+  assert.equal((await api('DELETE', `/api/library/${f1.id}`, { token: boss })).status, 204);
+  assert.equal((await fetch(base + path(wa.links[0]))).status, 404);
+  assert.equal((await fetch(base + path(wa.links[1]))).status, 200);
+  await api('PATCH', `/api/platform/tenants/${tid}`, { token: platformToken, body: { status: 'suspended' } });
+  assert.equal((await fetch(base + path(wa.links[1]))).status, 404);
+});

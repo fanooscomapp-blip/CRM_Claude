@@ -476,7 +476,10 @@ export default function PlatformPage() {
                         <td><Usage used={c.users} max={c.max_users} />
                           {c.max_users != null && <label className="extra-seats">{t('plat.extraSeats')}<input type="number" min="0" dir="ltr" defaultValue={c.extra_users} key={c.extra_users}
                             onBlur={(e) => { const v = Math.max(0, Math.round(Number(e.target.value)) || 0); if (v !== c.extra_users) patchTenant(c.id, { extra_users: v }); }} /></label>}</td>
-                        <td><Usage used={c.leads} max={c.max_leads} /></td>
+                        <td><Usage used={c.leads} max={c.max_leads} />
+                          <label className="extra-seats" title={`${t('plat.libUsed')} ${(Number(c.library_used) / 1048576).toFixed(1)} MB`}>{t('plat.library')}<input type="number" min="0" step="1" dir="ltr" defaultValue={c.library_mb} key={c.library_mb}
+                            onBlur={(e) => { const v = Math.min(102400, Math.max(0, Math.round(Number(e.target.value)) || 0)); if (v !== c.library_mb) patchTenant(c.id, { library_mb: v }); }} /><span dir="ltr">MB</span></label>
+                          <small className="muted" dir="ltr">{(Number(c.library_used) / 1048576).toFixed(1)} MB</small></td>
                         <td className="muted">{c.last_seen_at ? relTime(c.last_seen_at) : '—'}<div>{c.messages_30d} {t('plat.msgs')} · {c.intake_30d} {t('plat.intake')}</div></td>
                         <td><input type="date" dir="ltr" value={dayOf(c.trial_ends_at)} onChange={(e) => patchTenant(c.id, { trial_ends_at: e.target.value || null })} aria-label={t('plat.trialEnds')} /></td>
                         <td><input type="date" dir="ltr" value={dayOf(c.paid_until)} onChange={(e) => patchTenant(c.id, { paid_until: e.target.value || null })} aria-label={t('plat.paidUntil')} />

@@ -6,9 +6,10 @@ import TaskModal from './TaskModal.jsx';
 import CustomFields from './CustomFields.jsx';
 import QuoteModal from './QuoteModal.jsx';
 import { LOST_REASONS } from './LostDialog.jsx';
+import { SendMaterials, SentList } from './LibraryPage.jsx';
 
 const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email', 'whatsapp'];
-const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted', 'quote_approval'];
+const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted', 'quote_approval', 'material_sent', 'material_opened'];
 
 export default function LeadModal({ lead, pipelines, pipelineId, users, user, can, openChat, onClose, onSaved }) {
   const isNew = !lead.id;
@@ -31,6 +32,8 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
   const [taskEditing, setTaskEditing] = useState(null);
   const [quotes, setQuotes] = useState([]);
   const [quoteEditing, setQuoteEditing] = useState(null);
+  const [materials, setMaterials] = useState([]);
+  const [sendingMat, setSendingMat] = useState(false);
   const [error, setError] = useState('');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const editable = isNew ? can('leads.create') : can('leads.edit');
@@ -41,6 +44,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
     api(`/leads/${lead.id}/activities`).then(setActivities),
     api(`/tasks?lead_id=${lead.id}`).then(setTasks),
     api(`/quotes?lead_id=${lead.id}`).then(setQuotes),
+    api(`/leads/${lead.id}/materials`).then((r) => setMaterials(r.sent)),
     lead.contact_deals > 1
       ? api(`/leads?contact_id=${lead.contact_id}`).then((all) => setSiblings(all.filter((l) => l.id !== lead.id)))
       : Promise.resolve(),
@@ -204,6 +208,12 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                 </button>
               ))}
 
+              <div className="side-head spaced-top">
+                <h3>{t('lib.materials')}</h3>
+                {can('leads.edit') && <button type="button" onClick={() => setSendingMat(true)}>{t('lib.send')}</button>}
+              </div>
+              {materials.length === 0 ? <p className="muted">{t('lib.noneSent')}</p> : <SentList sent={materials} compact />}
+
               {/* The deal's WhatsApp chat sits beside its activity, so nobody has to leave the card to read or answer. */}
               <div className="seg lead-tabs" role="tablist">
                 <button type="button" role="tab" aria-selected={view === 'activity'} className={view === 'activity' ? 'active' : ''} onClick={() => setView('activity')}>{t('lead.activity')}</button>
@@ -244,6 +254,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
           )}
         </div>
       </div>
+      {sendingMat && <SendMaterials leadId={lead.id} onClose={() => { setSendingMat(false); loadSide(); }} />}
       {quoteEditing && (
         <div onClick={(e) => e.stopPropagation()}>
           <QuoteModal quote={quoteEditing} can={can} onClose={() => setQuoteEditing(null)} onSaved={() => { setQuoteEditing(null); loadSide(); }} />

@@ -25,8 +25,9 @@ import { hasSignupReturn, isPopupReturn } from './lib/facebook.js';
 import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
 import { applyTheme, cachedTheme, rememberTheme } from './lib/theme.js';
 import Reminders from './pages/Reminders.jsx';
+import LibraryPage from './pages/LibraryPage.jsx';
 
-const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'customers', 'contacts', 'quotes', 'tasks', 'team', 'settings'];
+const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'customers', 'contacts', 'quotes', 'library', 'tasks', 'team', 'settings'];
 const MOBILE_TABS = ['dashboard', 'pipeline', 'inbox', 'tasks']; // the phone's bottom bar; everything else sits under "More"
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
 const linkFromUrl = () => { const p = new URLSearchParams(window.location.search); return p.get('admin_invite') ? { token: p.get('admin_invite'), invite: true, admin: true } : p.get('invite') ? { token: p.get('invite'), invite: true } : p.get('reset') ? { token: p.get('reset') } : null; };
@@ -133,6 +134,7 @@ export default function App() {
     customers: <CustomersPage user={user} can={can} openChat={openChat} />,
     contacts: <ContactsPage user={user} can={can} openChat={openChat} />,
     quotes: <QuotesPage user={user} can={can} />,
+    library: <LibraryPage can={can} />,
     tasks: <TasksPage user={user} can={can} />,
     team: <TeamPage user={user} can={can} />,
     settings: <SettingsPage key={settingsStart} startTab={settingsStart} user={user} can={can} />,
