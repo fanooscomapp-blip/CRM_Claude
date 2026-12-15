@@ -120,7 +120,7 @@ const CompanyLines = ({ company, T, o }) => {
 // the plain one-page quote; with a template it is the company's sections in order, each starting a page when asked to.
 // What prints at the bottom of every page: the company's contact line (when the company chose the footer for it)
 // and its own fixed footer text. Null when there is nothing to show.
-function footOf(company, o, lang, T) {
+export function footOf(company, o, lang, T) {
   const contact = o.contact_place === 'footer'
     ? [o.show.address && company.address, o.show.phone && company.phone, o.show.email && company.email, o.show.tax_number && company.tax_number && `${T('q.taxNumber')}: ${company.tax_number}`].filter(Boolean)
     : [];
@@ -136,7 +136,7 @@ function footOf(company, o, lang, T) {
 
 // One part of the document as a table, so that when it runs over several printed pages its header repeats at the
 // top of each and room is kept at the bottom of each for the page footer.
-function Page({ head, foot, children }) {
+export function Page({ head, foot, children }) {
   return (
     <table className="doc-page">
       {head && <thead><tr><td>{head}</td></tr></thead>}

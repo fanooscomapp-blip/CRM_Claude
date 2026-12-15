@@ -47,7 +47,7 @@ router.get('/customers/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
   const data = await req.db(async (q) => {
     const cu = (await q(
-      `SELECT ${COLS}, cu.notes, co.website, co.address FROM ${BASE} WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
+      `SELECT ${COLS}, cu.notes, co.website, co.address, cu.cr_number, cu.tax_number, cu.signatory, cu.legal_address FROM ${BASE} WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
     if (!cu) throw notFound();
     const mine = `(c.id = $2 OR c.company_id = $3)`;
     const args = [scope(req), cu.contact_id, cu.company_id];
@@ -76,14 +76,21 @@ router.post('/customers', requirePermission('leads.edit'), async (req, res) => {
 
 router.patch('/customers/:id', requirePermission('leads.edit'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const body = z.object({ notes: z.string().trim().max(4000).nullish(), owner_id: uuid.nullish() }).parse(req.body);
+  const legal = ['cr_number', 'tax_number', 'signatory', 'legal_address']; // what a contract prints about the customer
+  const body = z.object({
+    notes: z.string().trim().max(4000).nullish(), owner_id: uuid.nullish(),
+    cr_number: z.string().trim().max(60).nullish(), tax_number: z.string().trim().max(60).nullish(),
+    signatory: z.string().trim().max(160).nullish(), legal_address: z.string().trim().max(300).nullish(),
+  }).parse(req.body);
   if (body.owner_id !== undefined && !req.can('leads.assign')) throw new HttpError(403, 'Forbidden');
   req.assertAssignable(body.owner_id);
   try {
     const { rowCount } = await req.db((q) => q(
-      `UPDATE customers cu SET notes = CASE WHEN $3 THEN $4 ELSE cu.notes END, owner_id = CASE WHEN $5 THEN $6::uuid ELSE cu.owner_id END
+      `UPDATE customers cu SET notes = CASE WHEN $3 THEN $4 ELSE cu.notes END, owner_id = CASE WHEN $5 THEN $6::uuid ELSE cu.owner_id END,
+              ${legal.map((k, i) => `${k} = CASE WHEN $${7 + i * 2} THEN $${8 + i * 2} ELSE cu.${k} END`).join(', ')}
         WHERE cu.id = $2 AND ${VISIBLE}`,
-      [scope(req), id, body.notes !== undefined, body.notes || null, body.owner_id !== undefined, body.owner_id || null]));
+      [scope(req), id, body.notes !== undefined, body.notes || null, body.owner_id !== undefined, body.owner_id || null,
+        ...legal.flatMap((k) => [body[k] !== undefined, body[k] || null])]));
     if (!rowCount) throw notFound();
   } catch (err) {
     if (err.code === '23503') throw new HttpError(400, 'Unknown stage or owner');

@@ -14,8 +14,8 @@ const scope = (req) => req.scopeIds;
 
 // ---- Company details shown on quotes ----
 // name / address / quote_terms are the Arabic wording; the _en ones print on quotes written in English.
-const COMPANY_DEFAULT = { name: '', name_en: '', address: '', address_en: '', phone: '', email: '', tax_number: '', currency: 'EGP', tax_rate: 0, quote_terms: '', quote_terms_en: '' };
-const getCompany = async (q) => ({ ...COMPANY_DEFAULT, ...((await q("SELECT value FROM tenant_settings WHERE key = 'company'")).rows[0]?.value || {}) });
+const COMPANY_DEFAULT = { name: '', name_en: '', address: '', address_en: '', phone: '', email: '', tax_number: '', currency: 'EGP', tax_rate: 0, quote_terms: '', quote_terms_en: '', cr_number: '', signatory: '', signatory_en: '' };
+export const getCompany = async (q) => ({ ...COMPANY_DEFAULT, ...((await q("SELECT value FROM tenant_settings WHERE key = 'company'")).rows[0]?.value || {}) });
 
 router.get('/settings/company', async (req, res) => {
   const c = await req.db(getCompany);
@@ -29,6 +29,8 @@ router.put('/settings/company', requirePermission('settings.manage'), async (req
     currency: z.string().trim().min(1).max(8).default('EGP'), tax_rate: z.coerce.number().min(0).max(100).default(0),
     quote_terms: z.string().trim().max(2000).default(''),
     name_en: z.string().trim().max(160).default(''), address_en: z.string().trim().max(300).default(''), quote_terms_en: z.string().trim().max(2000).default(''),
+    // What a contract needs about the company itself.
+    cr_number: z.string().trim().max(60).default(''), signatory: z.string().trim().max(160).default(''), signatory_en: z.string().trim().max(160).default(''),
   }).parse(req.body);
   await req.db((q) => q(
     `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'company', $2)

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../lib/api.js';
 import { t, money, dateOnly } from '../lib/i18n.js';
+import { contractTemplateOf } from '../lib/contractTemplate.js';
+import ContractDoc from './ContractDoc.jsx';
 
 const CYCLES = ['none', 'custom', 'once', 'monthly', 'quarterly', 'semiannual', 'yearly'];
 const plusMonths = (from, n) => { const d = from ? new Date(`${from}T00:00:00Z`) : new Date(); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); };
@@ -19,7 +22,10 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
     title: contract.title || '', lead_id: contract.lead_id || '', value: contract.value ?? '', start_date: contract.start_date || (isNew ? today() : ''), end_date: contract.end_date || '',
     warranty_until: contract.warranty_until || '', status: contract.status || 'active', billing_cycle: contract.billing_cycle || 'none',
     billing_amount: contract.billing_amount ?? '', first_due: contract.first_due || '', notes: contract.notes || '',
+    sign_date: contract.sign_date || (isNew ? today() : ''), sign_place: contract.sign_place || '', quote_id: contract.quote_id || '',
   });
+  const [quotes, setQuotes] = useState([]);
+  useEffect(() => { api(`/customers/${customerId}/quotes`).then(setQuotes).catch(() => {}); }, [customerId]);
   // Hand-set instalments: the unpaid ones are edited here as a list; paid ones are shown and left alone.
   const [rows, setRows] = useState(() => (contract.dues || []).filter((d) => d.manual && !d.voided).map((d) => ({ id: d.id, due_date: d.due_date, amount: d.amount, note: d.note || '', paid: d.state === 'paid' })));
   const [split, setSplit] = useState({ n: 2, every: 3 });
@@ -41,6 +47,7 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
     e.preventDefault();
     const body = { ...f, lead_id: f.lead_id || null, value: num(f.value) ?? 0, start_date: f.start_date || null, end_date: f.end_date || null, warranty_until: f.warranty_until || null,
       billing_amount: billed ? num(f.billing_amount) : null, first_due: billed ? f.first_due || null : null, notes: f.notes || null,
+      sign_date: f.sign_date || null, sign_place: f.sign_place || null, quote_id: f.quote_id || null,
       ...(custom ? { schedule: rows.filter((r) => !r.paid).map((r) => ({ ...(r.id ? { id: r.id } : {}), due_date: r.due_date, amount: Number(r.amount), note: r.note || null })) } : {}) };
     try { await api(isNew ? `/customers/${customerId}/contracts` : `/contracts/${contract.id}`, { method: isNew ? 'POST' : 'PATCH', body }); onSaved(); } catch (err) { setError(err.message); }
   };
@@ -122,6 +129,19 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
             </div>
           </div>
         )}
+        <div className="form-section">{t('cd.section')}</div>
+        <div className="row">
+          <label>{t('cd.signDate')}<input type="date" value={f.sign_date} onChange={set('sign_date')} /></label>
+          <label>{t('cd.signPlace')}<input value={f.sign_place} onChange={set('sign_place')} maxLength={120} placeholder={t('cd.signPlaceEx')} /></label>
+        </div>
+        {quotes.length > 0 && (
+          <label>{t('cd.quote')}
+            <select value={f.quote_id} onChange={(e) => { const q = quotes.find((x) => x.id === e.target.value); setF({ ...f, quote_id: e.target.value, ...(q && f.value === '' ? { value: q.total } : {}) }); }}>
+              <option value="">{t('cd.noQuote')}</option>
+              {quotes.map((q) => <option key={q.id} value={q.id}>{q.ref || `#${q.seq}`} · {q.issue_date} · {money(q.total)} {q.currency}</option>)}
+            </select>
+          </label>
+        )}
         <label>{t('con.notes')}<textarea rows="2" value={f.notes} onChange={set('notes')} /></label>
         {error && <div className="error">{error}</div>}
         <div className="actions">
@@ -131,6 +151,35 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
           {!isNew && can('leads.delete') && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}
         </div>
       </form>
+    </div>
+  );
+}
+
+// The contract as a document, ready to print: everything is filled from the contract, the customer's account and the
+// company's own wording. What is still missing shows as dotted gaps, and is listed above the page.
+function ContractPrint({ id, onClose }) {
+  const [doc, setDoc] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => { api(`/contracts/${id}/doc`).then(setDoc).catch((e) => setError(e.message)); }, [id]);
+  if (!doc) return <div className="overlay top"><div className="card modal small">{error ? <div className="error">{error}</div> : <p className="muted">{t('app.loading')}</p>}<div className="actions"><button type="button" onClick={onClose}>{t('common.close')}</button></div></div></div>;
+  const template = contractTemplateOf(doc.template);
+  const missing = [
+    !doc.company.cr_number && t('cd.m.companyCr'), !doc.company.signatory && t('cd.m.companySign'),
+    !doc.customer.cr_number && doc.customer.kind === 'company' && t('cd.m.clientCr'), !doc.customer.signatory && t('cd.m.clientSign'), !doc.customer.address && t('cd.m.clientAddress'),
+    !doc.contract.start_date && t('cd.m.start'), !doc.contract.end_date && t('cd.m.end'), !doc.contract.sign_date && t('cd.m.signDate'), !doc.dues.length && t('cd.m.dues'),
+    !doc.quote && /\{\{\s*quote_(number|date)\s*\}\}/.test(JSON.stringify(template)) && t('cd.m.quote'),
+  ].filter(Boolean);
+  const page = <ContractDoc doc={doc} template={template} />;
+  return (
+    <div className="overlay top">
+      {createPortal(<div className="print-area">{page}</div>, document.body)}
+      <div className="card modal large doc-preview" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
+        {missing.length > 0 && <div className="cd-missing"><strong>{t('cd.missing')}</strong> {missing.join('، ')}</div>}
+        {!doc.template && <p className="muted cd-note">{t('cd.builtIn')}</p>}
+        {page}
+        <div className="actions"><button type="button" className="primary" onClick={() => window.print()}>{t('cd.print')}</button><button type="button" onClick={onClose}>{t('common.close')}</button></div>
+      </div>
     </div>
   );
 }
@@ -160,6 +209,7 @@ export function Contracts({ customerId, deals, can, onChanged }) {
   const [editing, setEditing] = useState(null);
   const [all, setAll] = useState({});       // contract id → show every due, not only what matters now
   const [adding, setAdding] = useState(null); // contract id → { due_date, amount, note }
+  const [printing, setPrinting] = useState(null); // contract id whose document is open
   const [error, setError] = useState('');
   const editable = can('leads.edit');
   const load = useCallback(() => api(`/customers/${customerId}/contracts`).then(setList).catch((e) => setError(e.message)), [customerId]);
@@ -196,6 +246,7 @@ export function Contracts({ customerId, deals, can, onChanged }) {
             </button>
             {shown.map((d) => <DueLine key={d.id} d={d} editable={editable} onAct={act} />)}
             <div className="contract-foot">
+              <button type="button" className="link" onClick={() => setPrinting(c.id)}>{t('cd.open')}</button>
               {c.dues.length > shown.length && <button type="button" className="link" onClick={() => setAll({ ...all, [c.id]: true })}>{t('due.showAll')} ({c.dues.length})</button>}
               {all[c.id] && <button type="button" className="link" onClick={() => setAll({ ...all, [c.id]: false })}>{t('due.showLess')}</button>}
               {editable && adding?.id !== c.id && <button type="button" className="link" onClick={() => setAdding({ id: c.id, due_date: today(), amount: '', note: '' })}>{t('due.add')}</button>}
@@ -211,6 +262,7 @@ export function Contracts({ customerId, deals, can, onChanged }) {
           </div>
         );
       })}
+      {printing && <ContractPrint id={printing} onClose={() => setPrinting(null)} />}
       {editing && <ContractModal customerId={customerId} contract={editing} deals={deals} can={can} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); done(); }} />}
     </>
   );

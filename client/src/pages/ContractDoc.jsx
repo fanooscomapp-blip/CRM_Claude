@@ -1,0 +1,69 @@
+import { tl } from '../lib/i18n.js';
+import { optsOf } from '../lib/quoteTemplate.js';
+import { contractValues, BLANK } from '../lib/contractTemplate.js';
+import { Page, footOf } from './QuoteDoc.jsx';
+
+const TOKEN = /(\{\{\s*[a-z_]+\s*\}\})/;
+// A line of the company's wording with its placeholders filled. A value that is missing prints as a dotted gap to
+// fill in by hand, so an unfinished contract never reads as if a detail were simply absent.
+function Line({ text, values }) {
+  return text.split(TOKEN).map((part, i) => {
+    const m = /^\{\{\s*([a-z_]+)\s*\}\}$/.exec(part);
+    if (!m) return part;
+    if (!(m[1] in values)) return part;
+    return values[m[1]] ? <bdi key={i} className="cd-val">{values[m[1]]}</bdi> : <span key={i} className="cd-gap">{BLANK}</span>;
+  });
+}
+// Text as paragraphs. The two block placeholders (payment plan, bank details) open into their own lines first.
+function Body({ text, values }) {
+  const open = (text || '').replace(/\{\{\s*(payments|bank)\s*\}\}/g, (m, k) => values[k] || BLANK);
+  return open.split('\n').filter((l) => l.trim()).map((l, i) => {
+    const item = /^\s*-\s+/.test(l);
+    return <p key={i} className={item ? 'cd-item' : /^\s*\d+[.)]\s/.test(l) ? 'cd-num' : undefined}><Line text={item ? l.replace(/^\s*-\s+/, '') : l} values={values} /></p>;
+  });
+}
+
+// The contract as it prints: heading, opening, numbered clauses, then a place for both sides to sign.
+export default function ContractDoc({ doc, template }) {
+  const lang = template.lang === 'en' ? 'en' : 'ar';
+  const T = tl(lang);
+  const values = contractValues(doc, template, lang);
+  const look = doc.look || {};
+  const company = { ...doc.company, name: values.company_name, address: values.company_address };
+  const foot = footOf(company, optsOf({ opts: look.opts || undefined }), lang, T);
+  const clauses = (template.clauses || []).filter((c) => c.title || c.text);
+  const side = (label, name, who) => (
+    <div className="cd-sign">
+      <strong>{label}</strong>
+      <p><bdi>{name || BLANK}</bdi></p>
+      <p>{T('cd.name')}: <bdi>{who || BLANK}</bdi></p>
+      <p>{T('cd.date')}: <span className="cd-gap">{BLANK}</span></p>
+      <p>{T('cd.signature')}: <span className="cd-gap">{BLANK}</span></p>
+    </div>
+  );
+  return (
+    <div className="quote-doc contract-doc" dir={lang === 'ar' ? 'rtl' : 'ltr'} lang={lang} style={{ '--doc-accent': look.accent || '#0E3A45' }}>
+      <section className="doc-section">
+        <Page foot={foot}>
+          <header className="cd-head">
+            {look.logo && <img className="doc-logo" src={look.logo} alt="" />}
+            <h1>{template.title || T('cd.title')}</h1>
+            {template.subtitle && <p className="cd-sub">{template.subtitle}</p>}
+          </header>
+          <div className="cd-intro"><Body text={template.intro} values={values} /></div>
+          {clauses.map((c, i) => (
+            <section key={i} className="cd-clause">
+              <h2>{i + 1}. {c.title}</h2>
+              <Body text={c.text} values={values} />
+            </section>
+          ))}
+          <div className="cd-signs">
+            {side(T('cd.first'), values.company_name, values.company_signatory)}
+            {side(T('cd.second'), values.client_name, values.client_signatory)}
+          </div>
+        </Page>
+      </section>
+      {foot && <div className="doc-pagefoot fixed">{foot}</div>}
+    </div>
+  );
+}

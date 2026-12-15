@@ -4,6 +4,7 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
 import { fillDues } from '../lib/contracts.js';
 import { VISIBLE } from './customers.js';
+import { getCompany } from './quotes.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -22,6 +23,8 @@ const fields = {
   billing_amount: money.nullish(),
   first_due: day,
   notes: z.string().trim().max(2000).nullish(),
+  // For the printed contract: when and where it is signed, and the quote it refers to.
+  sign_date: day, sign_place: z.string().trim().max(120).nullish(), quote_id: uuid.nullish(),
 };
 // Instalments set by hand (billing_cycle 'custom'): the whole list is sent; rows with an id are existing ones.
 const schedule = z.array(z.object({
@@ -42,6 +45,7 @@ async function syncSchedule(q, tenantId, contractId, rows) {
 }
 const C_COLS = `c.id, c.customer_id, c.lead_id, c.title, c.value::float AS value, ${d('c.start_date')} AS start_date, ${d('c.end_date')} AS end_date,
   ${d('c.warranty_until')} AS warranty_until, c.status, c.billing_cycle, c.billing_amount::float AS billing_amount, ${d('c.first_due')} AS first_due, c.notes, c.created_at,
+  ${d('c.sign_date')} AS sign_date, c.sign_place, c.quote_id,
   CASE WHEN c.warranty_until IS NULL THEN 'none' WHEN c.warranty_until >= CURRENT_DATE THEN 'active' ELSE 'expired' END AS warranty`;
 const D_COLS = `d.id, d.contract_id, ${d('d.due_date')} AS due_date, d.amount::float AS amount, d.note, d.manual, d.voided, ${d('d.paid_at')} AS paid_at, d.paid_note,
   CASE WHEN d.voided THEN 'void' WHEN d.paid_at IS NOT NULL THEN 'paid' WHEN d.due_date < CURRENT_DATE THEN 'overdue' WHEN d.due_date = CURRENT_DATE THEN 'today' ELSE 'upcoming' END AS state`;
@@ -77,14 +81,14 @@ router.post('/customers/:id/contracts', requirePermission('leads.edit'), async (
   const row = await req.db(async (q) => {
     await seenCustomer(q, req, id);
     const made = (await q(
-      `INSERT INTO contracts (tenant_id, customer_id, lead_id, title, value, start_date, end_date, warranty_until, status, billing_cycle, billing_amount, first_due, notes, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+      `INSERT INTO contracts (tenant_id, customer_id, lead_id, title, value, start_date, end_date, warranty_until, status, billing_cycle, billing_amount, first_due, notes, created_by, sign_date, sign_place, quote_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
       [req.user.tenant_id, id, b.lead_id || null, b.title, b.value ?? 0, b.start_date || null, b.end_date || null, b.warranty_until || null, b.status || 'active',
-        b.billing_cycle || 'none', b.billing_amount ?? null, b.first_due || null, b.notes || null, req.user.id])).rows[0];
+        b.billing_cycle || 'none', b.billing_amount ?? null, b.first_due || null, b.notes || null, req.user.id, b.sign_date || null, b.sign_place || null, b.quote_id || null])).rows[0];
     await fillDues(q, made.id);
     if (b.billing_cycle === 'custom' && rows) await syncSchedule(q, req.user.tenant_id, made.id, rows.map(({ id: _old, ...r }) => r));
     return made;
-  }).catch((err) => { if (err.code === '23503') throw new HttpError(400, 'Unknown deal'); throw err; });
+  }).catch((err) => { if (err.code === '23503') throw new HttpError(400, 'Unknown deal or quote'); throw err; });
   res.status(201).json(row);
 });
 
@@ -113,6 +117,71 @@ router.patch('/contracts/:id', requirePermission('leads.edit'), async (req, res)
     if (next.billing_cycle === 'custom' && rows) await syncSchedule(q, req.user.tenant_id, id, rows);
   }).catch((err) => { if (err.code === '23503') throw new HttpError(400, 'Unknown deal'); throw err; });
   res.json({ id });
+});
+
+// ---- The contract as a document ----
+// The company's own wording: a title, an opening paragraph and numbered clauses, in one language. Plain text with
+// {placeholders} that are filled from the contract, the customer and the company when it is printed.
+const clause = z.object({ title: z.string().trim().max(160).default(''), text: z.string().trim().max(8000).default('') });
+const templateSchema = z.object({
+  lang: z.enum(['ar', 'en']).default('ar'),
+  title: z.string().trim().max(200).default(''), subtitle: z.string().trim().max(200).default(''),
+  place: z.string().trim().max(120).default(''),
+  intro: z.string().trim().max(6000).default(''),
+  clauses: z.array(clause).max(60).default([]),
+  bank: z.string().trim().max(1500).default(''),
+});
+const getContractTemplate = async (q) => (await q("SELECT value FROM tenant_settings WHERE key = 'contract_template'")).rows[0]?.value || null;
+
+// Null until the company saves its own; the screen then starts from the built-in wording.
+router.get('/settings/contract-template', async (req, res) => res.json(await req.db(getContractTemplate)));
+
+router.put('/settings/contract-template', requirePermission('settings.manage'), async (req, res) => {
+  const b = templateSchema.parse(req.body);
+  await req.db((q) => q(
+    `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'contract_template', $2)
+     ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(b)]));
+  res.json(b);
+});
+
+// Everything the printed contract is filled from, in one answer.
+router.get('/contracts/:id/doc', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.json(await req.db(async (q) => {
+    await contractOf(q, req, id);
+    const contract = (await q(`SELECT ${C_COLS} FROM contracts c WHERE c.id = $1`, [id])).rows[0];
+    const dues = (await q(`SELECT ${D_COLS} FROM contract_dues d WHERE d.contract_id = $1 AND NOT d.voided ORDER BY d.due_date`, [id])).rows;
+    const customer = (await q(
+      `SELECT cu.kind, COALESCE(co.name, pc.name) AS name, cu.cr_number, cu.tax_number, cu.signatory, COALESCE(NULLIF(cu.legal_address, ''), co.address) AS address
+         FROM customers cu LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id WHERE cu.id = $1`, [contract.customer_id])).rows[0];
+    // Who to talk to at the customer: the person on the contract's deal, else the first person on the account.
+    const contact = (await q(
+      `SELECT c.name, c.phone, c.email FROM contacts c JOIN customers cu ON cu.id = $1
+        WHERE c.id = cu.contact_id OR c.company_id = cu.company_id
+        ORDER BY (c.id = (SELECT l.contact_id FROM leads l WHERE l.id = $2)) DESC, c.created_at LIMIT 1`, [contract.customer_id, contract.lead_id])).rows[0] || null;
+    const quote = contract.quote_id ? (await q(
+      `SELECT qt.id, qt.seq, qt.ref, ${d('qt.issue_date')} AS issue_date, qt.total::float AS total, qt.currency FROM quotes qt WHERE qt.id = $1`, [contract.quote_id])).rows[0] || null : null;
+    const company = await getCompany(q);
+    const branding = (await q("SELECT value FROM tenant_settings WHERE key = 'quote_template'")).rows[0]?.value || {};
+    return {
+      contract, dues, customer: { ...customer, contact }, quote, template: await getContractTemplate(q),
+      company: { ...company, name: company.name || req.user.tenant_name },
+      look: { logo: branding.logo || null, accent: branding.accent || null, opts: branding.opts || null },
+    };
+  }));
+});
+
+// The quotes of a customer's deals, to pick the one a contract refers to.
+router.get('/customers/:id/quotes', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  res.json(await req.db(async (q) => {
+    await seenCustomer(q, req, id);
+    return (await q(
+      `SELECT qt.id, qt.seq, qt.ref, qt.status, ${d('qt.issue_date')} AS issue_date, qt.total::float AS total, qt.currency, qt.lead_id
+         FROM quotes qt JOIN leads l ON l.id = qt.lead_id JOIN contacts c ON c.id = l.contact_id JOIN customers cu ON cu.id = $1
+        WHERE (c.id = cu.contact_id OR c.company_id = cu.company_id) AND ($2::uuid[] IS NULL OR l.owner_id = ANY($2))
+        ORDER BY qt.created_at DESC LIMIT 100`, [id, scope(req)])).rows;
+  }));
 });
 
 router.delete('/contracts/:id', requirePermission('leads.delete'), async (req, res) => {

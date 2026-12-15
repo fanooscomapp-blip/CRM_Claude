@@ -8,6 +8,7 @@ import { startSignup, startWhatsAppSignup, signupRedirectUri, takeSignupReturn }
 import { signupReturnKind } from '../lib/facebook.js';
 import Icon from '../lib/icons.jsx';
 import QuoteSettings from './QuoteSettings.jsx';
+import ContractSettings from './ContractSettings.jsx';
 
 const TYPES = ['text', 'number', 'date', 'select', 'checkbox'];
 const splitOptions = (v) => v.split(/[,،]/).map((o) => o.trim()).filter(Boolean);
@@ -561,11 +562,14 @@ function CompanyCard() {
         <div className="row">
           <label>{t('co.name')}<input value={f.name} onChange={set('name')} /></label>
           <label>{t('q.taxNumber')}<input dir="ltr" value={f.tax_number} onChange={set('tax_number')} /></label>
+          <label>{t('co.cr')}<input dir="ltr" value={f.cr_number || ''} onChange={set('cr_number')} maxLength={60} /></label>
+          <label>{t('co.signatory')}<input value={f.signatory || ''} onChange={set('signatory')} maxLength={160} /></label>
         </div>
         <label>{t('co.address')}<input value={f.address} onChange={set('address')} /></label>
         <div className="row">
           <label>{t('co.nameEn')}<input dir="ltr" value={f.name_en || ''} onChange={set('name_en')} maxLength={160} /></label>
           <label>{t('co.addressEn')}<input dir="ltr" value={f.address_en || ''} onChange={set('address_en')} maxLength={300} /></label>
+          <label>{t('co.signatoryEn')}<input dir="ltr" value={f.signatory_en || ''} onChange={set('signatory_en')} maxLength={160} /></label>
         </div>
         <div className="row">
           <label>{t('lead.phone')}<input dir="ltr" value={f.phone} onChange={set('phone')} /></label>
@@ -607,6 +611,7 @@ export default function SettingsPage({ can, startTab }) {
     ['subscription', can('settings.manage')],
     ['company', can('settings.manage')],
     ['quoteTemplate', can('settings.manage')],
+    ['contractTemplate', can('settings.manage')],
     ['distribution', can('settings.manage')],
     ['fields', can('settings.manage')],
   ].filter(([, ok]) => ok).map(([k]) => k);
@@ -625,6 +630,7 @@ export default function SettingsPage({ can, startTab }) {
       {tab === 'distribution' && <DistributionCard can={can} />}
       {tab === 'company' && <><BrandingCard /><CompanyCard /></>}
       {tab === 'quoteTemplate' && <QuoteSettings />}
+      {tab === 'contractTemplate' && <ContractSettings />}
       {tab === 'fields' && (
       <section className="card">
         <h2>{t('set.fields')}</h2>
