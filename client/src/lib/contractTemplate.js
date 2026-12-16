@@ -7,7 +7,7 @@ export const VAR_GROUPS = [
   ['company', ['company_name', 'company_cr', 'company_tax', 'company_signatory', 'company_address', 'company_phone', 'company_email']],
   ['client', ['client_name', 'client_cr', 'client_tax', 'client_signatory', 'client_address', 'client_contact', 'client_contact_phone', 'client_contact_email']],
   ['contract', ['contract_title', 'sign_date', 'sign_place', 'start_date', 'end_date', 'value', 'value_words', 'quote_number', 'quote_date']],
-  ['blocks', ['payments', 'bank']],
+  ['blocks', ['payments', 'bank', 'contacts']],
 ];
 export const BLANK = '..............';
 
@@ -83,6 +83,11 @@ export function contractValues(doc, template, lang) {
     value: c.value > 0 ? `${fmtMoney(c.value)} ${cur}` : '', value_words: c.value > 0 ? amountInWords(c.value, currency, lang) : '',
     quote_number: quote ? quote.ref || `#${quote.seq}` : '', quote_date: fmtDate(quote?.issue_date, lang),
     payments: lines.join('\n'), bank: co.bank || template.bank || '',
+    // The contact table: one row per side. Kept as rows so the document can draw a real table.
+    contacts: [
+      { side: 'provider', name: co.contact_name || '', email: co.contact_email || co.email || '', phone: co.contact_phone || co.phone || '' },
+      { side: 'client', name: cu.contact?.name || '', email: cu.contact?.email || '', phone: cu.contact?.phone || '' },
+    ],
   };
 }
 

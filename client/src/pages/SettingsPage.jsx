@@ -571,6 +571,13 @@ function CompanyCard() {
           <label>{t('co.addressEn')}<input dir="ltr" value={f.address_en || ''} onChange={set('address_en')} maxLength={300} /></label>
           <label>{t('co.signatoryEn')}<input dir="ltr" value={f.signatory_en || ''} onChange={set('signatory_en')} maxLength={160} /></label>
         </div>
+        <div className="form-section">{t('co.contact')}</div>
+        <p className="muted cust-hint">{t('co.contactHelp')}</p>
+        <div className="row">
+          <label>{t('cust.liaisonName')}<input value={f.contact_name || ''} onChange={set('contact_name')} maxLength={160} /></label>
+          <label>{t('cust.liaisonPhone')}<input dir="ltr" value={f.contact_phone || ''} onChange={set('contact_phone')} maxLength={40} /></label>
+          <label>{t('cust.liaisonEmail')}<input dir="ltr" value={f.contact_email || ''} onChange={set('contact_email')} maxLength={200} /></label>
+        </div>
         <label>{t('co.bank')}<textarea rows="4" value={f.bank || ''} onChange={set('bank')} maxLength={1500} placeholder={t('cs.bankEx')} /><small className="muted">{t('co.bankHelp')}</small></label>
         <div className="row">
           <label>{t('lead.phone')}<input dir="ltr" value={f.phone} onChange={set('phone')} /></label>

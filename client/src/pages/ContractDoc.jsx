@@ -10,14 +10,26 @@ function Line({ text, values }) {
   return text.split(TOKEN).map((part, i) => {
     const m = /^\{\{\s*([a-z_]+)\s*\}\}$/.exec(part);
     if (!m) return part;
-    if (!(m[1] in values)) return part;
+    if (!(m[1] in values) || typeof values[m[1]] !== 'string') return part;
     return values[m[1]] ? <bdi key={i} className="cd-val">{values[m[1]]}</bdi> : <span key={i} className="cd-gap">{BLANK}</span>;
   });
 }
+// Who to talk to on each side, as a table. Empty cells stay dotted so they can be filled in by hand.
+function Contacts({ rows, T }) {
+  const cell = (v, ltr) => (v ? <bdi dir={ltr ? 'ltr' : undefined}>{v}</bdi> : <span className="cd-gap">{BLANK}</span>);
+  return (
+    <table className="cd-contacts">
+      <thead><tr><th>{T('cd.ct.side')}</th><th>{T('cd.name')}</th><th>{T('cd.ct.email')}</th><th>{T('cd.ct.phone')}</th></tr></thead>
+      <tbody>{rows.map((r) => <tr key={r.side}><th scope="row">{T(`cd.ct.${r.side}`)}</th><td>{cell(r.name)}</td><td>{cell(r.email, true)}</td><td>{cell(r.phone, true)}</td></tr>)}</tbody>
+    </table>
+  );
+}
 // Text as paragraphs. The two block placeholders (payment plan, bank details) open into their own lines first.
-function Body({ text, values }) {
-  const open = (text || '').replace(/\{\{\s*(payments|bank)\s*\}\}/g, (m, k) => values[k] || BLANK);
+function Body({ text, values, T }) {
+  // The contact table needs a line of its own: wherever it was written, it is moved onto one.
+  const open = (text || '').replace(/\{\{\s*(payments|bank)\s*\}\}/g, (m, k) => values[k] || BLANK).replace(/\s*\{\{\s*contacts\s*\}\}\s*/g, '\n{{contacts}}\n');
   return open.split('\n').filter((l) => l.trim()).map((l, i) => {
+    if (l.trim() === '{{contacts}}') return <Contacts key={i} rows={values.contacts} T={T} />;
     const item = /^\s*-\s+/.test(l);
     return <p key={i} className={item ? 'cd-item' : /^\s*\d+[.)]\s/.test(l) ? 'cd-num' : undefined}><Line text={item ? l.replace(/^\s*-\s+/, '') : l} values={values} /></p>;
   });
@@ -50,11 +62,11 @@ export default function ContractDoc({ doc, template }) {
             <h1>{template.title || T('cd.title')}</h1>
             {template.subtitle && <p className="cd-sub">{template.subtitle}</p>}
           </header>
-          <div className="cd-intro"><Body text={template.intro} values={values} /></div>
+          <div className="cd-intro"><Body text={template.intro} values={values} T={T} /></div>
           {clauses.map((c, i) => (
             <section key={i} className="cd-clause">
               <h2>{i + 1}. {c.title}</h2>
-              <Body text={c.text} values={values} />
+              <Body text={c.text} values={values} T={T} />
             </section>
           ))}
           <div className="cd-signs">
