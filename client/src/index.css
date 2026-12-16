@@ -960,3 +960,5 @@ a.button { display:inline-block; border:1px solid var(--line); background:var(--
 @media print { .cd-signs { grid-template-columns:1fr 1fr; gap:28px; } }
 
 .cust-hint { margin:-4px 0 8px; font-size:12.5px; }
+
+.cs-banknote { margin:12px 0 0; font-size:13px; }

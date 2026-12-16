@@ -114,9 +114,8 @@ export default function ContractSettings() {
         </ol>
         <button type="button" onClick={() => { set('clauses', [...f.clauses, { title: '', text: '' }]); setOpen(f.clauses.length); }} disabled={f.clauses.length >= 60}>{t('cs.addClause')}</button>
 
-        <div className="card cs-card" dir={dir}>
-          <label>{t('cs.bank')}<textarea rows="5" value={f.bank} onChange={(e) => set('bank', e.target.value)} onFocus={remember('bank')} onSelect={remember('bank')} maxLength={1500} placeholder={t('cs.bankEx')} /><small className="muted">{t('cs.bankHelp')}</small></label>
-        </div>
+        {/* Bank details moved to the company's own details; a template that still carries its own keeps it until the company fills that. */}
+        <p className="muted cs-banknote">{company?.bank ? t('cs.bankFromCompany') : f.bank ? t('cs.bankOld') : t('cs.bankMissing')}</p>
 
         <div className="cs-tools">
           <button type="button" className="link" onClick={exportFile}>{t('cs.export')}</button>

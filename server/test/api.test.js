@@ -2080,8 +2080,8 @@ test('materials library: upload within the company quota, send by link or email,
 test('contract document: legal details of both sides, signing details, the company template, and one answer to print from', async () => {
   const boss = await signup('cdoc');
   // the company's own legal details sit with its other details
-  const co = (await api('PUT', '/api/settings/company', { token: boss, body: { name: 'بريدج', address: 'القاهرة', tax_number: '769', cr_number: '273741', signatory: 'أبانوب', currency: 'EGP' } })).body;
-  assert.deepEqual([co.cr_number, co.signatory, co.signatory_en], ['273741', 'أبانوب', '']);
+  const co = (await api('PUT', '/api/settings/company', { token: boss, body: { name: 'بريدج', address: 'القاهرة', tax_number: '769', cr_number: '273741', signatory: 'أبانوب', currency: 'EGP', bank: 'QNB\nIBAN EG00' } })).body;
+  assert.deepEqual([co.cr_number, co.signatory, co.signatory_en, co.bank], ['273741', 'أبانوب', '', 'QNB\nIBAN EG00']);
   assert.equal((await api('GET', '/api/settings/contract-template', { token: boss })).body, null);
   assert.equal((await api('PUT', '/api/settings/contract-template', { token: boss, body: { lang: 'fr' } })).status, 400);
   const tpl = (await api('PUT', '/api/settings/contract-template', { token: boss, body: { lang: 'ar', title: 'عقد خدمات', place: 'القاهرة', intro: 'بين {company} و {client}', clauses: [{ title: 'المدة', text: 'من {start_date} إلى {end_date}' }], bank: 'QNB' } })).body;
@@ -2108,7 +2108,7 @@ test('contract document: legal details of both sides, signing details, the compa
   const doc = (await api('GET', `/api/contracts/${made.id}/doc`, { token: boss })).body;
   assert.deepEqual([doc.contract.sign_date, doc.contract.sign_place, doc.contract.value, doc.dues.map((x) => x.amount)], ['2026-12-15', 'القاهرة', 13930, [6965, 6965]]);
   assert.deepEqual([doc.customer.name, doc.customer.cr_number, doc.customer.signatory, doc.customer.address], ['Trade Mark', '256614', 'محمد رؤوف', '55 شارع مصدق']);
-  assert.deepEqual([doc.company.name, doc.company.cr_number, doc.company.signatory, doc.quote.seq, doc.quote.total, doc.template.title], ['بريدج', '273741', 'أبانوب', quote.seq, 13930, 'عقد خدمات']);
+  assert.deepEqual([doc.company.name, doc.company.cr_number, doc.company.signatory, doc.quote.seq, doc.quote.total, doc.template.title, doc.company.bank], ['بريدج', '273741', 'أبانوب', quote.seq, 13930, 'عقد خدمات', 'QNB\nIBAN EG00']);
   // who to talk to: the person on the deal until the account names someone
   assert.deepEqual([doc.customer.contact.name, doc.customer.contact.phone], ['Mr Raouf', '+201000007001']);
   await api('PATCH', `/api/customers/${cust.id}`, { token: boss, body: { liaison_name: 'Mahmoud', liaison_email: 'm@trade.test' } });

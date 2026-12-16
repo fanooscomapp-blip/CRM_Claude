@@ -571,6 +571,7 @@ function CompanyCard() {
           <label>{t('co.addressEn')}<input dir="ltr" value={f.address_en || ''} onChange={set('address_en')} maxLength={300} /></label>
           <label>{t('co.signatoryEn')}<input dir="ltr" value={f.signatory_en || ''} onChange={set('signatory_en')} maxLength={160} /></label>
         </div>
+        <label>{t('co.bank')}<textarea rows="4" value={f.bank || ''} onChange={set('bank')} maxLength={1500} placeholder={t('cs.bankEx')} /><small className="muted">{t('co.bankHelp')}</small></label>
         <div className="row">
           <label>{t('lead.phone')}<input dir="ltr" value={f.phone} onChange={set('phone')} /></label>
           <label>{t('lead.email')}<input dir="ltr" value={f.email} onChange={set('email')} /></label>

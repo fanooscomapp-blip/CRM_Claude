@@ -1,17 +1,17 @@
 // Quote template helpers shared by the settings editor, the preview and the printed quote.
 
 // Placeholders a company can drop into its text; they are filled from the quote when it is shown.
-export const VARS = ['client_name', 'client_company', 'client_phone', 'company_name', 'company_phone', 'company_email', 'company_address',
+export const VARS = ['client_name', 'client_company', 'client_phone', 'company_name', 'company_phone', 'company_email', 'company_address', 'company_bank',
   'quote_number', 'issue_date', 'valid_until', 'subtotal', 'discount', 'tax', 'total', 'currency', 'prepared_by'];
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // Values are escaped, so nothing a customer or agent typed can turn into markup, and isolated so dates and amounts
 // keep their own direction inside Arabic text. Unknown placeholders stay visible.
-export const fillVars = (html, values) => (html || '').replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (m, k) => (k in values ? `<bdi>${esc(values[k])}</bdi>` : m));
+export const fillVars = (html, values) => (html || '').replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (m, k) => (k in values ? `<bdi>${esc(values[k]).replace(/\n/g, '<br>')}</bdi>` : m));
 
 export const quoteValues = (q, company, totals, money, template) => ({
   client_name: q.contact_name || '', client_company: q.company_name || q.contact_name || '', client_phone: q.contact_phone || '',
-  company_name: company.name || '', company_phone: company.phone || '', company_email: company.email || '', company_address: company.address || '',
+  company_name: company.name || '', company_phone: company.phone || '', company_email: company.email || '', company_address: company.address || '', company_bank: company.bank || '',
   quote_number: quoteNo(q.seq, template, { ref: q.ref, code: q.created_by_code, year: q.issue_date?.slice(0, 4) }), issue_date: q.issue_date || '', valid_until: q.valid_until || '',
   subtotal: `${money(totals.subtotal)} ${q.currency}`, discount: `${money(totals.discount)} ${q.currency}`, tax: `${money(totals.tax)} ${q.currency}`,
   total: `${money(totals.total)} ${q.currency}`, currency: q.currency || '', prepared_by: q.created_by_name || '',

@@ -82,7 +82,7 @@ export function contractValues(doc, template, lang) {
     start_date: fmtDate(c.start_date, lang), end_date: fmtDate(c.end_date, lang),
     value: c.value > 0 ? `${fmtMoney(c.value)} ${cur}` : '', value_words: c.value > 0 ? amountInWords(c.value, currency, lang) : '',
     quote_number: quote ? quote.ref || `#${quote.seq}` : '', quote_date: fmtDate(quote?.issue_date, lang),
-    payments: lines.join('\n'), bank: template.bank || '',
+    payments: lines.join('\n'), bank: co.bank || template.bank || '',
   };
 }
 
