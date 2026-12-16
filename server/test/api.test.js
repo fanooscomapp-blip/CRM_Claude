@@ -2109,6 +2109,10 @@ test('contract document: legal details of both sides, signing details, the compa
   assert.deepEqual([doc.contract.sign_date, doc.contract.sign_place, doc.contract.value, doc.dues.map((x) => x.amount)], ['2026-12-15', 'القاهرة', 13930, [6965, 6965]]);
   assert.deepEqual([doc.customer.name, doc.customer.cr_number, doc.customer.signatory, doc.customer.address], ['Trade Mark', '256614', 'محمد رؤوف', '55 شارع مصدق']);
   assert.deepEqual([doc.company.name, doc.company.cr_number, doc.company.signatory, doc.quote.seq, doc.quote.total, doc.template.title], ['بريدج', '273741', 'أبانوب', quote.seq, 13930, 'عقد خدمات']);
+  // who to talk to: the person on the deal until the account names someone
+  assert.deepEqual([doc.customer.contact.name, doc.customer.contact.phone], ['Mr Raouf', '+201000007001']);
+  await api('PATCH', `/api/customers/${cust.id}`, { token: boss, body: { liaison_name: 'Mahmoud', liaison_email: 'm@trade.test' } });
+  assert.deepEqual((await api('GET', `/api/contracts/${made.id}/doc`, { token: boss })).body.customer.contact, { name: 'Mahmoud', phone: null, email: 'm@trade.test' });
   assert.equal((await api('PATCH', `/api/contracts/${made.id}`, { token: boss, body: { sign_place: 'الجيزة', quote_id: null } })).status, 200);
   const again = (await api('GET', `/api/contracts/${made.id}/doc`, { token: boss })).body;
   assert.deepEqual([again.contract.sign_place, again.quote], ['الجيزة', null]);

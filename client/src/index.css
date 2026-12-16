@@ -958,3 +958,5 @@ a.button { display:inline-block; border:1px solid var(--line); background:var(--
 .cs-tools { display:flex; gap:16px; flex-wrap:wrap; margin:14px 0 4px; }
 @media (max-width:860px) { .cd-signs { grid-template-columns:1fr; gap:12px; } .cs-vars { position:static; } .cs-clause-head { flex-wrap:wrap; } .cs-clause-head input { flex:1 1 100%; order:-1; } }
 @media print { .cd-signs { grid-template-columns:1fr 1fr; gap:28px; } }
+
+.cust-hint { margin:-4px 0 8px; font-size:12.5px; }

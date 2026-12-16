@@ -47,7 +47,7 @@ router.get('/customers/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
   const data = await req.db(async (q) => {
     const cu = (await q(
-      `SELECT ${COLS}, cu.notes, co.website, co.address, cu.cr_number, cu.tax_number, cu.signatory, cu.legal_address FROM ${BASE} WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
+      `SELECT ${COLS}, cu.notes, co.website, co.address, cu.cr_number, cu.tax_number, cu.signatory, cu.legal_address, cu.liaison_name, cu.liaison_phone, cu.liaison_email FROM ${BASE} WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
     if (!cu) throw notFound();
     const mine = `(c.id = $2 OR c.company_id = $3)`;
     const args = [scope(req), cu.contact_id, cu.company_id];
@@ -76,11 +76,12 @@ router.post('/customers', requirePermission('leads.edit'), async (req, res) => {
 
 router.patch('/customers/:id', requirePermission('leads.edit'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const legal = ['cr_number', 'tax_number', 'signatory', 'legal_address']; // what a contract prints about the customer
+  const legal = ['cr_number', 'tax_number', 'signatory', 'legal_address', 'liaison_name', 'liaison_phone', 'liaison_email']; // what a contract prints about the customer
   const body = z.object({
     notes: z.string().trim().max(4000).nullish(), owner_id: uuid.nullish(),
     cr_number: z.string().trim().max(60).nullish(), tax_number: z.string().trim().max(60).nullish(),
     signatory: z.string().trim().max(160).nullish(), legal_address: z.string().trim().max(300).nullish(),
+    liaison_name: z.string().trim().max(160).nullish(), liaison_phone: z.string().trim().max(40).nullish(), liaison_email: z.string().trim().max(200).nullish(),
   }).parse(req.body);
   if (body.owner_id !== undefined && !req.can('leads.assign')) throw new HttpError(403, 'Forbidden');
   req.assertAssignable(body.owner_id);

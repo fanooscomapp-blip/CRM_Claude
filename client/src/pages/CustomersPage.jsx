@@ -63,13 +63,13 @@ function Files({ customerId, editable }) {
 function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onChanged }) {
   const [cu, setCu] = useState(null);
   const [notes, setNotes] = useState('');
-  const [legal, setLegal] = useState({ cr_number: '', tax_number: '', signatory: '', legal_address: '' }); // what a contract prints about them
+  const [legal, setLegal] = useState({ cr_number: '', tax_number: '', signatory: '', legal_address: '', liaison_name: '', liaison_phone: '', liaison_email: '' }); // what a contract prints about them
   const [ownerId, setOwnerId] = useState('');
   const [dealEditing, setDealEditing] = useState(null);
   const [picking, setPicking] = useState(false); // choosing which person the new deal is for
   const [side, setSide] = useState('contracts');
   const [error, setError] = useState('');
-  const load = useCallback(() => api(`/customers/${id}`).then((c) => { setCu(c); setNotes(c.notes || ''); setOwnerId(c.owner_id || ''); setLegal({ cr_number: c.cr_number || '', tax_number: c.tax_number || '', signatory: c.signatory || '', legal_address: c.legal_address || c.address || '' }); }).catch((e) => setError(e.message)), [id]);
+  const load = useCallback(() => api(`/customers/${id}`).then((c) => { setCu(c); setNotes(c.notes || ''); setOwnerId(c.owner_id || ''); setLegal({ cr_number: c.cr_number || '', tax_number: c.tax_number || '', signatory: c.signatory || '', legal_address: c.legal_address || c.address || '', liaison_name: c.liaison_name || '', liaison_phone: c.liaison_phone || '', liaison_email: c.liaison_email || '' }); }).catch((e) => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
 
   const save = async (e) => {
@@ -133,6 +133,13 @@ function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onC
               </div>
               <label>{t('cust.signatory')}<input value={legal.signatory} onChange={(e) => setLegal({ ...legal, signatory: e.target.value })} maxLength={160} disabled={!editable} /></label>
               <label>{t('cust.legalAddress')}<input value={legal.legal_address} onChange={(e) => setLegal({ ...legal, legal_address: e.target.value })} maxLength={300} disabled={!editable} /></label>
+              <div className="form-section">{t('cust.liaison')}</div>
+              <p className="muted cust-hint">{t('cust.liaisonHelp')}</p>
+              <label>{t('cust.liaisonName')}<input value={legal.liaison_name} onChange={(e) => setLegal({ ...legal, liaison_name: e.target.value })} maxLength={160} disabled={!editable} /></label>
+              <div className="row">
+                <label>{t('cust.liaisonPhone')}<input dir="ltr" value={legal.liaison_phone} onChange={(e) => setLegal({ ...legal, liaison_phone: e.target.value })} maxLength={40} disabled={!editable} /></label>
+                <label>{t('cust.liaisonEmail')}<input dir="ltr" type="email" value={legal.liaison_email} onChange={(e) => setLegal({ ...legal, liaison_email: e.target.value })} maxLength={200} disabled={!editable} /></label>
+              </div>
               <label>{t('con.notes')}<textarea rows="3" value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
             </fieldset>
             {error && <div className="error">{error}</div>}

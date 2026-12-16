@@ -152,19 +152,23 @@ router.get('/contracts/:id/doc', async (req, res) => {
     const contract = (await q(`SELECT ${C_COLS} FROM contracts c WHERE c.id = $1`, [id])).rows[0];
     const dues = (await q(`SELECT ${D_COLS} FROM contract_dues d WHERE d.contract_id = $1 AND NOT d.voided ORDER BY d.due_date`, [id])).rows;
     const customer = (await q(
-      `SELECT cu.kind, COALESCE(co.name, pc.name) AS name, cu.cr_number, cu.tax_number, cu.signatory, COALESCE(NULLIF(cu.legal_address, ''), co.address) AS address
+      `SELECT cu.kind, COALESCE(co.name, pc.name) AS name, cu.cr_number, cu.tax_number, cu.signatory, COALESCE(NULLIF(cu.legal_address, ''), co.address) AS address,
+              cu.liaison_name, cu.liaison_phone, cu.liaison_email
          FROM customers cu LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id WHERE cu.id = $1`, [contract.customer_id])).rows[0];
     // Who to talk to at the customer: the person on the contract's deal, else the first person on the account.
     const contact = (await q(
       `SELECT c.name, c.phone, c.email FROM contacts c JOIN customers cu ON cu.id = $1
         WHERE c.id = cu.contact_id OR c.company_id = cu.company_id
         ORDER BY (c.id = (SELECT l.contact_id FROM leads l WHERE l.id = $2)) DESC, c.created_at LIMIT 1`, [contract.customer_id, contract.lead_id])).rows[0] || null;
+    // What the account says wins; the person on the deal only fills what was left empty.
+    const liaison = customer.liaison_name || customer.liaison_phone || customer.liaison_email
+      ? { name: customer.liaison_name, phone: customer.liaison_phone, email: customer.liaison_email } : contact;
     const quote = contract.quote_id ? (await q(
       `SELECT qt.id, qt.seq, qt.ref, ${d('qt.issue_date')} AS issue_date, qt.total::float AS total, qt.currency FROM quotes qt WHERE qt.id = $1`, [contract.quote_id])).rows[0] || null : null;
     const company = await getCompany(q);
     const branding = (await q("SELECT value FROM tenant_settings WHERE key = 'quote_template'")).rows[0]?.value || {};
     return {
-      contract, dues, customer: { ...customer, contact }, quote, template: await getContractTemplate(q),
+      contract, dues, customer: { ...customer, contact: liaison }, quote, template: await getContractTemplate(q),
       company: { ...company, name: company.name || req.user.tenant_name },
       look: { logo: branding.logo || null, accent: branding.accent || null, opts: branding.opts || null },
     };
