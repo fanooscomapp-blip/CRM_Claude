@@ -42,7 +42,7 @@ export default function ContractDoc({ doc, template }) {
   const values = contractValues(doc, template, lang);
   const look = doc.look || {};
   const company = { ...doc.company, name: values.company_name, address: values.company_address };
-  const foot = footOf(company, optsOf({ opts: look.opts || undefined }), lang, T);
+  const foot = template.footer === false ? null : footOf(company, optsOf({ opts: look.opts || undefined }), lang, T);
   const clauses = (template.clauses || []).filter((c) => c.title || c.text);
   const side = (label, name, who) => (
     <div className="cd-sign">
@@ -54,11 +54,11 @@ export default function ContractDoc({ doc, template }) {
     </div>
   );
   return (
-    <div className="quote-doc contract-doc" dir={lang === 'ar' ? 'rtl' : 'ltr'} lang={lang} style={{ '--doc-accent': look.accent || '#0E3A45' }}>
+    <div className={template.divider ? 'quote-doc contract-doc cd-lined' : 'quote-doc contract-doc'} dir={lang === 'ar' ? 'rtl' : 'ltr'} lang={lang} style={{ '--doc-accent': look.accent || '#0E3A45' }}>
       <section className="doc-section">
         <Page foot={foot}>
           <header className="cd-head">
-            {look.logo && <img className="doc-logo" src={look.logo} alt="" />}
+            {look.logo && template.logo !== false && <img className="doc-logo" src={look.logo} alt="" />}
             <h1>{template.title || T('cd.title')}</h1>
             {template.subtitle && <p className="cd-sub">{template.subtitle}</p>}
           </header>

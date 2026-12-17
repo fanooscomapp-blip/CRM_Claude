@@ -972,3 +972,8 @@ a.button { display:inline-block; border:1px solid var(--line); background:var(--
 .cust-people-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
 .cust-person-contact { display:flex; gap:10px; flex-wrap:wrap; } .cust-person-end button { padding:4px 10px; font-size:13px; }
 .cust-person-edit { background:var(--canvas); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:6px 0 10px; } .cust-person-edit .actions { margin-top:4px; }
+
+.cd-lined .cd-clause { border-top:1px solid #cfd8da; padding-top:10px; margin-top:14px; }
+.ap-bar.slim { margin:0; border-radius:0; border-inline:0; padding:8px 12px; font-size:13px; } .ap-bar.slim button { padding:4px 10px; font-size:13px; }
+.cap-waiting { padding:12px 14px; margin-bottom:12px; border-inline-start:4px solid var(--warn, #D99A1C); } .cap-waiting > strong { display:block; margin-bottom:6px; }
+.cs-card .cs-h { margin:0 0 8px; } .cs-card .check { margin-bottom:6px; }

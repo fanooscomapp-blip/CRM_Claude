@@ -10,6 +10,8 @@ export default function ContractSettings() {
   const [saved, setSaved] = useState('');
   const [company, setCompany] = useState(null);
   const [look, setLook] = useState({});
+  const [rule, setRule] = useState({ mode: 'off', total_over: '' });   // when a contract needs a manager's approval
+  const [savedRule, setSavedRule] = useState('');
   const [open, setOpen] = useState(null);
   const [msg, setMsg] = useState(null);
   const [peek, setPeek] = useState(false);
@@ -17,14 +19,16 @@ export default function ContractSettings() {
   const fileRef = useRef(null);
 
   useEffect(() => {
-    Promise.all([api('/settings/contract-template'), api('/settings/company'), api('/settings/quote-template')]).then(([tpl, co, qt]) => {
+    Promise.all([api('/settings/contract-template'), api('/settings/company'), api('/settings/quote-template'), api('/settings/contract-approvals')]).then(([tpl, co, qt, ar]) => {
+      const r = { mode: ar.mode, total_over: ar.total_over ?? '' }; setRule(r); setSavedRule(JSON.stringify(r));
       const v = contractTemplateOf(tpl); setF(v); setSaved(tpl ? JSON.stringify(v) : ''); setCompany(co); setLook({ logo: qt.logo, accent: qt.accent, opts: qt.opts });
     }).catch((e) => setMsg({ text: e.message }));
   }, []);
   const doc = useMemo(() => (f && company ? <ContractDoc doc={{ ...sampleDoc(company, f.lang), look }} template={f} /> : null), [f, company, look]);
   if (!f) return msg ? <div className="error">{msg.text}</div> : <p className="muted">{t('app.loading')}</p>;
 
-  const dirty = JSON.stringify(f) !== saved;
+  const ruleDirty = JSON.stringify(rule) !== savedRule;
+  const dirty = JSON.stringify(f) !== saved || ruleDirty;
   const set = (k, v) => { setF({ ...f, [k]: v }); setMsg(null); };
   const setClause = (i, patch) => set('clauses', f.clauses.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const move = (i, by) => { const list = [...f.clauses]; const [x] = list.splice(i, 1); list.splice(i + by, 0, x); set('clauses', list); setOpen(i + by); };
@@ -40,7 +44,14 @@ export default function ContractSettings() {
     if (el && el.isConnected) requestAnimationFrame(() => { el.focus(); el.setSelectionRange(at + token.length, at + token.length); });
   };
   const save = async () => {
-    try { const v = contractTemplateOf(await api('/settings/contract-template', { method: 'PUT', body: f })); setF(v); setSaved(JSON.stringify(v)); setMsg({ ok: true, text: t('common.saved') }); } catch (err) { setMsg({ text: err.message }); }
+    try {
+      if (ruleDirty) {
+        if (rule.mode === 'rules' && rule.total_over === '') { setMsg({ text: t('cap.needValue') }); return; }
+        await api('/settings/contract-approvals', { method: 'PUT', body: { mode: rule.mode, total_over: rule.mode === 'rules' ? Number(rule.total_over) : null } });
+        setSavedRule(JSON.stringify(rule));
+      }
+      const v = contractTemplateOf(await api('/settings/contract-template', { method: 'PUT', body: f })); setF(v); setSaved(JSON.stringify(v)); setMsg({ ok: true, text: t('common.saved') });
+    } catch (err) { setMsg({ text: err.message }); }
   };
   const setLang = (lang) => {
     if (lang === f.lang) return;
@@ -116,6 +127,24 @@ export default function ContractSettings() {
 
         {/* Bank details moved to the company's own details; a template that still carries its own keeps it until the company fills that. */}
         <p className="muted cs-banknote">{company?.bank ? t('cs.bankFromCompany') : f.bank ? t('cs.bankOld') : t('cs.bankMissing')}</p>
+
+        <div className="card cs-card">
+          <h3 className="cs-h">{t('cs.look')}</h3>
+          <label className="check"><input type="checkbox" checked={f.logo !== false} onChange={(e) => set('logo', e.target.checked)} /><span>{t('cs.showLogo')}</span></label>
+          <label className="check"><input type="checkbox" checked={f.footer !== false} onChange={(e) => set('footer', e.target.checked)} /><span>{t('cs.showFooter')}<small className="muted">{t('cs.footerHelp')}</small></span></label>
+          <label className="check"><input type="checkbox" checked={Boolean(f.divider)} onChange={(e) => set('divider', e.target.checked)} /><span>{t('cs.divider')}</span></label>
+        </div>
+
+        <div className="card cs-card">
+          <h3 className="cs-h">{t('cap.rule')}</h3>
+          <div className="qs-radios" role="radiogroup" aria-label={t('cap.rule')}>
+            {['off', 'always', 'rules'].map((k) => (
+              <label key={k} className="check"><input type="radio" name="cap-mode" checked={rule.mode === k} onChange={() => { setRule({ ...rule, mode: k }); setMsg(null); }} />{t(`cap.mode.${k}`)}</label>
+            ))}
+          </div>
+          {rule.mode === 'rules' && <label>{t('cap.over')} ({company?.currency})<input dir="ltr" type="number" min="0" step="0.01" value={rule.total_over} placeholder="50000" onChange={(e) => { setRule({ ...rule, total_over: e.target.value }); setMsg(null); }} /></label>}
+          <p className="muted cs-banknote">{t('cap.help')}</p>
+        </div>
 
         <div className="cs-tools">
           <button type="button" className="link" onClick={exportFile}>{t('cs.export')}</button>

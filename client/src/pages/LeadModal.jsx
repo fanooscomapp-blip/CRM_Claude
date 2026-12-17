@@ -9,7 +9,7 @@ import { LOST_REASONS } from './LostDialog.jsx';
 import { SendMaterials, SentList } from './LibraryPage.jsx';
 
 const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email', 'whatsapp'];
-const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted', 'quote_approval', 'material_sent', 'material_opened'];
+const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted', 'quote_approval', 'material_sent', 'material_opened', 'contract_approval'];
 
 export default function LeadModal({ lead, pipelines, pipelineId, users, user, can, openChat, onClose, onSaved }) {
   const isNew = !lead.id;

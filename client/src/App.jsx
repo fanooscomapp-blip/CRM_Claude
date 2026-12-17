@@ -52,7 +52,8 @@ export default function App() {
   const refreshWaiting = () => pulseNow();
   const [unread, setUnread] = useState(0); // unread WhatsApp messages in the conversations this person can see
   const [approvals, setApprovals] = useState(0); // quotes waiting for this person's approval
-  usePulse((now) => { if (user && !user.platform) { setWaiting(now.waiting); setUnread(now.unread || 0); setApprovals(now.approvals || 0); } });
+  const [contractApprovals, setContractApprovals] = useState(0); // and contracts
+  usePulse((now) => { if (user && !user.platform) { setWaiting(now.waiting); setUnread(now.unread || 0); setApprovals(now.approvals || 0); setContractApprovals(now.contract_approvals || 0); } });
   useEffect(() => { pulseEnable(user && !user.platform); return () => pulseEnable(false); }, [user?.id, user?.platform]);
   // The company's own colours and logo, only inside its workspace: the public pages and the platform console keep the product's.
   const [branding, setBranding] = useState(null);
@@ -147,7 +148,7 @@ export default function App() {
         <nav>
           {!user.platform && TABS.filter((k) => (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
             <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => goTo(k)}>
-              <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'quotes' && approvals > 0 && <span className="nav-count" title={t('ap.mine')}>{approvals}</span>}{k === 'inbox' && unread > 0 && <span className="nav-count">{unread > 99 ? '99+' : unread}</span>}
+              <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'quotes' && approvals > 0 && <span className="nav-count" title={t('ap.mine')}>{approvals}</span>}{k === 'customers' && contractApprovals > 0 && <span className="nav-count" title={t('cap.mine')}>{contractApprovals}</span>}{k === 'inbox' && unread > 0 && <span className="nav-count">{unread > 99 ? '99+' : unread}</span>}
             </button>
           ))}
         </nav>
@@ -182,7 +183,7 @@ export default function App() {
             </button>
           ))}
           <button type="button" className={moreOpen || !MOBILE_TABS.includes(tab) ? 'active' : ''} onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen}>
-            <span className="mbar-icon"><Icon name="menu" />{waiting + approvals > 0 && <span className="nav-count">{waiting + approvals}</span>}</span>
+            <span className="mbar-icon"><Icon name="menu" />{waiting + approvals + contractApprovals > 0 && <span className="nav-count">{waiting + approvals + contractApprovals}</span>}</span>
             <span>{t('nav.more')}</span>
           </button>
         </nav>
@@ -196,7 +197,7 @@ export default function App() {
           <div className="msheet-grid">
             {TABS.filter((k) => !MOBILE_TABS.includes(k) && (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
               <button key={k} type="button" className={tab === k ? 'active' : ''} onClick={() => { setMoreOpen(false); goTo(k); }}>
-                <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'quotes' && approvals > 0 && <span className="nav-count">{approvals}</span>}
+                <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'quotes' && approvals > 0 && <span className="nav-count">{approvals}</span>}{k === 'customers' && contractApprovals > 0 && <span className="nav-count" title={t('cap.mine')}>{contractApprovals}</span>}
               </button>
             ))}
           </div>

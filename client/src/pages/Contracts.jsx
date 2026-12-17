@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { api } from '../lib/api.js';
+import { pulseNow } from '../lib/pulse.js';
 import { t, money, dateOnly } from '../lib/i18n.js';
 import { contractTemplateOf } from '../lib/contractTemplate.js';
 import ContractDoc from './ContractDoc.jsx';
@@ -169,16 +170,18 @@ function ContractPrint({ id, onClose }) {
     !doc.contract.start_date && t('cd.m.start'), !doc.contract.end_date && t('cd.m.end'), !doc.contract.sign_date && t('cd.m.signDate'), !doc.dues.length && t('cd.m.dues'),
     !doc.quote && /\{\{\s*quote_(number|date)\s*\}\}/.test(JSON.stringify(template)) && t('cd.m.quote'),
   ].filter(Boolean);
+  const held = !['not_needed', 'approved'].includes(doc.contract.approval_state || 'not_needed'); // waiting for a manager: it can be read, not printed
   const page = <ContractDoc doc={doc} template={template} />;
   return (
     <div className="overlay top">
-      {createPortal(<div className="print-area">{page}</div>, document.body)}
+      {!held && createPortal(<div className="print-area">{page}</div>, document.body)}
       <div className="card modal large doc-preview" onClick={(e) => e.stopPropagation()}>
         <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
+        {held && <div className="ap-bar needed"><div><strong>{t('ap.printBlocked')}</strong><span>{t('cap.printHelp')}</span></div></div>}
         {missing.length > 0 && <div className="cd-missing"><strong>{t('cd.missing')}</strong> {missing.join('، ')}</div>}
         {!doc.template && <p className="muted cd-note">{t('cd.builtIn')}</p>}
         {page}
-        <div className="actions"><button type="button" className="primary" onClick={() => window.print()}>{t('cd.print')}</button><button type="button" onClick={onClose}>{t('common.close')}</button></div>
+        <div className="actions"><button type="button" className="primary" onClick={() => window.print()} disabled={held} title={held ? t('ap.printBlocked') : undefined}>{t('cd.print')}</button><button type="button" onClick={onClose}>{t('common.close')}</button></div>
       </div>
     </div>
   );
@@ -210,6 +213,11 @@ export function Contracts({ customerId, deals, can, onChanged }) {
   const [all, setAll] = useState({});       // contract id → show every due, not only what matters now
   const [adding, setAdding] = useState(null); // contract id → { due_date, amount, note }
   const [printing, setPrinting] = useState(null); // contract id whose document is open
+  const approval = async (c, action) => {
+    let note = null;
+    if (action === 'reject') { note = window.prompt(t('cap.why')); if (!note) return; }
+    try { setError(''); await api(`/contracts/${c.id}/approval`, { method: 'POST', body: { action, note } }); pulseNow(); load(); } catch (err) { setError(err.message); }
+  };
   const [error, setError] = useState('');
   const editable = can('leads.edit');
   const load = useCallback(() => api(`/customers/${customerId}/contracts`).then(setList).catch((e) => setError(e.message)), [customerId]);
@@ -244,6 +252,17 @@ export function Contracts({ customerId, deals, can, onChanged }) {
                 <small className="muted">{[c.start_date && `${dateOnly(c.start_date)}${c.end_date ? ` ← ${dateOnly(c.end_date)}` : ''}`, c.billing_cycle !== 'none' && (c.billing_cycle === 'custom' ? `${c.dues.filter((x) => !x.voided).length} ${t('sch.payments')}` : `${t(`ctr.cy.${c.billing_cycle}`)} ${money(c.billing_amount)}`)].filter(Boolean).join(' · ')}</small></span>
               <span className="contract-end">{c.value > 0 && <b dir="ltr">{money(c.value)}</b>}<Warranty c={c} /></span>
             </button>
+            {c.approval_state && c.approval_state !== 'not_needed' && (
+              <div className={`ap-bar slim ${c.approval_state}`}>
+                <div>
+                  <strong>{t(`ap.s.${c.approval_state}`)}</strong>
+                  <span>{c.approval_state === 'needed' ? t('cap.needHelp') : c.approval_state === 'pending' ? t('cap.waiting')
+                    : c.approval_state === 'rejected' ? `${c.approval_by_name || ''}${c.approval_note ? `: ${c.approval_note}` : ''}` : c.approval_by_name || ''}</span>
+                </div>
+                {c.approval_state === 'pending' && c.can_approve && <><button type="button" className="primary" onClick={() => approval(c, 'approve')}>{t('ap.approve')}</button><button type="button" className="danger" onClick={() => approval(c, 'reject')}>{t('ap.reject')}</button></>}
+                {['needed', 'rejected'].includes(c.approval_state) && editable && <button type="button" className="primary" onClick={() => approval(c, 'request')}>{t(c.approval_state === 'rejected' ? 'ap.askAgain' : 'ap.ask')}</button>}
+              </div>
+            )}
             {shown.map((d) => <DueLine key={d.id} d={d} editable={editable} onAct={act} />)}
             <div className="contract-foot">
               <button type="button" className="link" onClick={() => setPrinting(c.id)}>{t('cd.open')}</button>

@@ -1471,7 +1471,7 @@ test('page sources the platform has not opened stay off', async () => {
 test('pulse moves when something arrives, and the dashboard carries the trend and outcomes', async () => {
   const token = await signup('pulse');
   const a = (await api('GET', '/api/pulse', { token })).body;
-  assert.deepEqual(Object.keys(a).sort(), ['approvals', 'due', 'inbox', 'intake', 'leads', 'unread', 'waiting']);
+  assert.deepEqual(Object.keys(a).sort(), ['approvals', 'contract_approvals', 'due', 'inbox', 'intake', 'leads', 'unread', 'waiting']);
   assert.equal(a.unread, 0);
   assert.deepEqual((await api('GET', '/api/pulse', { token })).body, a); // nothing happened: nothing moved
   const lead = await api('POST', '/api/leads', { token, body: { name: 'Pulse Lead', phone: '+201000000777', source: 'facebook' } });
@@ -2136,4 +2136,62 @@ test('contract document: legal details of both sides, signing details, the compa
   const stranger = await signup('cdoc2');
   assert.equal((await api('GET', `/api/contracts/${made.id}/doc`, { token: stranger })).status, 404);
   assert.equal((await api('GET', '/api/settings/contract-template', { token: stranger })).body, null);
+});
+
+test('contract approvals: the rule, asking, a manager above deciding, and a changed value asking again; the quote lines reach the document', async () => {
+  const boss = await signup('capp');
+  const me = (await api('GET', '/api/auth/me', { token: boss })).body;
+  const role = (await api('GET', '/api/roles', { token: boss })).body.roles.find((r) => r.name === 'Sales Agent');
+  await api('POST', '/api/users', { token: boss, body: { name: 'Rep', email: `caprep-${uniq}@example.com`, role_id: role.id, password, manager_id: me.id } });
+  const rep = (await login(`caprep-${uniq}@example.com`)).body.token;
+  const won = (await api('GET', '/api/pipeline', { token: boss })).body.stages.find((s) => s.kind === 'won');
+  const lead = (await api('POST', '/api/leads', { token: rep, body: { name: 'Buyer', phone: '+201000008001', company: 'Approve Co' } })).body;
+  const quote = (await api('POST', '/api/quotes', { token: rep, body: { lead_id: lead.id, items: [{ description: 'HR system subscription', quantity: 50, unit_price: 20 }, { description: 'Setup', quantity: 1, unit_price: 500 }] } })).body;
+  await api('PATCH', `/api/leads/${lead.id}`, { token: rep, body: { stage_id: won.id } });
+  const cust = (await api('GET', '/api/customers', { token: rep })).body.find((c) => c.name === 'Approve Co');
+  const made = (await api('POST', `/api/customers/${cust.id}/contracts`, { token: rep, body: { title: 'Annual', value: 1500, quote_id: quote.id } })).body;
+  const mine = async (tk = rep) => (await api('GET', `/api/customers/${cust.id}/contracts`, { token: tk })).body.find((c) => c.id === made.id);
+  const decide = (tk, body) => api('POST', `/api/contracts/${made.id}/approval`, { token: tk, body });
+
+  // the document carries the quote's lines, for "in return for …"
+  const doc = (await api('GET', `/api/contracts/${made.id}/doc`, { token: rep })).body;
+  assert.deepEqual(doc.quote.items, [{ description: 'HR system subscription', quantity: 50 }, { description: 'Setup', quantity: 1 }]);
+
+  // no rule: nothing to ask
+  assert.equal((await mine()).approval_state, 'not_needed');
+  assert.equal((await decide(rep, { action: 'request' })).status, 409);
+  assert.equal((await api('PUT', '/api/settings/contract-approvals', { token: rep, body: { mode: 'always' } })).status, 403);
+  assert.equal((await api('PUT', '/api/settings/contract-approvals', { token: boss, body: { mode: 'rules' } })).status, 400);
+  // the quotes' rule and the contracts' rule sit side by side and do not overwrite each other
+  await api('PUT', '/api/settings/approvals', { token: boss, body: { mode: 'always' } });
+  await api('PUT', '/api/settings/contract-approvals', { token: boss, body: { mode: 'rules', total_over: 1000 } });
+  assert.deepEqual([(await api('GET', '/api/settings/approvals', { token: boss })).body.mode, (await api('GET', '/api/settings/contract-approvals', { token: boss })).body], ['always', { mode: 'rules', total_over: 1000 }]);
+
+  assert.deepEqual([(await mine()).approval_state, (await mine()).can_approve, (await mine(boss)).can_approve], ['needed', false, true]);
+  assert.equal((await api('GET', `/api/contracts/${made.id}/doc`, { token: rep })).body.contract.approval_state, 'needed');
+  assert.equal((await decide(boss, { action: 'approve' })).status, 409); // nobody asked yet
+  assert.equal((await decide(rep, { action: 'request' })).status, 200);
+  assert.equal((await decide(rep, { action: 'approve' })).status, 403);
+  assert.deepEqual((await api('GET', '/api/contract-approvals', { token: boss })).body.map((c) => [c.title, c.customer_name, c.created_by_name]), [['Annual', 'Approve Co', 'Rep']]);
+  assert.deepEqual([(await api('GET', '/api/pulse', { token: boss })).body.contract_approvals, (await api('GET', '/api/pulse', { token: rep })).body.contract_approvals], [1, 0]);
+  assert.equal((await decide(boss, { action: 'reject' })).status, 400);
+  assert.equal((await decide(boss, { action: 'reject', note: 'Too low' })).status, 200);
+  assert.deepEqual([(await mine()).approval_state, (await mine()).approval_note, (await mine()).approval_by_name], ['rejected', 'Too low', me.name]);
+  await decide(rep, { action: 'request' });
+  assert.equal((await decide(boss, { action: 'approve' })).status, 200);
+  assert.equal((await mine()).approval_state, 'approved');
+  const bell = (await api('GET', '/api/notifications', { token: rep })).body;
+  assert.deepEqual((bell.items || bell.notifications || bell).map((n) => n.type).filter((x) => x.startsWith('contract_')).sort(), ['contract_approved', 'contract_rejected']);
+
+  // approved at 1500 is not approved at 2000; under the limit nothing is needed
+  await api('PATCH', `/api/contracts/${made.id}`, { token: rep, body: { value: 2000 } });
+  assert.equal((await mine()).approval_state, 'needed');
+  await api('PATCH', `/api/contracts/${made.id}`, { token: rep, body: { value: 900 } });
+  assert.equal((await mine()).approval_state, 'not_needed');
+  // someone with nobody above them is never held up
+  const own = (await api('POST', `/api/customers/${cust.id}/contracts`, { token: boss, body: { title: 'Boss made', value: 99999 } })).body;
+  assert.equal((await api('GET', `/api/customers/${cust.id}/contracts`, { token: boss })).body.find((c) => c.id === own.id).approval_state, 'not_needed');
+  // look options are part of the template
+  const tpl = (await api('PUT', '/api/settings/contract-template', { token: boss, body: { lang: 'ar', title: 'x', logo: false, divider: true } })).body;
+  assert.deepEqual([tpl.logo, tpl.footer, tpl.divider], [false, true, true]);
 });

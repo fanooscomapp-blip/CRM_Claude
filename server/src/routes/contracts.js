@@ -5,6 +5,8 @@ import { requirePermission } from '../middleware/auth.js';
 import { fillDues } from '../lib/contracts.js';
 import { VISIBLE } from './customers.js';
 import { getCompany } from './quotes.js';
+import { managersOf } from '../lib/approvals.js';
+import { notify } from '../lib/contacts.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -45,7 +47,8 @@ async function syncSchedule(q, tenantId, contractId, rows) {
 }
 const C_COLS = `c.id, c.customer_id, c.lead_id, c.title, c.value::float AS value, ${d('c.start_date')} AS start_date, ${d('c.end_date')} AS end_date,
   ${d('c.warranty_until')} AS warranty_until, c.status, c.billing_cycle, c.billing_amount::float AS billing_amount, ${d('c.first_due')} AS first_due, c.notes, c.created_at,
-  ${d('c.sign_date')} AS sign_date, c.sign_place, c.quote_id,
+  ${d('c.sign_date')} AS sign_date, c.sign_place, c.quote_id, c.created_by,
+  c.approval, c.approval_note, c.approval_at, c.approved_value::float AS approved_value, (SELECT au.name FROM users au WHERE au.id = c.approval_by) AS approval_by_name,
   CASE WHEN c.warranty_until IS NULL THEN 'none' WHEN c.warranty_until >= CURRENT_DATE THEN 'active' ELSE 'expired' END AS warranty`;
 const D_COLS = `d.id, d.contract_id, ${d('d.due_date')} AS due_date, d.amount::float AS amount, d.note, d.manual, d.voided, ${d('d.paid_at')} AS paid_at, d.paid_note,
   CASE WHEN d.voided THEN 'void' WHEN d.paid_at IS NOT NULL THEN 'paid' WHEN d.due_date < CURRENT_DATE THEN 'overdue' WHEN d.due_date = CURRENT_DATE THEN 'today' ELSE 'upcoming' END AS state`;
@@ -63,6 +66,27 @@ const check = (b) => {
   if (b.billing_cycle && !['none', 'custom'].includes(b.billing_cycle) && (!(b.billing_amount > 0) || !b.first_due)) throw new HttpError(400, 'Billing needs an amount and a first due date');
 };
 
+// ---- Approval ----
+// The company's rule for contracts: never, always, or past a value. Kept beside the quotes' rule.
+const CONTRACT_RULE = { mode: 'off', total_over: null };
+const getContractRule = async (q) => ({ ...CONTRACT_RULE, ...((await q("SELECT value FROM tenant_settings WHERE key = 'approvals'")).rows[0]?.value?.contracts || {}) });
+// Where each contract stands ('not_needed', 'needed', 'pending', 'approved', 'rejected') and whether this person decides.
+// Someone with nobody above them needs no approval; an approval given at another value no longer counts.
+const withApproval = async (q, req, contracts) => {
+  const rule = await getContractRule(q);
+  const chains = new Map();
+  for (const c of contracts) {
+    if (!chains.has(c.created_by)) chains.set(c.created_by, await managersOf(q, c.created_by));
+    const chain = chains.get(c.created_by);
+    const needed = chain.length > 0 && c.status === 'active' && (rule.mode === 'always' || (rule.mode === 'rules' && rule.total_over != null && c.value > rule.total_over));
+    c.approval_state = !needed ? 'not_needed'
+      : c.approval === 'approved' ? (Number(c.approved_value) === Number(c.value) ? 'approved' : 'needed')
+        : c.approval || 'needed';
+    c.can_approve = chain.some((m) => m.id === req.user.id);
+  }
+  return contracts;
+};
+
 router.get('/customers/:id/contracts', async (req, res) => {
   const id = uuid.parse(req.params.id);
   res.json(await req.db(async (q) => {
@@ -70,6 +94,7 @@ router.get('/customers/:id/contracts', async (req, res) => {
     const contracts = (await q(`SELECT ${C_COLS}, l.name AS lead_title FROM contracts c LEFT JOIN leads l ON l.id = c.lead_id WHERE c.customer_id = $1 ORDER BY (c.status = 'active') DESC, c.created_at DESC`, [id])).rows;
     for (const c of contracts) if (c.status === 'active' && c.billing_cycle !== 'none') await fillDues(q, c.id);
     const dues = (await q(`SELECT ${D_COLS} FROM contract_dues d JOIN contracts c ON c.id = d.contract_id WHERE c.customer_id = $1 ORDER BY d.due_date`, [id])).rows;
+    await withApproval(q, req, contracts);
     return contracts.map((c) => ({ ...c, dues: dues.filter((x) => x.contract_id === c.id) }));
   }));
 });
@@ -130,6 +155,8 @@ const templateSchema = z.object({
   intro: z.string().trim().max(6000).default(''),
   clauses: z.array(clause).max(60).default([]),
   bank: z.string().trim().max(1500).default(''),
+  // How it looks: the logo above the title, the contact line at the foot of every page, a rule between clauses.
+  logo: z.boolean().default(true), footer: z.boolean().default(true), divider: z.boolean().default(false),
 });
 const getContractTemplate = async (q) => (await q("SELECT value FROM tenant_settings WHERE key = 'contract_template'")).rows[0]?.value || null;
 
@@ -165,6 +192,8 @@ router.get('/contracts/:id/doc', async (req, res) => {
       ? { name: customer.liaison_name, phone: customer.liaison_phone, email: customer.liaison_email } : contact;
     const quote = contract.quote_id ? (await q(
       `SELECT qt.id, qt.seq, qt.ref, ${d('qt.issue_date')} AS issue_date, qt.total::float AS total, qt.currency FROM quotes qt WHERE qt.id = $1`, [contract.quote_id])).rows[0] || null : null;
+    if (quote) quote.items = (await q('SELECT description, quantity::float AS quantity FROM quote_items WHERE quote_id = $1 ORDER BY position', [quote.id])).rows;
+    await withApproval(q, req, [contract]);
     const company = await getCompany(q);
     const branding = (await q("SELECT value FROM tenant_settings WHERE key = 'quote_template'")).rows[0]?.value || {};
     return {
@@ -173,6 +202,61 @@ router.get('/contracts/:id/doc', async (req, res) => {
       look: { logo: branding.logo || null, accent: branding.accent || null, opts: branding.opts || null },
     };
   }));
+});
+
+router.get('/settings/contract-approvals', async (req, res) => res.json(await req.db(getContractRule)));
+router.put('/settings/contract-approvals', requirePermission('settings.manage'), async (req, res) => {
+  const b = z.object({ mode: z.enum(['off', 'always', 'rules']), total_over: z.number().min(0).max(1e12).nullable().default(null) }).parse(req.body);
+  if (b.mode === 'rules' && b.total_over == null) throw new HttpError(400, 'Set the value for the rule');
+  await req.db((q) => q(
+    `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'approvals', jsonb_build_object('contracts', $2::jsonb))
+     ON CONFLICT (tenant_id, key) DO UPDATE SET value = tenant_settings.value || jsonb_build_object('contracts', $2::jsonb), updated_at = now()`, [req.user.tenant_id, JSON.stringify(b)]));
+  res.json(b);
+});
+
+// Contracts waiting for this person's decision: pending ones written by anyone below them.
+router.get('/contract-approvals', async (req, res) => {
+  const { rows } = await req.db((q) => q(
+    `WITH RECURSIVE below AS (SELECT u.id FROM users u WHERE u.manager_id = $1 UNION SELECT u.id FROM users u JOIN below b ON u.manager_id = b.id)
+     SELECT c.id, c.title, c.value::float AS value, c.customer_id, c.approval_requested_at, COALESCE(co.name, pc.name) AS customer_name, u.name AS created_by_name
+       FROM contracts c JOIN customers cu ON cu.id = c.customer_id LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id
+       LEFT JOIN users u ON u.id = c.created_by
+      WHERE c.approval = 'pending' AND c.status = 'active' AND c.created_by IN (SELECT id FROM below) ORDER BY c.approval_requested_at`, [req.user.id]));
+  res.json(rows);
+});
+
+// request (by whoever works on the contract) · approve / reject (by a manager above whoever made it)
+router.post('/contracts/:id/approval', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object({ action: z.enum(['request', 'approve', 'reject']), note: z.string().trim().max(300).nullish() }).parse(req.body);
+  await req.db(async (q) => {
+    const row = (await q(
+      `SELECT ${C_COLS}, COALESCE(co.name, pc.name) AS customer_name FROM contracts c JOIN customers cu ON cu.id = c.customer_id
+         LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id WHERE c.id = $1`, [id])).rows[0];
+    if (!row) throw notFound();
+    const [cur] = await withApproval(q, req, [row]);
+    // A manager decides on what their people made even where they do not otherwise see the account.
+    if (!cur.can_approve) await contractOf(q, req, id);
+    const label = `${cur.title} · ${cur.customer_name} · ${Number(cur.value).toLocaleString('en')}`;
+    const log = (text) => (cur.lead_id ? q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'contract_approval',$4)", [req.user.tenant_id, cur.lead_id, req.user.id, text]) : null);
+    if (b.action === 'request') {
+      if (!req.can('leads.edit')) throw new HttpError(403, 'Forbidden');
+      if (!['needed', 'rejected'].includes(cur.approval_state)) throw new HttpError(409, 'This contract does not need an approval now');
+      await q("UPDATE contracts SET approval = 'pending', approval_requested_at = now(), approval_by = NULL, approval_at = NULL, approval_note = NULL, approved_value = NULL WHERE id = $1", [id]);
+      const to = (await managersOf(q, cur.created_by)).find((m) => m.is_active);
+      if (to) await notify(q, req.user.tenant_id, to.id, 'contract_approval_request', label, { leadId: cur.lead_id });
+      await log(`${cur.title}: requested`);
+      return;
+    }
+    if (!cur.can_approve) throw new HttpError(403, 'Only a manager above whoever made the contract can decide');
+    if (cur.approval_state !== 'pending') throw new HttpError(409, 'This contract is not waiting for an approval');
+    if (b.action === 'reject' && !b.note) throw new HttpError(400, 'Write why the contract is rejected');
+    await q('UPDATE contracts SET approval = $2, approval_by = $3, approval_at = now(), approval_note = $4, approved_value = $5 WHERE id = $1',
+      [id, b.action === 'approve' ? 'approved' : 'rejected', req.user.id, b.note || null, b.action === 'approve' ? cur.value : null]);
+    if (cur.created_by) await notify(q, req.user.tenant_id, cur.created_by, b.action === 'approve' ? 'contract_approved' : 'contract_rejected', label, { leadId: cur.lead_id });
+    await log(`${cur.title}: ${b.action === 'approve' ? 'approved' : 'rejected'}${b.note ? ` · ${b.note}` : ''}`);
+  });
+  res.json({ id });
 });
 
 // The quotes of a customer's deals, to pick the one a contract refers to.
