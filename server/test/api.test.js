@@ -2117,6 +2117,21 @@ test('contract document: legal details of both sides, signing details, the compa
   const again = (await api('GET', `/api/contracts/${made.id}/doc`, { token: boss })).body;
   assert.deepEqual([again.contract.sign_place, again.quote], ['الجيزة', null]);
 
+  // the account's own details are edited on the account; the company is one record, so its deals show the change
+  assert.equal((await api('PATCH', `/api/customers/${cust.id}`, { token: boss, body: { name: 'Trade Mark Egypt', website: 'trade.test', address: '1 Tahrir Sq' } })).status, 200);
+  const renamed = (await api('GET', `/api/customers/${cust.id}`, { token: boss })).body;
+  assert.deepEqual([renamed.name, renamed.website, renamed.address, renamed.legal_address, renamed.cr_number], ['Trade Mark Egypt', 'trade.test', '1 Tahrir Sq', null, '256614']);
+  assert.equal((await api('GET', `/api/leads?q=${encodeURIComponent('Mr Raouf')}`, { token: boss })).body.find((l) => l.id === lead.id).company, 'Trade Mark Egypt');
+  assert.equal((await api('GET', `/api/contracts/${made.id}/doc`, { token: boss })).body.customer.address, '1 Tahrir Sq');
+  const person = renamed.contacts[0];
+  assert.equal((await api('PATCH', `/api/contacts/${person.id}`, { token: boss, body: { name: 'Raouf A.', email: 'raouf@trade.test' } })).status, 200);
+  assert.equal((await api('POST', '/api/contacts', { token: boss, body: { name: 'Mona', phone: '+201000007002', position: 'Finance', company: 'Trade Mark Egypt' } })).status, 201);
+  const people = (await api('GET', `/api/customers/${cust.id}`, { token: boss })).body.contacts;
+  assert.deepEqual(people.map((x) => [x.name, x.email, x.position]), [['Raouf A.', 'raouf@trade.test', null], ['Mona', null, 'Finance']]);
+  const other2 = await api('POST', '/api/companies', { token: boss, body: { name: 'Taken Name' } });
+  assert.equal(other2.status, 201);
+  assert.equal((await api('PATCH', `/api/customers/${cust.id}`, { token: boss, body: { name: 'Taken Name' } })).status, 409);
+
   // another company reaches none of it
   const stranger = await signup('cdoc2');
   assert.equal((await api('GET', `/api/contracts/${made.id}/doc`, { token: stranger })).status, 404);

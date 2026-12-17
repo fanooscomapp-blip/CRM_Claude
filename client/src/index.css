@@ -967,3 +967,8 @@ a.button { display:inline-block; border:1px solid var(--line); background:var(--
 .cd-contacts th, .cd-contacts td { border:1px solid #cfd8da; padding:6px 9px; text-align:start; font-weight:400; vertical-align:top; overflow-wrap:anywhere; }
 .cd-contacts thead th { background:color-mix(in srgb, var(--doc-accent) 9%, #fff); font-weight:600; } .cd-contacts tbody th { font-weight:600; white-space:nowrap; }
 .contract-doc .cd-contacts th { color:#1c2426; background:#fff; } .contract-doc .cd-contacts thead th { background:color-mix(in srgb, var(--doc-accent) 9%, #fff); color:#1c2426; }
+
+.cust-base { border:0; padding:0; margin:10px 0 0; min-width:0; }
+.cust-people-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+.cust-person-contact { display:flex; gap:10px; flex-wrap:wrap; } .cust-person-end button { padding:4px 10px; font-size:13px; }
+.cust-person-edit { background:var(--canvas); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:6px 0 10px; } .cust-person-edit .actions { margin-top:4px; }

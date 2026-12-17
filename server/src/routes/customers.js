@@ -82,18 +82,33 @@ router.patch('/customers/:id', requirePermission('leads.edit'), async (req, res)
     cr_number: z.string().trim().max(60).nullish(), tax_number: z.string().trim().max(60).nullish(),
     signatory: z.string().trim().max(160).nullish(), legal_address: z.string().trim().max(300).nullish(),
     liaison_name: z.string().trim().max(160).nullish(), liaison_phone: z.string().trim().max(40).nullish(), liaison_email: z.string().trim().max(200).nullish(),
+    // The account's own details, edited here instead of through one of its deals. A company's name and website live on
+    // the company itself, so every deal, quote and contract of that company shows the change. One address serves everywhere.
+    name: z.string().trim().min(1).max(160).optional(), website: z.string().trim().max(200).nullish(), address: z.string().trim().max(300).nullish(),
   }).parse(req.body);
+  if (body.address !== undefined) body.legal_address = null; // kept on the company (or below, for a person); the older separate copy goes
   if (body.owner_id !== undefined && !req.can('leads.assign')) throw new HttpError(403, 'Forbidden');
   req.assertAssignable(body.owner_id);
   try {
-    const { rowCount } = await req.db((q) => q(
+    await req.db(async (q) => {
+    const { rowCount } = await q(
       `UPDATE customers cu SET notes = CASE WHEN $3 THEN $4 ELSE cu.notes END, owner_id = CASE WHEN $5 THEN $6::uuid ELSE cu.owner_id END,
               ${legal.map((k, i) => `${k} = CASE WHEN $${7 + i * 2} THEN $${8 + i * 2} ELSE cu.${k} END`).join(', ')}
         WHERE cu.id = $2 AND ${VISIBLE}`,
       [scope(req), id, body.notes !== undefined, body.notes || null, body.owner_id !== undefined, body.owner_id || null,
-        ...legal.flatMap((k) => [body[k] !== undefined, body[k] || null])]));
+        ...legal.flatMap((k) => [body[k] !== undefined, body[k] || null])]);
     if (!rowCount) throw notFound();
+    const { company_id: companyId } = (await q('SELECT company_id FROM customers WHERE id = $1', [id])).rows[0];
+    if (companyId) {
+      await q(
+        `UPDATE companies SET name = COALESCE($2, name), website = CASE WHEN $3 THEN $4 ELSE website END, address = CASE WHEN $5 THEN $6 ELSE address END WHERE id = $1`,
+        [companyId, body.name ?? null, body.website !== undefined, body.website || null, body.address !== undefined, body.address || null]);
+    } else if (body.address !== undefined) {
+      await q('UPDATE customers SET legal_address = $2 WHERE id = $1', [id, body.address || null]); // a person has no company to hold it
+    }
+    });
   } catch (err) {
+    if (err.code === '23505') throw new HttpError(409, 'Company name already exists');
     if (err.code === '23503') throw new HttpError(400, 'Unknown stage or owner');
     throw err;
   }

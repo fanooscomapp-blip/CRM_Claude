@@ -7,7 +7,13 @@ export const ORDER_DAYS = 3; // how long a worked-out amount holds before the co
 const round2 = (n) => Math.round(n * 100) / 100;
 const dayNum = (s) => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
 // The same day one month or one year earlier (a period's first day, given its last).
-const back = (s, cycle) => { const [y, m, d] = s.split('-').map(Number); return (cycle === 'yearly' ? Date.UTC(y - 1, m - 1, d) : Date.UTC(y, m - 2, d)) / 864e5; };
+// The same day one period earlier. A day the earlier month does not have (31 Dec → "31 Nov") is its last day, not the
+// first of the next month, which would make the period a day short.
+const back = (s, cycle) => {
+  const [y, m, d] = s.split('-').map(Number);
+  const [ty, tm] = cycle === 'yearly' ? [y - 1, m - 1] : [y, m - 2];
+  return Date.UTC(ty, tm, Math.min(d, new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate())) / 864e5;
+};
 
 // A plan's price for a country: that country's own price, else the price for everywhere else.
 export const priceFor = (plan, country) => plan?.prices?.[country] || plan?.prices?.default || null;
