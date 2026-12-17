@@ -146,6 +146,19 @@ export function Page({ head, foot, children }) {
   );
 }
 
+// The whole document below any cover, as one table whose header and footer rows are empty space that repeats on
+// every printed page. That space stands in for the paper's margins, which are set to zero so the browser has no
+// room to print its own date, page title and address around the document.
+export function Sheet({ foot, children }) {
+  return (
+    <table className={foot ? 'doc-sheet has-foot' : 'doc-sheet'}>
+      <thead><tr><td><div className="doc-edge" /></td></tr></thead>
+      <tbody><tr><td>{children}</td></tr></tbody>
+      <tfoot><tr><td><div className="doc-edge bottom" /></td></tr></tfoot>
+    </table>
+  );
+}
+
 // A designed first page: who the offer is from, what it is, who it is for, and its number and dates.
 function Cover({ q, company, template, o, lang, T }) {
   const meta = [
@@ -208,6 +221,7 @@ export default function QuoteDoc({ q, company: saved, totals, template }) {
     return (
       <div className={cls} dir={dir} lang={lang} style={style}>
         {cover}
+        <Sheet foot={foot}>
         <section className={cover ? 'doc-section page-break' : 'doc-section'}>
           <Page foot={foot}>
             <header className="sheet-head">
@@ -224,6 +238,7 @@ export default function QuoteDoc({ q, company: saved, totals, template }) {
             {o.show.prepared_by && q.created_by_name && <p className="sheet-foot">{T('q.preparedBy')}: {q.created_by_name}</p>}
           </Page>
         </section>
+        </Sheet>
         {foot && <div className="doc-pagefoot fixed">{foot}</div>}
       </div>
     );
@@ -236,6 +251,7 @@ export default function QuoteDoc({ q, company: saved, totals, template }) {
   return (
     <div className={cls} dir={dir} lang={lang} style={style}>
       {cover}
+      <Sheet foot={foot}>
       {shown.map((s, i) => {
         const html = pick(s, 'html', lang);
         const band = s.center ? null : (
@@ -263,6 +279,7 @@ export default function QuoteDoc({ q, company: saved, totals, template }) {
           </section>
         );
       })}
+      </Sheet>
       {foot && <div className="doc-pagefoot fixed">{foot}</div>}
     </div>
   );

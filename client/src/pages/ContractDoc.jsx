@@ -1,7 +1,7 @@
 import { tl } from '../lib/i18n.js';
 import { optsOf } from '../lib/quoteTemplate.js';
 import { contractValues, BLANK } from '../lib/contractTemplate.js';
-import { Page, footOf } from './QuoteDoc.jsx';
+import { Page, Sheet, footOf } from './QuoteDoc.jsx';
 
 const TOKEN = /(\{\{\s*[a-z_]+\s*\}\})/;
 // A line of the company's wording with its placeholders filled. A value that is missing prints as a dotted gap to
@@ -55,6 +55,7 @@ export default function ContractDoc({ doc, template }) {
   );
   return (
     <div className={template.divider ? 'quote-doc contract-doc cd-lined' : 'quote-doc contract-doc'} dir={lang === 'ar' ? 'rtl' : 'ltr'} lang={lang} style={{ '--doc-accent': look.accent || '#0E3A45' }}>
+      <Sheet foot={foot}>
       <section className="doc-section">
         <Page foot={foot}>
           <header className="cd-head">
@@ -75,6 +76,7 @@ export default function ContractDoc({ doc, template }) {
           </div>
         </Page>
       </section>
+      </Sheet>
       {foot && <div className="doc-pagefoot fixed">{foot}</div>}
     </div>
   );

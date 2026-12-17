@@ -5,6 +5,7 @@ import { t, money2, getLang } from '../lib/i18n.js';
 import { pulseNow } from '../lib/pulse.js';
 import { previewTotals, pick as pickText, quoteNo } from '../lib/quoteTemplate.js';
 import QuoteDoc from './QuoteDoc.jsx';
+import { printNamed } from '../lib/printNamed.js';
 import { SendMaterials } from './LibraryPage.jsx';
 
 const STATUSES = ['draft', 'sent', 'accepted', 'rejected'];
@@ -82,6 +83,8 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
       const saved = await api(`/quotes/${quote.id}`); setQ(saved); pulseNow();
     } catch (err) { setError(err.message); }
   };
+  // Saved as a PDF, the file is named after the quote and its client rather than after the app.
+  const printQuote = () => printNamed(`${t('q.title')} ${quoteNo(q.seq, template, { ref: q.ref })} - ${q.company_name || q.contact_name || ''}`);
   const remove = async () => {
     if (!window.confirm(t('q.deleteConfirm'))) return;
     try { await api(`/quotes/${quote.id}`, { method: 'DELETE' }); onSaved(); } catch (err) { setError(err.message); }
@@ -159,7 +162,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
         <div className="actions">
           {editable && <button className="primary" disabled={busy}>{t('common.save')}</button>}
           <button type="button" disabled={isNew} title={isNew ? t('q.saveFirst') : ''} onClick={() => setShowing(true)}>{t('q.preview')}</button>
-          <button type="button" disabled={isNew || blocked} title={isNew ? t('q.saveFirst') : blocked ? t('ap.printBlocked') : ''} onClick={() => window.print()}>{t('q.print')}</button>
+          <button type="button" disabled={isNew || blocked} title={isNew ? t('q.saveFirst') : blocked ? t('ap.printBlocked') : ''} onClick={printQuote}>{t('q.print')}</button>
           {!isNew && can('leads.edit') && <button type="button" onClick={() => setSendingMat(true)}>{t('lib.send')}</button>}
           <button type="button" onClick={onClose}>{t('common.close')}</button>
           <div className="spacer" />
@@ -174,7 +177,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
           <div className="card modal large doc-preview" onClick={(e) => e.stopPropagation()}>
             <button type="button" className="modal-x" onClick={() => setShowing(false)} aria-label={t('common.close')}>✕</button>
             <QuoteDoc q={docQ} company={company} totals={totals} template={template} />
-            <div className="actions"><button type="button" className="primary" onClick={() => window.print()}>{t('q.print')}</button><button type="button" onClick={() => setShowing(false)}>{t('common.close')}</button></div>
+            <div className="actions"><button type="button" className="primary" onClick={printQuote}>{t('q.print')}</button><button type="button" onClick={() => setShowing(false)}>{t('common.close')}</button></div>
           </div>
         </div>
       )}

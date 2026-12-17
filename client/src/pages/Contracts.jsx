@@ -5,6 +5,7 @@ import { pulseNow } from '../lib/pulse.js';
 import { t, money, dateOnly } from '../lib/i18n.js';
 import { contractTemplateOf } from '../lib/contractTemplate.js';
 import ContractDoc from './ContractDoc.jsx';
+import { printNamed } from '../lib/printNamed.js';
 
 const CYCLES = ['none', 'custom', 'once', 'monthly', 'quarterly', 'semiannual', 'yearly'];
 const plusMonths = (from, n) => { const d = from ? new Date(`${from}T00:00:00Z`) : new Date(); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 10); };
@@ -181,7 +182,7 @@ function ContractPrint({ id, onClose }) {
         {missing.length > 0 && <div className="cd-missing"><strong>{t('cd.missing')}</strong> {missing.join('، ')}</div>}
         {!doc.template && <p className="muted cd-note">{t('cd.builtIn')}</p>}
         {page}
-        <div className="actions"><button type="button" className="primary" onClick={() => window.print()} disabled={held} title={held ? t('ap.printBlocked') : undefined}>{t('cd.print')}</button><button type="button" onClick={onClose}>{t('common.close')}</button></div>
+        <div className="actions"><button type="button" className="primary" onClick={() => printNamed(`${template.title || t('cd.title')} - ${doc.customer.name}${doc.contract.title ? ` - ${doc.contract.title}` : ''}`)} disabled={held} title={held ? t('ap.printBlocked') : undefined}>{t('cd.print')}</button><button type="button" onClick={onClose}>{t('common.close')}</button></div>
       </div>
     </div>
   );

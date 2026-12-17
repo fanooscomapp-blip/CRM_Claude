@@ -977,3 +977,18 @@ a.button { display:inline-block; border:1px solid var(--line); background:var(--
 .ap-bar.slim { margin:0; border-radius:0; border-inline:0; padding:8px 12px; font-size:13px; } .ap-bar.slim button { padding:4px 10px; font-size:13px; }
 .cap-waiting { padding:12px 14px; margin-bottom:12px; border-inline-start:4px solid var(--warn, #D99A1C); } .cap-waiting > strong { display:block; margin-bottom:6px; }
 .cs-card .cs-h { margin:0 0 8px; } .cs-card .check { margin-bottom:6px; }
+
+/* ---- Printing without the browser's own header and footer ---- */
+.doc-sheet { width:100%; border-collapse:collapse; border:0; } .doc-sheet > * > tr > td { padding:0; border:0; } .doc-edge { display:none; }
+@media print {
+  /* No paper margin: the browser then has nowhere to put its date, title and address. The margins are drawn instead
+     by the sheet's repeating empty header and footer rows, and by padding at the sides. */
+  @page { margin:0; }
+  .quote-doc .doc-sheet { width:calc(100% - 32mm); margin:0 16mm; }
+  .quote-doc .doc-sheet > thead { display:table-header-group; } .quote-doc .doc-sheet > tfoot { display:table-footer-group; }
+  .quote-doc .doc-sheet > tbody > tr, .quote-doc .doc-sheet > thead > tr, .quote-doc .doc-sheet > tfoot > tr { break-inside:auto; }
+  .quote-doc .doc-edge { display:block; height:15mm; } .quote-doc .doc-sheet.has-foot .doc-edge.bottom { height:27mm; }
+  .quote-doc .doc-foot-space { height:0; }
+  .quote-doc .doc-pagefoot.fixed { bottom:9mm; left:16mm; right:16mm; }
+  .quote-doc .doc-cover { height:calc(100vh - 1mm); padding:16mm; box-sizing:border-box; }
+}
