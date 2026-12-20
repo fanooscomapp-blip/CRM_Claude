@@ -11,7 +11,6 @@ function ItemsTable({ q, totals, rows, T, o, lang }) {
   const anyDisc = o.cols.disc && q.items.some((it) => num(it.discount_pct) || num(it.discount_amount));
   // A discount prints the way it was given: an amount as an amount, a percentage as a percentage.
   const discOf = (it) => (it.discount_amount != null && num(it.discount_amount) ? money2(it.discount_amount) : num(it.discount_pct) ? `${num(it.discount_pct)}%` : '');
-  const allDisc = q.discount_amount != null && num(q.discount_amount) ? '' : ` (${num(q.discount_pct)}%)`;
   return (
     <table className="sheet-table">
       <thead><tr>
@@ -36,6 +35,8 @@ function ItemsTable({ q, totals, rows, T, o, lang }) {
 // With both one-time fees and a yearly subscription it shows a table for each and a first-year / renewal summary;
 // with only one kind it is a single table, so a quote without one-time fees shows no one-time table at all.
 function Financial({ q, totals, T, o, lang }) {
+  // The discount on the whole quote says its percentage only when it was given as one.
+  const allDisc = q.discount_amount != null && num(q.discount_amount) ? '' : ` (${num(q.discount_pct)}%)`;
   const rows = { one_time: [], recurring: [] };
   q.items.forEach((it, i) => rows[it.billing === 'one_time' ? 'one_time' : 'recurring'].push(i));
   const both = rows.one_time.length > 0 && rows.recurring.length > 0;
