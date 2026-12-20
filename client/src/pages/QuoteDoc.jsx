@@ -8,7 +8,10 @@ const num = (v) => Number(v) || 0;
 function ItemsTable({ q, totals, rows, T, o, lang }) {
   const head = (k, key) => pick(o.labels, k, lang) || T(key);
   const per = o.period === 'none' ? '' : ` / ${T(`q.per.${o.period}`)}`;
-  const anyDisc = o.cols.disc && q.items.some((it) => num(it.discount_pct));
+  const anyDisc = o.cols.disc && q.items.some((it) => num(it.discount_pct) || num(it.discount_amount));
+  // A discount prints the way it was given: an amount as an amount, a percentage as a percentage.
+  const discOf = (it) => (it.discount_amount != null && num(it.discount_amount) ? money2(it.discount_amount) : num(it.discount_pct) ? `${num(it.discount_pct)}%` : '');
+  const allDisc = q.discount_amount != null && num(q.discount_amount) ? '' : ` (${num(q.discount_pct)}%)`;
   return (
     <table className="sheet-table">
       <thead><tr>
@@ -22,7 +25,7 @@ function ItemsTable({ q, totals, rows, T, o, lang }) {
             <tr key={i}>{o.cols.num && <td>{n + 1}</td>}<td>{it.description}</td>
               {o.cols.qty && <td>{num(it.quantity)}{it.unit && !/^[\d.,\s]+$/.test(it.unit) ? ` ${it.unit}` : ''}</td>}
               {o.cols.price && <td>{money2(it.unit_price)}{it.billing !== 'one_time' && per}</td>}
-              {anyDisc && <td>{num(it.discount_pct) ? `${num(it.discount_pct)}%` : ''}</td>}{o.cols.total && <td>{money2(totals.lines[i])}{it.billing !== 'one_time' && per}</td>}</tr>
+              {anyDisc && <td>{discOf(it)}</td>}{o.cols.total && <td>{money2(totals.lines[i])}{it.billing !== 'one_time' && per}</td>}</tr>
           );
         })}
       </tbody>
@@ -51,7 +54,7 @@ function Financial({ q, totals, T, o, lang }) {
           <tbody>
             <tr><td>{T('q.group.one_time')}</td><td>{money2(g.one_time.subtotal)}</td><td>—</td></tr>
             <tr><td>{T('q.group.recurring')}</td><td>{money2(g.recurring.subtotal)}</td><td>{money2(g.recurring.subtotal)}</td></tr>
-            {totals.discount > 0 && <tr><td>{T('q.discountLine')} ({num(q.discount_pct)}%)</td><td>-{money2(totals.discount)}</td><td>-{money2(g.recurring.discount)}</td></tr>}
+            {totals.discount > 0 && <tr><td>{T('q.discountLine')}{allDisc}</td><td>-{money2(totals.discount)}</td><td>-{money2(g.recurring.discount)}</td></tr>}
             {totals.tax > 0 && <tr><td>{T('q.taxLine')} ({num(q.tax_rate)}%)</td><td>{money2(totals.tax)}</td><td>{money2(g.recurring.tax)}</td></tr>}
             <tr className="grand-row"><td>{T('q.total')} ({q.currency})</td><td>{money2(totals.total)}</td><td>{money2(g.recurring.total)}</td></tr>
           </tbody>
@@ -59,7 +62,7 @@ function Financial({ q, totals, T, o, lang }) {
       ) : (
         <div className="sheet-totals">
           <div><span>{T('q.subtotal')}</span><b>{money2(totals.subtotal)}</b></div>
-          {totals.discount > 0 && <div><span>{T('q.discountLine')} ({num(q.discount_pct)}%)</span><b>-{money2(totals.discount)}</b></div>}
+          {totals.discount > 0 && <div><span>{T('q.discountLine')}{allDisc}</span><b>-{money2(totals.discount)}</b></div>}
           {totals.tax > 0 && <div><span>{T('q.taxLine')} ({num(q.tax_rate)}%)</span><b>{money2(totals.tax)}</b></div>}
           <div className="grand"><span>{T('q.total')}</span><b>{money2(totals.total)} {q.currency}</b></div>
         </div>

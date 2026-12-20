@@ -33,7 +33,7 @@ export async function sendContractReminders() {
   await systemQuery(
     `WITH due AS (
        UPDATE contract_dues d SET reminded_at = now() FROM ${from}
-        WHERE c.id = d.contract_id AND c.status = 'active' AND d.paid_at IS NULL AND NOT d.voided AND d.reminded_at IS NULL
+        WHERE c.id = d.contract_id AND c.status = 'active' AND c.stage = 'signed' AND d.paid_at IS NULL AND NOT d.voided AND d.reminded_at IS NULL
           AND d.due_date <= CURRENT_DATE + 3 AND d.due_date > CURRENT_DATE - 30
        RETURNING d.tenant_id, ${who} AS user_id, ${name} || ' · ' || trim(to_char(d.amount, 'FM999,999,999,990.00')) || ' · ' || c.title AS title, d.due_date)
      INSERT INTO notifications (tenant_id, user_id, type, title, due_at) SELECT tenant_id, user_id, 'payment_due', title, due_date FROM due`);
@@ -41,7 +41,7 @@ export async function sendContractReminders() {
     await systemQuery(
       `WITH hit AS (
          UPDATE contracts c SET ${flag} = now() FROM customers cu LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id, users u
-          WHERE cu.id = c.customer_id AND u.id = ${who} AND u.is_active AND c.status = 'active' AND c.${flag} IS NULL
+          WHERE cu.id = c.customer_id AND u.id = ${who} AND u.is_active AND c.status = 'active' AND c.stage = 'signed' AND c.${flag} IS NULL
             AND c.${col} BETWEEN CURRENT_DATE AND CURRENT_DATE + 30
          RETURNING c.tenant_id, ${who} AS user_id, ${name} || ' · ' || c.title AS title, c.${col} AS at)
        INSERT INTO notifications (tenant_id, user_id, type, title, due_at) SELECT tenant_id, user_id, '${type}', title, at FROM hit`);

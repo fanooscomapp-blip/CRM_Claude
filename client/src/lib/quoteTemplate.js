@@ -38,12 +38,22 @@ export const defaultSections = () => [
 ];
 
 // Same rules as the server (whole cents, discount and tax per group); used for the live preview while editing.
+// A discount is a percentage or a fixed amount (`discount_amount`), on a line or on the whole quote; a fixed amount
+// on the whole quote is shared between the two groups in proportion to what each adds up to.
 const n = (v) => Number(v) || 0;
-export const previewTotals = (items, discountPct, taxRate) => {
-  const lines = items.map((it) => Math.round(Math.round(n(it.unit_price) * 100) * n(it.quantity) * (1 - n(it.discount_pct) / 100)));
+const fixedOf = (v) => (v === null || v === undefined || v === '' ? null : Math.round(n(v) * 100));
+export const previewTotals = (items, discountPct, taxRate, discountAmount = null) => {
+  const gross = items.map((it) => Math.round(n(it.unit_price) * n(it.quantity) * 100));
+  const lines = gross.map((c, i) => { const f = fixedOf(items[i].discount_amount); return c - (f != null ? Math.min(f, c) : Math.round(c * n(items[i].discount_pct) / 100)); });
+  const sub = (billing) => lines.reduce((a, c, i) => a + ((items[i].billing || 'recurring') === billing ? c : 0), 0);
+  const subs = { one_time: sub('one_time'), recurring: sub('recurring') };
+  const all = subs.one_time + subs.recurring;
+  const fixed = fixedOf(discountAmount) == null ? null : Math.min(fixedOf(discountAmount), all);
+  const share = { one_time: fixed == null || !all ? 0 : Math.round(fixed * subs.one_time / all) };
+  share.recurring = fixed == null ? 0 : fixed - share.one_time;
   const group = (billing) => {
-    const subtotal = lines.reduce((a, c, i) => a + ((items[i].billing || 'recurring') === billing ? c : 0), 0);
-    const discount = Math.round(subtotal * n(discountPct) / 100);
+    const subtotal = subs[billing];
+    const discount = fixed != null ? share[billing] : Math.round(subtotal * n(discountPct) / 100);
     const tax = Math.round((subtotal - discount) * n(taxRate) / 100);
     return { subtotal: subtotal / 100, discount: discount / 100, tax: tax / 100, total: (subtotal - discount + tax) / 100 };
   };

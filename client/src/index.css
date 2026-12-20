@@ -992,3 +992,19 @@ a.button { display:inline-block; border:1px solid var(--line); background:var(--
   .quote-doc .doc-pagefoot.fixed { bottom:9mm; left:16mm; right:16mm; }
   .quote-doc .doc-cover { height:calc(100vh - 1mm); padding:16mm; box-sizing:border-box; }
 }
+
+/* ---- Quote lines: discount as % or amount, and a total that can be typed ---- */
+.disc-box { display:inline-flex; align-items:stretch; direction:ltr; } .disc-box input { min-width:64px !important; width:76px; border-start-end-radius:0; border-end-end-radius:0; margin:0; }
+.disc-flip { padding:0 8px; font-size:12px; font-weight:600; border-inline-start:0; border-start-start-radius:0; border-end-start-radius:0; background:var(--canvas); min-width:34px; color:var(--muted); }
+.disc-flip:hover { color:var(--brand); }
+table.items .line-total-in { min-width:104px; font-weight:600; }
+.quote-sum label .disc-box input { width:76px; }
+
+/* ---- Contract stages; documents and contracts on a deal ---- */
+.badge.cst-draft { background:var(--line-soft); color:#55696D; } .badge.cst-sent { background:#FFF4DC; color:#8A5A00; } .badge.cst-signed { background:var(--good-soft); color:var(--good); }
+.cst-bar { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 12px; background:var(--canvas); border-block:1px solid var(--line-soft); font-size:13px; }
+.cst-acts { display:flex; gap:6px; align-items:center; } .cst-acts button { padding:4px 10px; font-size:13px; }
+.contract.unsigned .due-line { opacity:.7; } .badge.due-planned { background:var(--line-soft); color:#55696D; }
+.deal-account { margin-top:4px; } .deal-account .side-head h3 { margin:0; }
+
+.deal-files { margin-top:14px; }

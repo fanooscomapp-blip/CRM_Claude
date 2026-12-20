@@ -28,6 +28,7 @@ const fields = {
   // For the printed contract: when and where it is signed, and the quote it refers to.
   sign_date: day, sign_place: z.string().trim().max(120).nullish(), quote_id: uuid.nullish(),
 };
+const STAGES = ['draft', 'sent', 'signed'];
 // Instalments set by hand (billing_cycle 'custom'): the whole list is sent; rows with an id are existing ones.
 const schedule = z.array(z.object({
   id: uuid.optional(), due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), amount: money.positive(), note: z.string().trim().max(200).nullish(),
@@ -47,7 +48,7 @@ async function syncSchedule(q, tenantId, contractId, rows) {
 }
 const C_COLS = `c.id, c.customer_id, c.lead_id, c.title, c.value::float AS value, ${d('c.start_date')} AS start_date, ${d('c.end_date')} AS end_date,
   ${d('c.warranty_until')} AS warranty_until, c.status, c.billing_cycle, c.billing_amount::float AS billing_amount, ${d('c.first_due')} AS first_due, c.notes, c.created_at,
-  ${d('c.sign_date')} AS sign_date, c.sign_place, c.quote_id, c.created_by,
+  ${d('c.sign_date')} AS sign_date, c.sign_place, c.quote_id, c.created_by, c.stage, c.signed_at,
   c.approval, c.approval_note, c.approval_at, c.approved_value::float AS approved_value, (SELECT au.name FROM users au WHERE au.id = c.approval_by) AS approval_by_name,
   CASE WHEN c.warranty_until IS NULL THEN 'none' WHEN c.warranty_until >= CURRENT_DATE THEN 'active' ELSE 'expired' END AS warranty`;
 const D_COLS = `d.id, d.contract_id, ${d('d.due_date')} AS due_date, d.amount::float AS amount, d.note, d.manual, d.voided, ${d('d.paid_at')} AS paid_at, d.paid_note,
@@ -56,7 +57,7 @@ const D_COLS = `d.id, d.contract_id, ${d('d.due_date')} AS due_date, d.amount::f
 // A contract (or a due) the person may see: its customer must be visible to them.
 const seenCustomer = async (q, req, id) => { if (!(await q(`SELECT 1 FROM customers cu WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), id])).rowCount) throw notFound(); };
 const contractOf = async (q, req, id) => {
-  const c = (await q(`SELECT c.id, c.customer_id, c.status, c.billing_cycle, c.billing_amount::float AS billing_amount, ${d('c.first_due')} AS first_due
+  const c = (await q(`SELECT c.id, c.title, c.customer_id, c.status, c.billing_cycle, c.billing_amount::float AS billing_amount, ${d('c.first_due')} AS first_due
                         FROM contracts c JOIN customers cu ON cu.id = c.customer_id WHERE c.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
   if (!c) throw notFound();
   return c;
@@ -101,15 +102,17 @@ router.get('/customers/:id/contracts', async (req, res) => {
 
 router.post('/customers/:id/contracts', requirePermission('leads.edit'), async (req, res) => {
   const id = uuid.parse(req.params.id);
-  const { schedule: rows, ...b } = z.object({ ...fields, schedule }).parse(req.body);
+  // A new contract is a draft unless it is said to be signed already (one that was signed on paper before it was entered).
+  const { schedule: rows, stage = 'draft', ...b } = z.object({ ...fields, schedule, stage: z.enum(STAGES).optional() }).parse(req.body);
   check(b);
   const row = await req.db(async (q) => {
     await seenCustomer(q, req, id);
     const made = (await q(
-      `INSERT INTO contracts (tenant_id, customer_id, lead_id, title, value, start_date, end_date, warranty_until, status, billing_cycle, billing_amount, first_due, notes, created_by, sign_date, sign_place, quote_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
+      `INSERT INTO contracts (tenant_id, customer_id, lead_id, title, value, start_date, end_date, warranty_until, status, billing_cycle, billing_amount, first_due, notes, created_by, sign_date, sign_place, quote_id, stage, signed_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18, CASE WHEN $18 = 'signed' THEN now() END) RETURNING id`,
       [req.user.tenant_id, id, b.lead_id || null, b.title, b.value ?? 0, b.start_date || null, b.end_date || null, b.warranty_until || null, b.status || 'active',
-        b.billing_cycle || 'none', b.billing_amount ?? null, b.first_due || null, b.notes || null, req.user.id, b.sign_date || null, b.sign_place || null, b.quote_id || null])).rows[0];
+        b.billing_cycle || 'none', b.billing_amount ?? null, b.first_due || null, b.notes || null, req.user.id, b.sign_date || null, b.sign_place || null, b.quote_id || null, stage])).rows[0];
+    if (stage === 'signed') await q('UPDATE customers SET is_prospect = false WHERE id = $1 AND is_prospect', [id]);
     await fillDues(q, made.id);
     if (b.billing_cycle === 'custom' && rows) await syncSchedule(q, req.user.tenant_id, made.id, rows.map(({ id: _old, ...r }) => r));
     return made;
@@ -272,6 +275,25 @@ router.get('/customers/:id/quotes', async (req, res) => {
   }));
 });
 
+// Draft → sent → signed, and back while no money has been received. Signing is what makes the account a customer
+// and starts its payments; the answer says whether the contract's deal is still open, so the screen can offer to win it.
+router.post('/contracts/:id/stage', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const { stage } = z.object({ stage: z.enum(STAGES) }).parse(req.body);
+  res.json(await req.db(async (q) => {
+    const cur = await contractOf(q, req, id);
+    const row = (await q('SELECT stage, lead_id, customer_id FROM contracts WHERE id = $1', [id])).rows[0];
+    if (row.stage === 'signed' && stage !== 'signed' && (await q('SELECT 1 FROM contract_dues WHERE contract_id = $1 AND paid_at IS NOT NULL LIMIT 1', [id])).rowCount) {
+      throw new HttpError(409, 'A contract with payments received stays signed');
+    }
+    await q("UPDATE contracts SET stage = $2, signed_at = CASE WHEN $2 = 'signed' THEN COALESCE(signed_at, now()) END, sign_date = CASE WHEN $2 = 'signed' THEN COALESCE(sign_date, CURRENT_DATE) ELSE sign_date END WHERE id = $1", [id, stage]);
+    if (stage === 'signed') await q('UPDATE customers SET is_prospect = false WHERE id = $1 AND is_prospect', [row.customer_id]);
+    if (row.lead_id && row.stage !== stage) await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'contract_stage',$4)", [req.user.tenant_id, row.lead_id, req.user.id, `${cur.title || ''} · ${stage}`]);
+    const open = row.lead_id ? (await q("SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.id = $1 AND s.kind = 'open'", [row.lead_id])).rowCount > 0 : false;
+    return { id, stage, lead_id: row.lead_id, lead_open: open };
+  }));
+});
+
 router.delete('/contracts/:id', requirePermission('leads.delete'), async (req, res) => {
   const id = uuid.parse(req.params.id);
   await req.db(async (q) => { await contractOf(q, req, id); await q('DELETE FROM contracts WHERE id = $1', [id]); });
@@ -315,7 +337,7 @@ router.get('/dues', async (req, res) => {
       `SELECT ${D_COLS}, c.title AS contract_title, cu.id AS customer_id, COALESCE(co.name, pc.name) AS customer_name, ou.name AS owner_name
          FROM contract_dues d JOIN contracts c ON c.id = d.contract_id JOIN customers cu ON cu.id = c.customer_id
          LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id LEFT JOIN users ou ON ou.id = cu.owner_id
-        WHERE ${VISIBLE} AND NOT d.voided AND (c.status = 'active' OR d.paid_at IS NOT NULL OR d.due_date <= CURRENT_DATE) AND ${when}
+        WHERE ${VISIBLE} AND c.stage = 'signed' AND NOT d.voided AND (c.status = 'active' OR d.paid_at IS NOT NULL OR d.due_date <= CURRENT_DATE) AND ${when}
           AND ($2::text IS NULL OR co.name ILIKE '%' || $2 || '%' OR pc.name ILIKE '%' || $2 || '%' OR c.title ILIKE '%' || $2 || '%')
         ORDER BY ${f.state === 'paid' ? 'd.paid_at DESC' : 'd.due_date'} LIMIT 500`, [scope(req), f.q || null])).rows;
     const totals = (await q(
@@ -323,7 +345,7 @@ router.get('/dues', async (req, res) => {
               COALESCE(sum(d.amount) FILTER (WHERE d.due_date >= CURRENT_DATE AND d.due_date <= CURRENT_DATE + 30), 0)::float AS next30,
               count(*) FILTER (WHERE d.due_date < CURRENT_DATE)::int AS overdue_count
          FROM contract_dues d JOIN contracts c ON c.id = d.contract_id JOIN customers cu ON cu.id = c.customer_id
-        WHERE ${VISIBLE} AND d.paid_at IS NULL AND NOT d.voided AND (c.status = 'active' OR d.due_date <= CURRENT_DATE)`, [scope(req)])).rows[0];
+        WHERE ${VISIBLE} AND c.stage = 'signed' AND d.paid_at IS NULL AND NOT d.voided AND (c.status = 'active' OR d.due_date <= CURRENT_DATE)`, [scope(req)])).rows[0];
     return { items: rows, totals };
   }));
 });

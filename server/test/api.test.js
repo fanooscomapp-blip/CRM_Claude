@@ -812,7 +812,7 @@ test('distribution: manual by default; automatic round-robin skips unavailable p
 test('products and quotes: totals are computed on the server; acceptance updates the deal; visibility follows the deal', async () => {
   const { computeTotals } = await import('../src/routes/quotes.js');
   // 3 x 19.99 less 10% = 53.97 ; 1 x 100 = 100 ; subtotal 153.97 ; 5% discount 7.70 ; 14% tax on 146.27 = 20.48 ; total 166.75
-  assert.deepEqual((({ groups, ...flat }) => flat)(computeTotals([{ unit_price: 19.99, quantity: 3, discount_pct: 10 }, { unit_price: 100, quantity: 1, discount_pct: 0 }], 5, 14)),
+  assert.deepEqual((({ groups, line_pcts, discount_pct, ...flat }) => flat)(computeTotals([{ unit_price: 19.99, quantity: 3, discount_pct: 10 }, { unit_price: 100, quantity: 1, discount_pct: 0 }], 5, 14)),
     { lines: [53.97, 100], subtotal: 153.97, discount_total: 7.7, tax_total: 20.48, total: 166.75 });
 
   const admin = await signup('u1');
@@ -1753,13 +1753,13 @@ test('contracts on a customer: warranty, amounts due by the billing cycle, payin
   const lead = (await api('POST', '/api/leads', { token, body: { name: 'Nour Trading', phone: '+201000006001', title: 'ERP rollout', value: 90000, stage_id: won.id } })).body;
   const cust = (await api('GET', '/api/customers', { token })).body[0];
   const iso = (offset) => new Date(Date.now() + offset * 864e5).toISOString().slice(0, 10);
-  const make = (body) => api('POST', `/api/customers/${cust.id}/contracts`, { token, body });
+  const make = (body) => api('POST', `/api/customers/${cust.id}/contracts`, { token, body: { stage: 'signed', ...body } });
   const list = async () => (await api('GET', `/api/customers/${cust.id}/contracts`, { token })).body;
 
   // what cannot be saved
   assert.equal((await make({ title: 'Bad', billing_cycle: 'monthly' })).status, 400);                      // billing without an amount or a date
   assert.equal((await make({ title: 'Bad', start_date: iso(10), end_date: iso(1) })).status, 400);
-  assert.equal((await api('POST', `/api/customers/${cust.id}/contracts`, { token: other, body: { title: 'x' } })).status, 404);
+  assert.equal((await api('POST', `/api/customers/${cust.id}/contracts`, { token: other, body: { stage: 'signed', title: 'x' } })).status, 404);
 
   // a maintenance contract billed monthly since 65 days ago, with cover that ends in 20 days
   const c1 = (await make({ title: 'Support 2026', lead_id: lead.id, value: 12000, start_date: iso(-65), warranty_until: iso(20), billing_cycle: 'monthly', billing_amount: 1000, first_due: iso(-65) })).body;
@@ -2101,8 +2101,8 @@ test('contract document: legal details of both sides, signing details, the compa
 
   const picks = (await api('GET', `/api/customers/${cust.id}/quotes`, { token: boss })).body;
   assert.deepEqual(picks.map((x) => x.id), [quote.id]);
-  assert.equal((await api('POST', `/api/customers/${cust.id}/contracts`, { token: boss, body: { title: 'c', quote_id: crypto.randomUUID() } })).status, 400);
-  const made = (await api('POST', `/api/customers/${cust.id}/contracts`, { token: boss, body: {
+  assert.equal((await api('POST', `/api/customers/${cust.id}/contracts`, { token: boss, body: { stage: 'signed', title: 'c', quote_id: crypto.randomUUID() } })).status, 400);
+  const made = (await api('POST', `/api/customers/${cust.id}/contracts`, { token: boss, body: { stage: 'signed',
     title: 'اشتراك سنوي', value: 13930, start_date: '2027-01-01', end_date: '2027-12-31', sign_date: '2026-12-15', sign_place: 'القاهرة', quote_id: quote.id,
     billing_cycle: 'custom', schedule: [{ due_date: '2026-12-15', amount: 6965 }, { due_date: '2027-03-15', amount: 6965 }] } })).body;
   const doc = (await api('GET', `/api/contracts/${made.id}/doc`, { token: boss })).body;
@@ -2149,7 +2149,7 @@ test('contract approvals: the rule, asking, a manager above deciding, and a chan
   const quote = (await api('POST', '/api/quotes', { token: rep, body: { lead_id: lead.id, items: [{ description: 'HR system subscription', quantity: 50, unit_price: 20 }, { description: 'Setup', quantity: 1, unit_price: 500 }] } })).body;
   await api('PATCH', `/api/leads/${lead.id}`, { token: rep, body: { stage_id: won.id } });
   const cust = (await api('GET', '/api/customers', { token: rep })).body.find((c) => c.name === 'Approve Co');
-  const made = (await api('POST', `/api/customers/${cust.id}/contracts`, { token: rep, body: { title: 'Annual', value: 1500, quote_id: quote.id } })).body;
+  const made = (await api('POST', `/api/customers/${cust.id}/contracts`, { token: rep, body: { stage: 'signed', title: 'Annual', value: 1500, quote_id: quote.id } })).body;
   const mine = async (tk = rep) => (await api('GET', `/api/customers/${cust.id}/contracts`, { token: tk })).body.find((c) => c.id === made.id);
   const decide = (tk, body) => api('POST', `/api/contracts/${made.id}/approval`, { token: tk, body });
 
@@ -2189,9 +2189,93 @@ test('contract approvals: the rule, asking, a manager above deciding, and a chan
   await api('PATCH', `/api/contracts/${made.id}`, { token: rep, body: { value: 900 } });
   assert.equal((await mine()).approval_state, 'not_needed');
   // someone with nobody above them is never held up
-  const own = (await api('POST', `/api/customers/${cust.id}/contracts`, { token: boss, body: { title: 'Boss made', value: 99999 } })).body;
+  const own = (await api('POST', `/api/customers/${cust.id}/contracts`, { token: boss, body: { stage: 'signed', title: 'Boss made', value: 99999 } })).body;
   assert.equal((await api('GET', `/api/customers/${cust.id}/contracts`, { token: boss })).body.find((c) => c.id === own.id).approval_state, 'not_needed');
   // look options are part of the template
   const tpl = (await api('PUT', '/api/settings/contract-template', { token: boss, body: { lang: 'ar', title: 'x', logo: false, divider: true } })).body;
   assert.deepEqual([tpl.logo, tpl.footer, tpl.divider], [false, true, true]);
+});
+
+test('quote amounts: a unit price with more than two decimals, and discounts as a fixed amount on a line or on the whole quote', async () => {
+  const boss = await signup('qamt');
+  const { computeTotals } = await import('../src/routes/quotes.js');
+  // 1000 for 3 units: 333.3333 each gives the 1000 back exactly
+  assert.equal(computeTotals([{ unit_price: 333.3333, quantity: 3, discount_pct: 0 }], 0, 0).total, 1000);
+  // a fixed 50 off a 200 line is 25%; a fixed 30 off the 350 that remains; more than the line or the quote is worth takes it to zero, not below
+  const t = computeTotals([{ unit_price: 100, quantity: 2, discount_amount: 50 }, { unit_price: 200, quantity: 1, discount_pct: 0 }], 0, 14, 30);
+  assert.deepEqual([t.lines, t.line_pcts, t.subtotal, t.discount_total, t.discount_pct, t.tax_total, t.total], [[150, 200], [25, 0], 350, 30, 8.57, 44.8, 364.8]);
+  assert.deepEqual([computeTotals([{ unit_price: 10, quantity: 1, discount_amount: 99 }], 0, 0).total, computeTotals([{ unit_price: 10, quantity: 1 }], 0, 0, 99).total], [0, 0]);
+  // across the two groups a fixed discount is shared by what each adds up to, and the shares add back to it
+  const g = computeTotals([{ unit_price: 100, quantity: 1, billing: 'one_time' }, { unit_price: 200, quantity: 1, billing: 'recurring' }], 0, 0, 100).groups;
+  assert.deepEqual([g.one_time.discount, g.recurring.discount], [33.33, 66.67]);
+
+  const lead = (await api('POST', '/api/leads', { token: boss, body: { name: 'Amounts', phone: '+201000006001' } })).body;
+  const made = (await api('POST', '/api/quotes', { token: boss, body: { lead_id: lead.id, tax_rate: 0, discount_amount: 100,
+    items: [{ description: 'Seats', quantity: 3, unit_price: 333.3333 }, { description: 'Setup', quantity: 1, unit_price: 500, discount_amount: 125 }] } })).body;
+  const q = (await api('GET', `/api/quotes/${made.id}`, { token: boss })).body;
+  assert.deepEqual(q.items.map((it) => [it.unit_price, it.discount_amount, it.discount_pct, it.line_total]), [[333.3333, null, 0, 1000], [500, 125, 25, 375]]);
+  assert.deepEqual([q.subtotal, q.discount_amount, q.discount_pct, q.discount_total, q.total], [1375, 100, 7.27, 100, 1275]);
+  // back to a percentage: the amount is dropped
+  await api('PATCH', `/api/quotes/${made.id}`, { token: boss, body: { tax_rate: 0, discount_pct: 10, items: [{ description: 'Seats', quantity: 3, unit_price: 333.3333, discount_pct: 50 }] } });
+  const again = (await api('GET', `/api/quotes/${made.id}`, { token: boss })).body;
+  assert.deepEqual([again.items[0].discount_amount, again.items[0].line_total, again.discount_amount, again.discount_total, again.total], [null, 500, null, 50, 450]);
+});
+
+test('a deal has an account before it is won: documents and a draft contract; signing starts the payments and makes the customer', async () => {
+  const boss = await signup('prosp');
+  const lead = (await api('POST', '/api/leads', { token: boss, body: { name: 'Early', phone: '+201000005001', company: 'Not Yet Co' } })).body;
+  assert.deepEqual((await api('GET', `/api/leads/${lead.id}/account`, { token: boss })).body, { id: null });
+  const acc = await api('POST', `/api/leads/${lead.id}/account`, { token: boss });
+  assert.equal(acc.status, 201);
+  assert.equal((await api('POST', `/api/leads/${lead.id}/account`, { token: boss })).body.id, acc.body.id); // the same account every time
+  assert.deepEqual((await api('GET', `/api/leads/${lead.id}/account`, { token: boss })).body, { id: acc.body.id, is_prospect: true });
+  const listed = async () => (await api('GET', '/api/customers', { token: boss })).body.map((c) => c.name);
+  assert.deepEqual(await listed(), []); // not a customer yet
+
+  // a document at any stage
+  const up = await fetch(`${base}/api/customers/${acc.body.id}/files?name=${encodeURIComponent('register.pdf')}`, { method: 'POST', headers: { authorization: `Bearer ${boss}`, 'content-type': 'application/octet-stream' }, body: Buffer.from('%PDF-1.4 register') });
+  assert.equal(up.status, 201);
+  // legal details and a contract, still a draft: nothing is due, nothing is reminded
+  await api('PATCH', `/api/customers/${acc.body.id}`, { token: boss, body: { cr_number: '777', signatory: 'Owner', address: 'Cairo' } });
+  const con = (await api('POST', `/api/customers/${acc.body.id}/contracts`, { token: boss, body: { title: 'Year one', value: 1200, lead_id: lead.id, billing_cycle: 'custom', schedule: [{ due_date: new Date().toISOString().slice(0, 10), amount: 1200 }] } })).body;
+  const mine = async () => (await api('GET', `/api/customers/${acc.body.id}/contracts`, { token: boss })).body.find((c) => c.id === con.id);
+  assert.deepEqual([(await mine()).stage, (await mine()).dues.length], ['draft', 1]); // the plan is there for the document
+  assert.equal((await api('GET', `/api/contracts/${con.id}/doc`, { token: boss })).body.dues.length, 1);
+  const { sendContractReminders } = await import('../src/lib/contracts.js');
+  await sendContractReminders();
+  assert.equal((await api('GET', '/api/dues?state=open', { token: boss })).body.items.length, 0);
+  const bell = async () => { const r = (await api('GET', '/api/notifications', { token: boss })).body; return (r.items || r.notifications || r).filter((n) => n.type === 'payment_due').length; };
+  assert.equal(await bell(), 0);
+  assert.deepEqual(await listed(), []);
+
+  // sent, then signed: now it counts
+  const stage = (x) => api('POST', `/api/contracts/${con.id}/stage`, { token: boss, body: { stage: x } });
+  assert.deepEqual([(await stage('sent')).body.stage, (await mine()).stage], ['sent', 'sent']);
+  assert.equal((await api('GET', '/api/dues?state=open', { token: boss })).body.items.length, 0);
+  const signed = (await stage('signed')).body;
+  assert.deepEqual([signed.stage, signed.lead_id, signed.lead_open], ['signed', lead.id, true]); // the deal is still open: the screen offers to win it
+  assert.ok((await mine()).signed_at && (await mine()).sign_date);
+  assert.deepEqual(await listed(), ['Not Yet Co']);
+  assert.equal((await api('GET', '/api/dues?state=open', { token: boss })).body.items.length, 1);
+  await sendContractReminders();
+  assert.equal(await bell(), 1);
+  // back to a draft is possible until money has been received
+  assert.equal((await stage('draft')).status, 200);
+  await stage('signed');
+  const due = (await mine()).dues[0];
+  await api('POST', `/api/dues/${due.id}/pay`, { token: boss, body: {} });
+  assert.equal((await stage('draft')).status, 409);
+
+  // winning a deal makes its prospect account a customer, with what was put on it earlier
+  const lead2 = (await api('POST', '/api/leads', { token: boss, body: { name: 'Second', phone: '+201000005002', company: 'Soon Co' } })).body;
+  const acc2 = (await api('POST', `/api/leads/${lead2.id}/account`, { token: boss })).body;
+  await api('PATCH', `/api/customers/${acc2.id}`, { token: boss, body: { cr_number: '888' } });
+  const won = (await api('GET', '/api/pipeline', { token: boss })).body.stages.find((s) => s.kind === 'won');
+  await api('PATCH', `/api/leads/${lead2.id}`, { token: boss, body: { stage_id: won.id } });
+  assert.deepEqual((await listed()).sort(), ['Not Yet Co', 'Soon Co']);
+  const full = (await api('GET', `/api/customers/${acc2.id}`, { token: boss })).body;
+  assert.deepEqual([full.is_prospect, full.cr_number], [false, '888']);
+  // someone who cannot see the deal cannot open its account
+  const stranger = await signup('prosp2');
+  assert.equal((await api('POST', `/api/leads/${lead.id}/account`, { token: stranger })).status, 404);
 });

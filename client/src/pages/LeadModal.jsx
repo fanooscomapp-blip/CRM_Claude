@@ -7,9 +7,10 @@ import CustomFields from './CustomFields.jsx';
 import QuoteModal from './QuoteModal.jsx';
 import { LOST_REASONS } from './LostDialog.jsx';
 import { SendMaterials, SentList } from './LibraryPage.jsx';
+import DealAccount from './DealAccount.jsx';
 
 const ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email', 'whatsapp'];
-const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted', 'quote_approval', 'material_sent', 'material_opened', 'contract_approval'];
+const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted', 'quote_approval', 'material_sent', 'material_opened', 'contract_approval', 'contract_stage'];
 
 export default function LeadModal({ lead, pipelines, pipelineId, users, user, can, openChat, onClose, onSaved }) {
   const isNew = !lead.id;
@@ -213,6 +214,9 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                 {can('leads.edit') && <button type="button" onClick={() => setSendingMat(true)}>{t('lib.send')}</button>}
               </div>
               {materials.length === 0 ? <p className="muted">{t('lib.noneSent')}</p> : <SentList sent={materials} compact />}
+
+              {/* Documents and contracts from the first stage on: they sit on the account behind the deal. */}
+              <DealAccount lead={lead} can={can} onWon={onSaved} />
 
               {/* The deal's WhatsApp chat sits beside its activity, so nobody has to leave the card to read or answer. */}
               <div className="seg lead-tabs" role="tablist">

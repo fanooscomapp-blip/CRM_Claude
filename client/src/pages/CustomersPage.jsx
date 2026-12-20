@@ -11,7 +11,7 @@ const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Ma
 
 // The account's documents: the register, the tax card, signed contracts. Pictures and PDFs open in a new tab,
 // anything else downloads.
-function Files({ customerId, editable }) {
+export function Files({ customerId, editable }) {
   const [files, setFiles] = useState([]);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);

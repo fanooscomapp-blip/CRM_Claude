@@ -69,7 +69,7 @@ export default function QuoteSettings() {
   };
 
   const q = sample(lang);
-  const doc = <QuoteDoc q={q} company={co} totals={previewTotals(q.items, q.discount_pct, q.tax_rate)} template={f} />;
+  const doc = <QuoteDoc q={q} company={co} totals={previewTotals(q.items, q.discount_pct, q.tax_rate, q.discount_amount)} template={f} />;
   const Panel = ({ id, title, hint, children }) => (
     <div className={panel === id ? 'qs-panel open' : 'qs-panel'}>
       <button type="button" className="qs-panel-head" aria-expanded={panel === id} onClick={() => setPanel(panel === id ? null : id)}>

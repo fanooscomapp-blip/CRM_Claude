@@ -20,6 +20,13 @@ export const Warranty = ({ c }) => (
 // A contract: what was signed, until when it is covered, and how it is billed.
 function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
   const isNew = !contract.id;
+  // A new contract asks for the other side's legal details, because the document cannot be filled without them.
+  const [party, setParty] = useState(null); // { kind, cr_number, tax_number, signatory, address }
+  const [signedAlready, setSignedAlready] = useState(false);
+  useEffect(() => {
+    if (!isNew) return;
+    api(`/customers/${customerId}`).then((c) => setParty({ kind: c.kind, cr_number: c.cr_number || '', tax_number: c.tax_number || '', signatory: c.signatory || '', address: c.legal_address || c.address || '' })).catch(() => {});
+  }, [customerId, isNew]);
   const [f, setF] = useState({
     title: contract.title || '', lead_id: contract.lead_id || '', value: contract.value ?? '', start_date: contract.start_date || (isNew ? today() : ''), end_date: contract.end_date || '',
     warranty_until: contract.warranty_until || '', status: contract.status || 'active', billing_cycle: contract.billing_cycle || 'none',
@@ -51,7 +58,13 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
       billing_amount: billed ? num(f.billing_amount) : null, first_due: billed ? f.first_due || null : null, notes: f.notes || null,
       sign_date: f.sign_date || null, sign_place: f.sign_place || null, quote_id: f.quote_id || null,
       ...(custom ? { schedule: rows.filter((r) => !r.paid).map((r) => ({ ...(r.id ? { id: r.id } : {}), due_date: r.due_date, amount: Number(r.amount), note: r.note || null })) } : {}) };
-    try { await api(isNew ? `/customers/${customerId}/contracts` : `/contracts/${contract.id}`, { method: isNew ? 'POST' : 'PATCH', body }); onSaved(); } catch (err) { setError(err.message); }
+    try {
+      if (isNew && party) {
+        await api(`/customers/${customerId}`, { method: 'PATCH', body: { cr_number: party.cr_number, tax_number: party.tax_number, signatory: party.signatory, address: party.address } });
+        body.stage = signedAlready ? 'signed' : 'draft';
+      }
+      await api(isNew ? `/customers/${customerId}/contracts` : `/contracts/${contract.id}`, { method: isNew ? 'POST' : 'PATCH', body }); onSaved();
+    } catch (err) { setError(err.message); }
   };
   const remove = async () => {
     if (!window.confirm(t('ctr.deleteConfirm'))) return;
@@ -131,6 +144,19 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
             </div>
           </div>
         )}
+        {isNew && party && (
+          <>
+            <div className="form-section">{t('cst.party')}</div>
+            <div className="row">
+              <label>{t('cust.cr')}<input dir="ltr" value={party.cr_number} onChange={(e) => setParty({ ...party, cr_number: e.target.value })} maxLength={60} required={party.kind === 'company'} /></label>
+              <label>{t('cust.tax')}<input dir="ltr" value={party.tax_number} onChange={(e) => setParty({ ...party, tax_number: e.target.value })} maxLength={60} /></label>
+            </div>
+            <div className="row">
+              <label>{t('cust.signatory')}<input value={party.signatory} onChange={(e) => setParty({ ...party, signatory: e.target.value })} maxLength={160} required /></label>
+              <label>{t('cust.legalAddress')}<input value={party.address} onChange={(e) => setParty({ ...party, address: e.target.value })} maxLength={300} required /></label>
+            </div>
+          </>
+        )}
         <div className="form-section">{t('cd.section')}</div>
         <div className="row">
           <label>{t('cd.signDate')}<input type="date" value={f.sign_date} onChange={set('sign_date')} /></label>
@@ -145,6 +171,7 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
           </label>
         )}
         <label>{t('con.notes')}<textarea rows="2" value={f.notes} onChange={set('notes')} /></label>
+        {isNew && <label className="check"><input type="checkbox" checked={signedAlready} onChange={(e) => setSignedAlready(e.target.checked)} /><span>{t('cst.signedAlready')}<small className="muted">{t('cst.signedAlreadyHelp')}</small></span></label>}
         {error && <div className="error">{error}</div>}
         <div className="actions">
           <button className="primary">{t('common.save')}</button>
@@ -208,12 +235,25 @@ function DueLine({ d, editable, onAct }) {
 }
 
 // The contracts of one customer, each with its cover and its amounts due.
-export function Contracts({ customerId, deals, can, onChanged }) {
+export function Contracts({ customerId, deals, can, onChanged, onWon, leadId = null, startNew = false }) {
   const [list, setList] = useState(null);
   const [editing, setEditing] = useState(null);
   const [all, setAll] = useState({});       // contract id → show every due, not only what matters now
   const [adding, setAdding] = useState(null); // contract id → { due_date, amount, note }
   const [printing, setPrinting] = useState(null); // contract id whose document is open
+  useEffect(() => { if (startNew) setEditing({ lead_id: leadId || '' }); }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Draft → sent → signed. Signing starts the payments; if the contract's deal is still open, offer to win it now.
+  const moveStage = async (c, stage) => {
+    try {
+      setError('');
+      const r = await api(`/contracts/${c.id}/stage`, { method: 'POST', body: { stage } });
+      if (stage === 'signed' && r.lead_open && window.confirm(t('cst.winDeal'))) {
+        const won = (await api('/pipeline')).stages.find((x) => x.kind === 'won');
+        if (won) { await api(`/leads/${r.lead_id}`, { method: 'PATCH', body: { stage_id: won.id } }); pulseNow(); done(); onWon?.(); return; }
+      }
+      pulseNow(); done();
+    } catch (err) { setError(err.message); }
+  };
   const approval = async (c, action) => {
     let note = null;
     if (action === 'reject') { note = window.prompt(t('cap.why')); if (!note) return; }
@@ -234,12 +274,12 @@ export function Contracts({ customerId, deals, can, onChanged }) {
     try { await api(`/contracts/${id}/dues`, { method: 'POST', body: { due_date: adding.due_date, amount: Number(adding.amount), note: adding.note || null } }); setAdding(null); done(); } catch (err) { setError(err.message); }
   };
   if (!list) return error ? <p className="error">{error}</p> : <p className="muted">{t('app.loading')}</p>;
-  const owed = list.flatMap((c) => c.dues).filter((d) => ['overdue', 'today'].includes(d.state)).reduce((n, d) => n + d.amount, 0);
+  const owed = list.filter((c) => c.stage === 'signed').flatMap((c) => c.dues).filter((d) => ['overdue', 'today'].includes(d.state)).reduce((n, d) => n + d.amount, 0);
   return (
     <>
       <div className="side-head">
         <h3>{t('ctr.heading')}{owed > 0 && <span className="badge due-overdue">{t('due.owedNow')} {money(owed)}</span>}</h3>
-        {editable && <button type="button" onClick={() => setEditing({})}>{t('ctr.add')}</button>}
+        {editable && <button type="button" onClick={() => setEditing({ lead_id: leadId || '' })}>{t('ctr.add')}</button>}
       </div>
       {error && <p className="error">{error}</p>}
       {list.length === 0 && <p className="muted">{t('ctr.none')}</p>}
@@ -247,9 +287,9 @@ export function Contracts({ customerId, deals, can, onChanged }) {
         const open = c.dues.filter((d) => ['overdue', 'today', 'upcoming'].includes(d.state));
         const shown = all[c.id] ? c.dues : open.filter((d) => d.state !== 'upcoming').concat(open.filter((d) => d.state === 'upcoming').slice(0, c.billing_cycle === 'custom' ? 12 : 2));
         return (
-          <div key={c.id} className={`contract ${c.status}`}>
+          <div key={c.id} className={`contract ${c.status}${c.stage !== 'signed' ? ' unsigned' : ''}`}>
             <button type="button" className="contract-head" onClick={() => editable && setEditing(c)}>
-              <span><strong>{c.title}</strong>{c.status !== 'active' && <span className="badge">{t(`ctr.st.${c.status}`)}</span>}
+              <span><strong>{c.title}</strong>{c.status !== 'active' && <span className="badge">{t(`ctr.st.${c.status}`)}</span>}<span className={`badge cst-${c.stage}`}>{t(`cst.${c.stage}`)}</span>
                 <small className="muted">{[c.start_date && `${dateOnly(c.start_date)}${c.end_date ? ` ← ${dateOnly(c.end_date)}` : ''}`, c.billing_cycle !== 'none' && (c.billing_cycle === 'custom' ? `${c.dues.filter((x) => !x.voided).length} ${t('sch.payments')}` : `${t(`ctr.cy.${c.billing_cycle}`)} ${money(c.billing_amount)}`)].filter(Boolean).join(' · ')}</small></span>
               <span className="contract-end">{c.value > 0 && <b dir="ltr">{money(c.value)}</b>}<Warranty c={c} /></span>
             </button>
@@ -264,9 +304,20 @@ export function Contracts({ customerId, deals, can, onChanged }) {
                 {['needed', 'rejected'].includes(c.approval_state) && editable && <button type="button" className="primary" onClick={() => approval(c, 'request')}>{t(c.approval_state === 'rejected' ? 'ap.askAgain' : 'ap.ask')}</button>}
               </div>
             )}
-            {shown.map((d) => <DueLine key={d.id} d={d} editable={editable} onAct={act} />)}
+            {c.stage !== 'signed' && c.status === 'active' && (
+              <div className="cst-bar">
+                <span>{t(c.stage === 'draft' ? 'cst.draftHelp' : 'cst.sentHelp')}</span>
+                {editable && <span className="cst-acts">
+                  {c.stage === 'draft' && <button type="button" onClick={() => moveStage(c, 'sent')}>{t('cst.markSent')}</button>}
+                  {c.stage === 'sent' && <button type="button" className="link" onClick={() => moveStage(c, 'draft')}>{t('cst.backDraft')}</button>}
+                  <button type="button" className="primary" onClick={() => moveStage(c, 'signed')}>{t('cst.markSigned')}</button>
+                </span>}
+              </div>
+            )}
+            {shown.map((d) => <DueLine key={d.id} d={c.stage === 'signed' ? d : { ...d, state: 'planned' }} editable={editable && c.stage === 'signed'} onAct={act} />)}
             <div className="contract-foot">
               <button type="button" className="link" onClick={() => setPrinting(c.id)}>{t('cd.open')}</button>
+              {editable && c.stage === 'signed' && c.status === 'active' && !c.dues.some((x) => x.state === 'paid') && <button type="button" className="link" onClick={() => window.confirm(t('cst.unsignConfirm')) && moveStage(c, 'sent')}>{t('cst.unsign')}</button>}
               {c.dues.length > shown.length && <button type="button" className="link" onClick={() => setAll({ ...all, [c.id]: true })}>{t('due.showAll')} ({c.dues.length})</button>}
               {all[c.id] && <button type="button" className="link" onClick={() => setAll({ ...all, [c.id]: false })}>{t('due.showLess')}</button>}
               {editable && adding?.id !== c.id && <button type="button" className="link" onClick={() => setAdding({ id: c.id, due_date: today(), amount: '', note: '' })}>{t('due.add')}</button>}

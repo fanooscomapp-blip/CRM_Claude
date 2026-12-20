@@ -211,25 +211,37 @@ const quoteSchema = z.object({
   issue_date: day.optional(), valid_until: day.nullish(),
   currency: z.string().trim().min(1).max(8).optional(),
   discount_pct: z.coerce.number().min(0).max(100).default(0),
+  discount_amount: z.coerce.number().min(0).max(1e11).nullish(), // a fixed amount off the whole quote, instead of a percentage
   tax_rate: z.coerce.number().min(0).max(100).optional(),
   notes: text(2000),
   items: z.array(z.object({
     product_id: uuid.nullish(), description: z.string().trim().min(1).max(500),
     quantity: z.coerce.number().positive().max(1e9), unit_price: z.coerce.number().min(0).max(1e11),
-    discount_pct: z.coerce.number().min(0).max(100).default(0),
+    discount_pct: z.coerce.number().min(0).max(100).default(0), discount_amount: z.coerce.number().min(0).max(1e11).nullish(),
     billing: BILLING.default('recurring'), unit: text(40), // one-time fee or yearly subscription; the unit is free text (user, branch, month...)
   })).min(1).max(200),
 });
 
 // All money maths happens here, in whole cents, so the stored totals never depend on the browser.
-const cents = (n) => Math.round(n * 100);
+const pct2 = (part, whole) => (whole > 0 ? Math.min(100, Math.round((part / whole) * 10000) / 100) : 0);
 // Lines fall into two groups, one-time fees and the yearly subscription. Discount and tax are worked out per group so
 // each group's column adds up on its own; the quote total is the first year (both groups), renewal is the subscription alone.
-export function computeTotals(items, discountPct, taxRate) {
-  const lines = items.map((it) => Math.round(cents(it.unit_price) * it.quantity * (1 - it.discount_pct / 100)));
+// A discount is a percentage or a fixed amount, on a line or on the whole quote. A fixed amount on the whole quote is
+// shared between the two groups in proportion to what each adds up to. Each fixed amount is also reported as the
+// percentage it works out to (`line_pcts`, `discount_pct`), which is what gets stored beside it.
+export function computeTotals(items, discountPct, taxRate, discountAmount = null) {
+  const gross = items.map((it) => Math.round(it.unit_price * it.quantity * 100));
+  const off = items.map((it, i) => (it.discount_amount != null ? Math.min(Math.round(it.discount_amount * 100), gross[i]) : Math.round(gross[i] * (it.discount_pct || 0) / 100)));
+  const lines = gross.map((c, i) => c - off[i]);
+  const sub = (billing) => lines.reduce((a, c, i) => a + ((items[i].billing || 'recurring') === billing ? c : 0), 0);
+  const subs = { one_time: sub('one_time'), recurring: sub('recurring') };
+  const all = subs.one_time + subs.recurring;
+  const fixed = discountAmount != null ? Math.min(Math.round(discountAmount * 100), all) : null;
+  const share = { one_time: fixed == null || !all ? 0 : Math.round(fixed * subs.one_time / all) };
+  share.recurring = fixed == null ? 0 : fixed - share.one_time;
   const group = (billing) => {
-    const subtotal = lines.reduce((a, c, i) => a + ((items[i].billing || 'recurring') === billing ? c : 0), 0);
-    const discount = Math.round(subtotal * discountPct / 100);
+    const subtotal = subs[billing];
+    const discount = fixed != null ? share[billing] : Math.round(subtotal * discountPct / 100);
     const tax = Math.round((subtotal - discount) * taxRate / 100);
     return { subtotal, discount, tax, total: subtotal - discount + tax };
   };
@@ -237,11 +249,21 @@ export function computeTotals(items, discountPct, taxRate) {
   const sum = (k) => (g.one_time[k] + g.recurring[k]) / 100;
   const money = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v / 100]));
   return { lines: lines.map((c) => c / 100), subtotal: sum('subtotal'), discount_total: sum('discount'), tax_total: sum('tax'), total: sum('total'),
+    line_pcts: items.map((it, i) => (it.discount_amount != null ? pct2(off[i], gross[i]) : it.discount_pct || 0)),
+    discount_pct: fixed != null ? pct2(fixed, all) : discountPct,
     groups: { one_time: money(g.one_time), recurring: money(g.recurring) } };
 }
+// Settles a quote's numbers in one place: the totals, and every fixed discount's percentage written back onto the
+// body, so what is stored and what the approval rule looks at are the same figures.
+const settle = (b, taxRate) => {
+  const t = computeTotals(b.items, b.discount_pct, taxRate, b.discount_amount ?? null);
+  b.items.forEach((it, i) => { it.discount_pct = t.line_pcts[i]; });
+  b.discount_pct = t.discount_pct;
+  return t;
+};
 
 const QUOTE_COLS = `qt.id, qt.lead_id, qt.seq, qt.ref, qt.status, to_char(qt.issue_date, 'YYYY-MM-DD') AS issue_date, to_char(qt.valid_until, 'YYYY-MM-DD') AS valid_until,
-  qt.currency, qt.lang, qt.discount_pct::float AS discount_pct, qt.tax_rate::float AS tax_rate, qt.notes,
+  qt.currency, qt.lang, qt.discount_pct::float AS discount_pct, qt.discount_amount::float AS discount_amount, qt.tax_rate::float AS tax_rate, qt.notes,
   qt.subtotal::float AS subtotal, qt.discount_total::float AS discount_total, qt.tax_total::float AS tax_total, qt.total::float AS total, qt.created_at,
   c.name AS contact_name, c.phone AS contact_phone, c.email AS contact_email, co.name AS company_name, l.name AS lead_title, u.name AS created_by_name, u.code AS created_by_code, qt.created_by,
   qt.approval, qt.approval_note, qt.approval_at, qt.approval_requested_at, qt.approved_total::float AS approved_total, qt.approved_discount::float AS approved_discount,
@@ -275,7 +297,7 @@ const loadQuote = async (q, req, id) => {
   const quote = (await q(`SELECT ${QUOTE_COLS} FROM ${QUOTE_FROM} WHERE qt.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
   if (!quote) throw notFound();
   quote.items = (await q(
-    `SELECT id, product_id, description, quantity::float AS quantity, unit_price::float AS unit_price, discount_pct::float AS discount_pct, line_total::float AS line_total, billing, unit
+    `SELECT id, product_id, description, quantity::float AS quantity, unit_price::float AS unit_price, discount_pct::float AS discount_pct, discount_amount::float AS discount_amount, line_total::float AS line_total, billing, unit
        FROM quote_items WHERE quote_id = $1 ORDER BY position`, [id])).rows;
   // A draft shows the products' features as they are now; once sent, the quote keeps the ones it went out with.
   const frozen = (await q('SELECT snapshot FROM quotes WHERE id = $1', [id])).rows[0].snapshot;
@@ -304,9 +326,9 @@ const writeItems = async (q, req, quoteId, items, lines) => {
   await q('DELETE FROM quote_items WHERE quote_id = $1', [quoteId]);
   for (const [i, it] of items.entries()) {
     await q(
-      `INSERT INTO quote_items (tenant_id, quote_id, product_id, description, quantity, unit_price, discount_pct, line_total, position, billing, unit)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [req.user.tenant_id, quoteId, it.product_id || null, it.description, it.quantity, it.unit_price, it.discount_pct, lines[i], i, it.billing, it.unit || null]);
+      `INSERT INTO quote_items (tenant_id, quote_id, product_id, description, quantity, unit_price, discount_pct, line_total, position, billing, unit, discount_amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [req.user.tenant_id, quoteId, it.product_id || null, it.description, it.quantity, it.unit_price, it.discount_pct, lines[i], i, it.billing, it.unit || null, it.discount_amount ?? null]);
   }
 };
 
@@ -324,15 +346,15 @@ router.post('/quotes', requirePermission('leads.edit'), async (req, res) => {
       if (!lead) throw notFound();
       const company = await getCompany(q);
       const taxRate = b.tax_rate ?? Number(company.tax_rate) ?? 0;
-      const t = computeTotals(b.items, b.discount_pct, taxRate);
+      const t = settle(b, taxRate);
       await guardApproval(q, { created_by: req.user.id, approval: null }, b.status, t.total, topDiscount(b.items, b.discount_pct));
       // One number at a time per company, so two people saving together cannot get the same quote number.
       await q('SELECT pg_advisory_xact_lock(hashtext($1))', [`quote-seq-${req.user.tenant_id}`]);
       const quote = (await q(
-        `INSERT INTO quotes (tenant_id, lead_id, seq, status, issue_date, valid_until, currency, discount_pct, tax_rate, notes, subtotal, discount_total, tax_total, total, created_by, lang)
-         VALUES ($1,$2,(SELECT COALESCE(max(seq), 0) + 1 FROM quotes),$3,COALESCE($4::date, CURRENT_DATE),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id, seq`,
+        `INSERT INTO quotes (tenant_id, lead_id, seq, status, issue_date, valid_until, currency, discount_pct, tax_rate, notes, subtotal, discount_total, tax_total, total, created_by, lang, discount_amount)
+         VALUES ($1,$2,(SELECT COALESCE(max(seq), 0) + 1 FROM quotes),$3,COALESCE($4::date, CURRENT_DATE),$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id, seq`,
         [req.user.tenant_id, b.lead_id, b.status, b.issue_date || null, b.valid_until || null, b.currency || company.currency, b.discount_pct, taxRate,
-          b.notes ?? ((b.lang === 'en' && company.quote_terms_en) || company.quote_terms || null), t.subtotal, t.discount_total, t.tax_total, t.total, req.user.id, b.lang || 'ar'])).rows[0];
+          b.notes ?? ((b.lang === 'en' && company.quote_terms_en) || company.quote_terms || null), t.subtotal, t.discount_total, t.tax_total, t.total, req.user.id, b.lang || 'ar', b.discount_amount ?? null])).rows[0];
       // The number is fixed now: later changes to the numbering, or to the person's code, leave issued quotes alone.
       const me = (await q("SELECT u.code, to_char(COALESCE($2::date, CURRENT_DATE), 'YYYY') AS year FROM users u WHERE u.id = $1", [req.user.id, b.issue_date || null])).rows[0];
       quote.ref = quoteRef((await getTemplate(q)).opts, quote.seq, me?.code, me?.year);
@@ -357,7 +379,7 @@ router.patch('/quotes/:id', requirePermission('leads.edit'), async (req, res) =>
     await req.db(async (q) => {
       const cur = await loadQuote(q, req, id);
       const taxRate = b.tax_rate ?? cur.tax_rate;
-      const t = computeTotals(b.items, b.discount_pct, taxRate);
+      const t = settle(b, taxRate);
       const disc = topDiscount(b.items, b.discount_pct);
       await guardApproval(q, cur, b.status, t.total, disc);
       // An approval covers the numbers it was given for: a new total or discount puts the quote back to "ask again".
@@ -366,10 +388,10 @@ router.patch('/quotes/:id', requirePermission('leads.edit'), async (req, res) =>
       }
       await q(
         `UPDATE quotes SET status = $2, issue_date = COALESCE($3::date, issue_date), valid_until = $4, currency = COALESCE($5, currency),
-                discount_pct = $6, tax_rate = $7, notes = $8, subtotal = $9, discount_total = $10, tax_total = $11, total = $12, lang = COALESCE($13, lang), updated_at = now()
+                discount_pct = $6, tax_rate = $7, notes = $8, subtotal = $9, discount_total = $10, tax_total = $11, total = $12, lang = COALESCE($13, lang), discount_amount = $14, updated_at = now()
           WHERE id = $1`,
         [id, b.status, b.issue_date || null, b.valid_until || null, b.currency || null, b.discount_pct, taxRate, b.notes || null,
-          t.subtotal, t.discount_total, t.tax_total, t.total, b.lang || null]);
+          t.subtotal, t.discount_total, t.tax_total, t.total, b.lang || null, b.discount_amount ?? null]);
       await writeItems(q, req, id, b.items, t.lines);
       await freeze(q, id, b.status);
       if (b.status === 'accepted' && cur.status !== 'accepted') await onAccepted(q, req, cur.lead_id, cur.seq, t.total);

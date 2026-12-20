@@ -41,7 +41,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
 
   const editable = can('leads.edit');
   const set = (k) => (e) => setQ({ ...q, [k]: e.target.value });
-  const setItem = (i, patch) => setQ({ ...q, items: q.items.map((it, j) => (j === i ? { ...it, ...patch } : it)) });
+  const setItem = (i, patch) => setQ({ ...q, items: q.items.map((it, j) => (j === i ? { ...it, _total: undefined, ...patch } : it)) });
   const nameOf = (p, lang) => pickText(p, 'name', lang);
   // Choosing a product fills the line in the quote's language; the price, quantity and unit stay yours to set per client.
   const pick = (i, id) => { const p = products.find((x) => x.id === id); setItem(i, p ? { product_id: p.id, description: nameOf(p, q.lang), unit_price: p.unit_price, billing: p.billing } : { product_id: '' }); };
@@ -53,18 +53,30 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
     const p = products.find((x) => x.id === it.product_id);
     return p && it.description === nameOf(p, q.lang) ? { ...it, description: nameOf(p, lang) } : it;
   }) });
-  const totals = previewTotals(q.items, q.discount_pct, q.tax_rate);
+  // A discount is typed as a percentage or as an amount; whichever is chosen is the one that counts.
+  const amountMode = (x) => (x.disc_mode ? x.disc_mode === 'amount' : x.discount_amount != null);
+  const calcItems = q.items.map((it) => (amountMode(it) ? { ...it, discount_pct: 0, discount_amount: num(it.discount_amount) } : { ...it, discount_amount: null }));
+  const totals = previewTotals(calcItems, q.discount_pct, q.tax_rate, amountMode(q) ? num(q.discount_amount) : null);
+  // Typing a line's total works the unit price out of it: what the line must cost before its own discount, shared over
+  // the quantity. Four decimals, so that 1000 over 3 units still adds back to 1000.
+  const setLineTotal = (i, text) => {
+    const it = q.items[i]; const qty = num(it.quantity); const want = num(text);
+    if (!qty) return setItem(i, { _total: text });
+    const before = amountMode(it) ? want + num(it.discount_amount) : (num(it.discount_pct) < 100 ? want / (1 - num(it.discount_pct) / 100) : want);
+    setItem(i, { _total: text, unit_price: Math.round((before / qty) * 10000) / 10000 });
+  };
+  const flip = (x) => (amountMode(x) ? { disc_mode: 'pct', discount_pct: 0, discount_amount: null } : { disc_mode: 'amount', discount_pct: 0, discount_amount: '' });
   const bothGroups = totals.groups.one_time.subtotal > 0 && totals.groups.recurring.subtotal > 0;
   // A draft shows product features as they are now (also for lines not saved yet); a sent quote shows the ones it was sent with.
   const ids = [...new Set(q.items.map((it) => it.product_id).filter(Boolean))];
-  const docQ = { ...q, product_features: sentAs && sentAs !== 'draft' ? q.product_features
+  const docQ = { ...q, items: calcItems, discount_amount: amountMode(q) ? num(q.discount_amount) : null, product_features: sentAs && sentAs !== 'draft' ? q.product_features
     : ids.map((id) => products.find((x) => x.id === id)).filter((p) => p?.features?.length).map((p) => ({ product_id: p.id, name: p.name, name_en: p.name_en, features: p.features })) };
 
   const save = async (e) => {
     e?.preventDefault();
     setBusy(true); setError('');
-    const body = { status: q.status, lang: q.lang, issue_date: q.issue_date, valid_until: q.valid_until || null, currency: q.currency, discount_pct: num(q.discount_pct), tax_rate: num(q.tax_rate), notes: q.notes || null,
-      items: q.items.filter((it) => it.description.trim()).map((it) => ({ product_id: it.product_id || null, description: it.description, quantity: num(it.quantity), unit_price: num(it.unit_price), discount_pct: num(it.discount_pct), billing: it.billing || 'recurring', unit: unitWord(it.unit) })) };
+    const body = { status: q.status, lang: q.lang, issue_date: q.issue_date, valid_until: q.valid_until || null, currency: q.currency, discount_pct: amountMode(q) ? 0 : num(q.discount_pct), discount_amount: amountMode(q) ? num(q.discount_amount) : null, tax_rate: num(q.tax_rate), notes: q.notes || null,
+      items: q.items.filter((it) => it.description.trim()).map((it) => ({ product_id: it.product_id || null, description: it.description, quantity: num(it.quantity), unit_price: num(it.unit_price), discount_pct: amountMode(it) ? 0 : num(it.discount_pct), discount_amount: amountMode(it) ? num(it.discount_amount) : null, billing: it.billing || 'recurring', unit: unitWord(it.unit) })) };
     try {
       if (isNew) await api('/quotes', { method: 'POST', body: { ...body, lead_id: q.lead_id } });
       else await api(`/quotes/${quote.id}`, { method: 'PATCH', body });
@@ -120,7 +132,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
           <datalist id="quote-units">{t('q.units').split(',').map((u) => <option key={u} value={u} />)}</datalist>
           <div className="table-wrap">
             <table className="items">
-              <thead><tr><th>{t('q.item')}</th><th>{t('q.billing')}</th><th>{t('q.qty')}</th><th>{t('q.unit')}</th><th>{t('q.price')}</th><th>{t('q.disc')}</th><th>{t('q.lineTotal')}</th><th /></tr></thead>
+              <thead><tr><th>{t('q.item')}</th><th>{t('q.billing')}</th><th>{t('q.qty')}</th><th>{t('q.unit')}</th><th>{t('q.price')}</th><th>{t('q.discountLine')}</th><th>{t('q.lineTotal')}</th><th /></tr></thead>
               <tbody>
                 {q.items.map((it, i) => (
                   <tr key={i}>
@@ -136,9 +148,16 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
                     <td><select value={it.billing || 'recurring'} onChange={(e) => setItem(i, { billing: e.target.value })} aria-label={t('q.billing')}><option value="recurring">{t('q.recurring')}</option><option value="one_time">{t('q.one_time')}</option></select></td>
                     <td><input type="number" min="0.01" step="0.01" dir="ltr" value={it.quantity} onChange={(e) => setItem(i, { quantity: e.target.value })} aria-label={t('q.qty')} /></td>
                     <td><input list="quote-units" value={it.unit || ''} onChange={(e) => setItem(i, { unit: e.target.value })} placeholder={t('q.unitHint')} maxLength={40} aria-label={t('q.unit')} /></td>
-                    <td><input type="number" min="0" step="0.01" dir="ltr" value={it.unit_price} onChange={(e) => setItem(i, { unit_price: e.target.value })} aria-label={t('q.price')} /></td>
-                    <td><input type="number" min="0" max="100" step="0.01" dir="ltr" value={it.discount_pct} onChange={(e) => setItem(i, { discount_pct: e.target.value })} aria-label={t('q.disc')} /></td>
-                    <td className="num line-total">{money2(totals.lines[i])}</td>
+                    <td><input type="number" min="0" step="any" dir="ltr" value={it.unit_price} onChange={(e) => setItem(i, { unit_price: e.target.value })} aria-label={t('q.price')} /></td>
+                    <td>
+                      <span className="disc-box">
+                        {amountMode(it)
+                          ? <input type="number" min="0" step="any" dir="ltr" value={it.discount_amount ?? ''} onChange={(e) => setItem(i, { discount_amount: e.target.value })} aria-label={t('q.discAmount')} />
+                          : <input type="number" min="0" max="100" step="0.01" dir="ltr" value={it.discount_pct} onChange={(e) => setItem(i, { discount_pct: e.target.value })} aria-label={t('q.disc')} />}
+                        <button type="button" className="disc-flip" onClick={() => setItem(i, flip(it))} title={t('q.discFlip')} aria-label={t('q.discFlip')}>{amountMode(it) ? q.currency : '%'}</button>
+                      </span>
+                    </td>
+                    <td><input type="number" min="0" step="any" dir="ltr" className="line-total-in" value={it._total ?? totals.lines[i]} onChange={(e) => setLineTotal(i, e.target.value)} aria-label={t('q.lineTotal')} title={t('q.lineTotalHelp')} /></td>
                     <td>{q.items.length > 1 && <button type="button" className="danger" onClick={() => setQ({ ...q, items: q.items.filter((_, j) => j !== i) })} aria-label={t('common.delete')}>✕</button>}</td>
                   </tr>
                 ))}
@@ -150,7 +169,12 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
             <label className="quote-notes">{t('q.notes')}<textarea rows="5" value={q.notes || ''} onChange={set('notes')} /></label>
             <div className="quote-sum">
               <div><span>{t('q.subtotal')}</span><b>{money2(totals.subtotal)}</b></div>
-              <div><label>{t('q.discount')}<input type="number" min="0" max="100" step="0.01" dir="ltr" value={q.discount_pct} onChange={set('discount_pct')} /></label><b>-{money2(totals.discount)}</b></div>
+              <div><label>{t('q.discountAll')}<span className="disc-box">
+                {amountMode(q)
+                  ? <input type="number" min="0" step="any" dir="ltr" value={q.discount_amount ?? ''} onChange={set('discount_amount')} aria-label={t('q.discAmount')} />
+                  : <input type="number" min="0" max="100" step="0.01" dir="ltr" value={q.discount_pct} onChange={set('discount_pct')} aria-label={t('q.disc')} />}
+                <button type="button" className="disc-flip" onClick={() => setQ({ ...q, ...flip(q) })} title={t('q.discFlip')} aria-label={t('q.discFlip')}>{amountMode(q) ? q.currency : '%'}</button>
+              </span></label><b>-{money2(totals.discount)}</b></div>
               <div><label>{t('q.tax')}<input type="number" min="0" max="100" step="0.01" dir="ltr" value={q.tax_rate} onChange={set('tax_rate')} /></label><b>{money2(totals.tax)}</b></div>
               <div className="grand"><span>{bothGroups ? t('q.firstYear') : t('q.total')}</span><b>{money2(totals.total)} {q.currency}</b></div>
               {bothGroups && <div><span>{t('q.renewal')}</span><b>{money2(totals.groups.recurring.total)} {q.currency}</b></div>}

@@ -33,10 +33,10 @@ router.get('/customers', async (req, res) => {
           WHERE (lc.id = cu.contact_id OR lc.company_id = cu.company_id) AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))) d ON true
        LEFT JOIN LATERAL (
          SELECT COALESCE(sum(d.amount) FILTER (WHERE d.due_date <= CURRENT_DATE), 0)::float AS due_now, min(d.due_date) FILTER (WHERE d.due_date > CURRENT_DATE) AS next_due,
-                (SELECT count(*)::int FROM contracts k WHERE k.customer_id = cu.id AND k.status = 'active') AS contracts
+                (SELECT count(*)::int FROM contracts k WHERE k.customer_id = cu.id AND k.status = 'active' AND k.stage = 'signed') AS contracts
            FROM contract_dues d JOIN contracts k ON k.id = d.contract_id
-          WHERE k.customer_id = cu.id AND d.paid_at IS NULL AND NOT d.voided) m ON true
-      WHERE ${VISIBLE}
+          WHERE k.customer_id = cu.id AND k.stage = 'signed' AND d.paid_at IS NULL AND NOT d.voided) m ON true
+      WHERE ${VISIBLE} AND NOT cu.is_prospect
         AND ($2::text IS NULL OR co.name ILIKE '%' || $2 || '%' OR pc.name ILIKE '%' || $2 || '%' OR pc.phone ILIKE '%' || $2 || '%' OR co.phone ILIKE '%' || $2 || '%')
       ORDER BY d.last_won_at DESC NULLS LAST, cu.created_at DESC LIMIT 1000`, [scope(req), f.q || null]));
   res.json(rows);
@@ -47,7 +47,7 @@ router.get('/customers/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
   const data = await req.db(async (q) => {
     const cu = (await q(
-      `SELECT ${COLS}, cu.notes, co.website, co.address, cu.cr_number, cu.tax_number, cu.signatory, cu.legal_address, cu.liaison_name, cu.liaison_phone, cu.liaison_email FROM ${BASE} WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
+      `SELECT ${COLS}, cu.notes, co.website, co.address, cu.cr_number, cu.tax_number, cu.signatory, cu.legal_address, cu.liaison_name, cu.liaison_phone, cu.liaison_email, cu.is_prospect FROM ${BASE} WHERE cu.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
     if (!cu) throw notFound();
     const mine = `(c.id = $2 OR c.company_id = $3)`;
     const args = [scope(req), cu.contact_id, cu.company_id];
@@ -64,6 +64,31 @@ router.get('/customers/:id', async (req, res) => {
     return { ...cu, contacts, deals, history };
   });
   res.json(data);
+});
+
+// The account behind a deal, before or after it is won: where its documents, legal details and contracts are kept.
+// Reading tells whether one exists yet; posting opens it (as a prospect) so there is somewhere to put the first file or contract.
+const leadContact = async (q, req, leadId) => {
+  const lead = (await q('SELECT l.contact_id, l.owner_id FROM leads l WHERE l.id = $1 AND ($2::uuid[] IS NULL OR l.owner_id = ANY($2))', [leadId, scope(req)])).rows[0];
+  if (!lead) throw notFound();
+  return lead;
+};
+router.get('/leads/:id/account', async (req, res) => {
+  const leadId = uuid.parse(req.params.id);
+  res.json(await req.db(async (q) => {
+    const lead = await leadContact(q, req, leadId);
+    const row = (await q(
+      `SELECT cu.id, cu.is_prospect FROM customers cu JOIN contacts c ON c.id = $1 WHERE cu.contact_id = c.id OR cu.company_id = c.company_id`, [lead.contact_id])).rows[0];
+    return row || { id: null };
+  }));
+});
+router.post('/leads/:id/account', requirePermission('leads.edit'), async (req, res) => {
+  const leadId = uuid.parse(req.params.id);
+  const made = await req.db(async (q) => {
+    const lead = await leadContact(q, req, leadId);
+    return ensureCustomer(q, req.user.tenant_id, lead.contact_id, lead.owner_id || req.user.id, req.user.id, true);
+  });
+  res.status(made.created ? 201 : 200).json({ id: made.id });
 });
 
 // Make an existing contact (or their company) a customer by hand, for accounts won before the CRM.
