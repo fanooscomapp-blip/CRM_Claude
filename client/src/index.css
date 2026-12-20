@@ -1008,3 +1008,13 @@ table.items .line-total-in { min-width:104px; font-weight:600; }
 .deal-account { margin-top:4px; } .deal-account .side-head h3 { margin:0; }
 
 .deal-files { margin-top:14px; }
+
+/* ---- Side menu in folding groups ---- */
+.nav-group { display:flex; flex-direction:column; gap:2px; } .nav-group + .nav-group { margin-top:6px; }
+.nav-head { display:flex; align-items:center; gap:8px; border:0; background:none; color:#7FA0A4; font-size:12px; font-weight:600; padding:6px 10px 4px; text-align:start; cursor:pointer; border-radius:6px; }
+.nav-head:hover { color:#fff; } .nav-head:focus-visible { outline:2px solid var(--saffron); outline-offset:1px; }
+.nav-head > span:first-child { flex:1; } .nav-head .nav-count { margin:0; } .nav-chev { font-size:14px; line-height:1; width:12px; text-align:center; opacity:.7; }
+.seg .seg-n { margin-inline-start:6px; font-size:12px; opacity:.65; font-weight:500; }
+tr.clickable { cursor:pointer; } tr.clickable:hover td { background:var(--canvas); }
+.view-switch { margin-bottom:12px; }
+@media (max-width:860px) { .msheet-group h3 { margin:14px 2px 8px; font-size:13px; color:var(--muted); font-weight:600; } .msheet-group:first-of-type h3 { margin-top:0; } }

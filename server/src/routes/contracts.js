@@ -217,6 +217,25 @@ router.put('/settings/contract-approvals', requirePermission('settings.manage'),
   res.json(b);
 });
 
+// Every contract this person may see, across customers and deals still open: the contracts screen.
+router.get('/contracts', async (req, res) => {
+  const f = z.object({ stage: z.enum(STAGES).optional(), q: z.string().trim().max(100).optional() }).parse(req.query);
+  res.json(await req.db(async (q) => {
+    const rows = (await q(
+      `SELECT ${C_COLS}, COALESCE(co.name, pc.name) AS customer_name, cu.is_prospect, u.name AS created_by_name,
+              (SELECT count(*)::int FROM contract_dues dd WHERE dd.contract_id = c.id AND NOT dd.voided AND dd.paid_at IS NULL AND dd.due_date <= CURRENT_DATE) AS overdue
+         FROM contracts c JOIN customers cu ON cu.id = c.customer_id
+         LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id LEFT JOIN users u ON u.id = c.created_by
+        WHERE ${VISIBLE} AND ($2::text IS NULL OR c.stage = $2)
+          AND ($3::text IS NULL OR c.title ILIKE '%' || $3 || '%' OR COALESCE(co.name, pc.name) ILIKE '%' || $3 || '%')
+        ORDER BY c.created_at DESC LIMIT 500`, [scope(req), f.stage || null, f.q || null])).rows;
+    await withApproval(q, req, rows);
+    const counts = (await q(
+      `SELECT c.stage, count(*)::int AS n FROM contracts c JOIN customers cu ON cu.id = c.customer_id WHERE ${VISIBLE} GROUP BY c.stage`, [scope(req)])).rows;
+    return { contracts: rows.map((c) => ({ ...c, overdue: c.stage === 'signed' ? c.overdue : 0 })), counts: Object.fromEntries(counts.map((r) => [r.stage, r.n])) };
+  }));
+});
+
 // Contracts waiting for this person's decision: pending ones written by anyone below them.
 router.get('/contract-approvals', async (req, res) => {
   const { rows } = await req.db((q) => q(

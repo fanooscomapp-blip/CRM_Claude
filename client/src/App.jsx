@@ -26,8 +26,19 @@ import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
 import { applyTheme, cachedTheme, rememberTheme } from './lib/theme.js';
 import Reminders from './pages/Reminders.jsx';
 import LibraryPage from './pages/LibraryPage.jsx';
+import ContractsPage from './pages/ContractsPage.jsx';
 
-const TABS = ['dashboard', 'pipeline', 'inbox', 'review', 'leads', 'customers', 'contacts', 'quotes', 'library', 'tasks', 'team', 'settings'];
+// The side menu, in groups that fold. The first group has no heading: it is the home screen alone.
+const NAV_GROUPS = [
+  [null, ['dashboard']],
+  ['sales', ['pipeline', 'leads', 'quotes', 'tasks']],
+  ['clients', ['customers', 'contacts', 'contracts']],
+  ['comms', ['inbox', 'review', 'library']],
+  ['admin', ['team', 'settings']],
+];
+const TABS = NAV_GROUPS.flatMap(([, keys]) => keys);
+const NAV_CLOSED_KEY = 'crm_nav_closed';
+const navClosed = () => { try { const v = JSON.parse(localStorage.getItem(NAV_CLOSED_KEY)); return Array.isArray(v) ? v : ['admin']; } catch { return ['admin']; } };
 const MOBILE_TABS = ['dashboard', 'pipeline', 'inbox', 'tasks']; // the phone's bottom bar; everything else sits under "More"
 // ?reset=... (forgot password) and ?invite=... (new teammate) both lead to the choose-a-password screen.
 const linkFromUrl = () => { const p = new URLSearchParams(window.location.search); return p.get('admin_invite') ? { token: p.get('admin_invite'), invite: true, admin: true } : p.get('invite') ? { token: p.get('invite'), invite: true } : p.get('reset') ? { token: p.get('reset') } : null; };
@@ -53,6 +64,8 @@ export default function App() {
   const [unread, setUnread] = useState(0); // unread WhatsApp messages in the conversations this person can see
   const [approvals, setApprovals] = useState(0); // quotes waiting for this person's approval
   const [contractApprovals, setContractApprovals] = useState(0); // and contracts
+  const [closed, setClosed] = useState(navClosed); // menu groups this person keeps folded, remembered on this device
+  const toggleGroup = (g) => setClosed((cur) => { const next = cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g]; try { localStorage.setItem(NAV_CLOSED_KEY, JSON.stringify(next)); } catch { /* private mode */ } return next; });
   usePulse((now) => { if (user && !user.platform) { setWaiting(now.waiting); setUnread(now.unread || 0); setApprovals(now.approvals || 0); setContractApprovals(now.contract_approvals || 0); } });
   useEffect(() => { pulseEnable(user && !user.platform); return () => pulseEnable(false); }, [user?.id, user?.platform]);
   // The company's own colours and logo, only inside its workspace: the public pages and the platform console keep the product's.
@@ -126,6 +139,10 @@ export default function App() {
   // Days left of a free trial that has not been followed by a paid period.
   const sub = user.subscription;
   const trialDays = sub?.trial_ends_at && !sub.paid_until ? Math.max(0, Math.ceil((new Date(sub.trial_ends_at) - Date.now()) / 864e5)) : null;
+  const allowed = (k) => (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'));
+  const groups = NAV_GROUPS.map(([g, keys]) => [g, keys.filter(allowed)]).filter(([, keys]) => keys.length);
+  // What waits behind each menu item.
+  const countOf = (k) => ({ review: waiting, quotes: approvals, contracts: contractApprovals, inbox: unread }[k] || 0);
   const pages = {
     dashboard: <DashboardPage user={user} can={can} goTo={goTo} />,
     pipeline: <PipelinePage user={user} can={can} openChat={openChat} goTo={goTo} />,
@@ -136,6 +153,7 @@ export default function App() {
     contacts: <ContactsPage user={user} can={can} openChat={openChat} />,
     quotes: <QuotesPage user={user} can={can} />,
     library: <LibraryPage can={can} />,
+    contracts: <ContractsPage user={user} can={can} openChat={openChat} />,
     tasks: <TasksPage user={user} can={can} />,
     team: <TeamPage user={user} can={can} />,
     settings: <SettingsPage key={settingsStart} startTab={settingsStart} user={user} can={can} />,
@@ -146,11 +164,25 @@ export default function App() {
         {branding?.logo ? <div className="side-logo own"><img src={branding.logo} alt={user.tenant.name} /></div> : <div className="side-logo"><Logo size={26} onDark /></div>}
         <div className="brand">{user.platform ? t('plat.title') : user.tenant.name}</div>
         <nav>
-          {!user.platform && TABS.filter((k) => (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
-            <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => goTo(k)}>
-              <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'quotes' && approvals > 0 && <span className="nav-count" title={t('ap.mine')}>{approvals}</span>}{k === 'customers' && contractApprovals > 0 && <span className="nav-count" title={t('cap.mine')}>{contractApprovals}</span>}{k === 'inbox' && unread > 0 && <span className="nav-count">{unread > 99 ? '99+' : unread}</span>}
-            </button>
-          ))}
+          {!user.platform && groups.map(([g, keys]) => {
+            // A folded group still shows how much is waiting inside it; the group holding the open screen never folds.
+            const folded = g && closed.includes(g) && !keys.includes(tab);
+            const inside = keys.reduce((n, k) => n + countOf(k), 0);
+            return (
+              <div key={g || 'home'} className="nav-group">
+                {g && (
+                  <button type="button" className="nav-head" onClick={() => toggleGroup(g)} aria-expanded={!folded}>
+                    <span>{t(`nav.g.${g}`)}</span>{folded && inside > 0 && <span className="nav-count">{inside}</span>}<span className="nav-chev" aria-hidden="true">{folded ? '+' : '–'}</span>
+                  </button>
+                )}
+                {!folded && keys.map((k) => (
+                  <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => goTo(k)}>
+                    <Icon name={k} /><span>{t(`nav.${k}`)}</span>{countOf(k) > 0 && <span className="nav-count">{countOf(k)}</span>}
+                  </button>
+                ))}
+              </div>
+            );
+          })}
         </nav>
         <div className="side-foot">
           <div className="me">
@@ -194,13 +226,21 @@ export default function App() {
             {branding?.logo ? <img src={branding.logo} alt="" /> : <Logo size={24} />}
             <div><strong>{user.tenant.name}</strong><small>{user.name} · {roleLabel(user.role)}</small></div>
           </div>
-          <div className="msheet-grid">
-            {TABS.filter((k) => !MOBILE_TABS.includes(k) && (k !== 'settings' || can('settings.manage') || can('integrations.manage')) && (k !== 'review' || can('leads.create'))).map((k) => (
-              <button key={k} type="button" className={tab === k ? 'active' : ''} onClick={() => { setMoreOpen(false); goTo(k); }}>
-                <Icon name={k} /><span>{t(`nav.${k}`)}</span>{k === 'review' && waiting > 0 && <span className="nav-count">{waiting}</span>}{k === 'quotes' && approvals > 0 && <span className="nav-count">{approvals}</span>}{k === 'customers' && contractApprovals > 0 && <span className="nav-count" title={t('cap.mine')}>{contractApprovals}</span>}
-              </button>
-            ))}
-          </div>
+          {groups.map(([g, keys]) => {
+            const rest = keys.filter((k) => !MOBILE_TABS.includes(k));
+            return rest.length === 0 ? null : (
+              <div key={g || 'home'} className="msheet-group">
+                {g && <h3>{t(`nav.g.${g}`)}</h3>}
+                <div className="msheet-grid">
+                  {rest.map((k) => (
+                    <button key={k} type="button" className={tab === k ? 'active' : ''} onClick={() => { setMoreOpen(false); goTo(k); }}>
+                      <Icon name={k} /><span>{t(`nav.${k}`)}</span>{countOf(k) > 0 && <span className="nav-count">{countOf(k)}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
           <div className="msheet-foot">
             <button type="button" onClick={() => { setMoreOpen(false); setChangingPassword(true); }}>{t('acct.changePassword')}</button>
             {langButton}

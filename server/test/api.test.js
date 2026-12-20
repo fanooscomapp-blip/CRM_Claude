@@ -2275,7 +2275,14 @@ test('a deal has an account before it is won: documents and a draft contract; si
   assert.deepEqual((await listed()).sort(), ['Not Yet Co', 'Soon Co']);
   const full = (await api('GET', `/api/customers/${acc2.id}`, { token: boss })).body;
   assert.deepEqual([full.is_prospect, full.cr_number], [false, '888']);
+  // the contracts screen: all of them in one list, by stage or by name
+  const made2 = (await api('POST', `/api/customers/${acc2.id}/contracts`, { token: boss, body: { title: 'Soon draft', value: 10 } })).body;
+  const all = (await api('GET', '/api/contracts', { token: boss })).body;
+  assert.deepEqual([all.contracts.map((c) => [c.title, c.customer_name, c.stage]), all.counts], [[['Soon draft', 'Soon Co', 'draft'], ['Year one', 'Not Yet Co', 'signed']], { draft: 1, signed: 1 }]);
+  assert.deepEqual((await api('GET', '/api/contracts?stage=draft', { token: boss })).body.contracts.map((c) => c.id), [made2.id]);
+  assert.deepEqual((await api('GET', '/api/contracts?q=not%20yet', { token: boss })).body.contracts.map((c) => c.title), ['Year one']);
   // someone who cannot see the deal cannot open its account
   const stranger = await signup('prosp2');
   assert.equal((await api('POST', `/api/leads/${lead.id}/account`, { token: stranger })).status, 404);
+  assert.equal((await api('GET', '/api/contracts', { token: stranger })).body.contracts.length, 0);
 });

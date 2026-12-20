@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useOnPulse } from '../lib/pulse.js';
 import { api, blobUrl, download, upload } from '../lib/api.js';
 import { t, money, dateOnly, dateTime, initials } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
-import { Contracts, DuesView } from './Contracts.jsx';
+import { Contracts } from './Contracts.jsx';
 
 const SYSTEM_TYPES = ['created', 'stage_change', 'owner_change', 'quote_created', 'quote_accepted', 'quote_approval'];
 
@@ -61,7 +60,7 @@ export function Files({ customerId, editable }) {
 }
 
 // One customer account: who they are, their people, every deal they ever had, and a single history across them.
-function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onChanged }) {
+export function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onChanged, startContract = false, startLead = null }) {
   const [cu, setCu] = useState(null);
   const [notes, setNotes] = useState('');
   const [legal, setLegal] = useState({ cr_number: '', tax_number: '', signatory: '', liaison_name: '', liaison_phone: '', liaison_email: '' }); // what a contract prints about them
@@ -202,7 +201,7 @@ function CustomerModal({ id, pipelines, users, user, can, openChat, onClose, onC
             <div className="seg side-tabs" role="tablist">
               {['contracts', 'deals', 'files', 'history'].map((k) => <button key={k} type="button" role="tab" aria-selected={side === k} className={side === k ? 'active' : ''} onClick={() => setSide(k)}>{t(`cust.tab.${k}`)}</button>)}
             </div>
-            {side === 'contracts' && <Contracts customerId={id} deals={of('won')} can={can} onChanged={onChanged} />}
+            {side === 'contracts' && <Contracts customerId={id} deals={startLead ? cu.deals.filter((d) => d.kind === 'won' || d.id === startLead) : of('won')} can={can} onChanged={onChanged} startNew={startContract} leadId={startLead} />}
             {side === 'deals' && <>
             <div className="side-head">
               <h3>{t('cust.deals')}</h3>
@@ -265,12 +264,7 @@ export default function CustomersPage({ user, can, openChat }) {
   const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [openId, setOpenId] = useState(null);
-  const [view, setView] = useState('customers');
   const [error, setError] = useState('');
-  const [waiting, setWaiting] = useState([]); // contracts made by my people that wait for my approval
-  const loadWaiting = useCallback(() => api('/contract-approvals').then(setWaiting).catch(() => {}), []);
-  useEffect(() => { loadWaiting(); }, [loadWaiting, openId]);
-  useOnPulse('contract_approvals', loadWaiting);
   const load = useCallback(async () => {
     try {
       const [list, p, u] = await Promise.all([api(`/customers${search ? `?q=${encodeURIComponent(search)}` : ''}`), api('/pipelines'), api('/users')]);
@@ -280,28 +274,10 @@ export default function CustomersPage({ user, can, openChat }) {
   useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); return () => clearTimeout(timer); }, [load, search]);
   const total = rows.reduce((n, c) => n + Number(c.won_value), 0);
 
-  const switcher = (
-    <div className="seg page-switch" role="tablist">
-      {['customers', 'dues'].map((k) => <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? 'active' : ''} onClick={() => setView(k)}>{t(`cust.view.${k}`)}</button>)}
-    </div>
-  );
   const modal = openId && <CustomerModal id={openId} pipelines={pipelines} users={users} user={user} can={can} openChat={openChat} onClose={() => setOpenId(null)} onChanged={load} />;
-  if (view === 'dues') return <>{switcher}<DuesView key={openId ? 'x' : 'y'} can={can} onOpenCustomer={setOpenId} />{modal}</>;
 
   return (
     <>
-      {switcher}
-      {waiting.length > 0 && (
-        <div className="card cap-waiting">
-          <strong>{t('cap.mine')} ({waiting.length})</strong>
-          {waiting.map((w) => (
-            <button key={w.id} type="button" className="deal-line" onClick={() => setOpenId(w.customer_id)}>
-              <span><strong>{w.title}</strong><small className="muted">{[w.customer_name, w.created_by_name].filter(Boolean).join(' · ')}</small></span>
-              <span className="deal-line-end">{w.value > 0 && <b>{money(w.value)}</b>}<span className="badge ap-pending">{t('ap.s.pending')}</span></span>
-            </button>
-          ))}
-        </div>
-      )}
       <div className="toolbar">
         <input className="search" placeholder={t('cust.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
         <div className="pipe-stats">
