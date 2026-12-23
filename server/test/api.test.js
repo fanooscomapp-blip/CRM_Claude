@@ -2262,9 +2262,22 @@ test('a deal has an account before it is won: documents and a draft contract; si
   // back to a draft is possible until money has been received
   assert.equal((await stage('draft')).status, 200);
   await stage('signed');
+  // paying says how and when, and can carry the transfer slip: a file among the customer's documents
   const due = (await mine()).dues[0];
-  await api('POST', `/api/dues/${due.id}/pay`, { token: boss, body: {} });
+  const slip = await (await fetch(`${base}/api/customers/${acc.body.id}/files?name=${encodeURIComponent('transfer.pdf')}&label=${encodeURIComponent('Payment slip')}`, { method: 'POST', headers: { authorization: `Bearer ${boss}`, 'content-type': 'application/octet-stream' }, body: Buffer.from('%PDF-1.4 slip') })).json();
+  assert.equal((await api('POST', `/api/dues/${due.id}/pay`, { token: boss, body: { file_id: crypto.randomUUID() } })).status, 400);
+  assert.equal((await api('POST', `/api/dues/${due.id}/pay`, { token: boss, body: { method: 'bitcoin' } })).status, 400);
+  assert.equal((await api('POST', `/api/dues/${due.id}/pay`, { token: boss, body: { paid_at: '2026-12-01', method: 'transfer', note: 'Ref 55', file_id: slip.id } })).status, 200);
+  const paid = (await mine()).dues[0];
+  assert.deepEqual([paid.state, paid.paid_at, paid.paid_method, paid.paid_note, paid.receipt_file_id, paid.receipt_name], ['paid', '2026-12-01', 'transfer', 'Ref 55', slip.id, 'transfer.pdf']);
+  assert.deepEqual((await api('GET', `/api/customers/${acc.body.id}/files`, { token: boss })).body.map((f) => f.name).sort(), ['register.pdf', 'transfer.pdf']);
   assert.equal((await stage('draft')).status, 409);
+  // taken back, the slip stays in the documents and the payment forgets it; removing a slip does not undo a payment
+  await api('POST', `/api/dues/${due.id}/unpay`, { token: boss });
+  assert.deepEqual([(await mine()).dues[0].paid_method, (await mine()).dues[0].receipt_file_id, (await api('GET', `/api/customers/${acc.body.id}/files`, { token: boss })).body.length], [null, null, 2]);
+  await api('POST', `/api/dues/${due.id}/pay`, { token: boss, body: { method: 'cash', file_id: slip.id } });
+  await api('DELETE', `/api/customers/${acc.body.id}/files/${slip.id}`, { token: boss });
+  assert.deepEqual([(await mine()).dues[0].state, (await mine()).dues[0].receipt_file_id], ['paid', null]);
 
   // winning a deal makes its prospect account a customer, with what was put on it earlier
   const lead2 = (await api('POST', '/api/leads', { token: boss, body: { name: 'Second', phone: '+201000005002', company: 'Soon Co' } })).body;

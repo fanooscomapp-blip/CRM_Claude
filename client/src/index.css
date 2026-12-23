@@ -1018,3 +1018,7 @@ table.items .line-total-in { min-width:104px; font-weight:600; }
 tr.clickable { cursor:pointer; } tr.clickable:hover td { background:var(--canvas); }
 .view-switch { margin-bottom:12px; }
 @media (max-width:860px) { .msheet-group h3 { margin:14px 2px 8px; font-size:13px; color:var(--muted); font-weight:600; } .msheet-group:first-of-type h3 { margin-top:0; } }
+
+.pay-what { display:flex; flex-direction:column; gap:2px; margin:0 0 12px; padding:10px 12px; background:var(--canvas); border-radius:8px; } .pay-what b { font-size:20px; }
+.slip-link { margin-inline-start:8px; font-size:12.5px; }
+.contract-head .badge[class*='cst-'] { align-self:flex-start; width:fit-content; }

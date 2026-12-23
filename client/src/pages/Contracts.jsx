@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api } from '../lib/api.js';
+import { api, upload, blobUrl, download } from '../lib/api.js';
 import { pulseNow } from '../lib/pulse.js';
 import { t, money, dateOnly } from '../lib/i18n.js';
 import { contractTemplateOf } from '../lib/contractTemplate.js';
@@ -215,14 +215,60 @@ function ContractPrint({ id, onClose }) {
   );
 }
 
+const METHODS = ['transfer', 'cash', 'cheque', 'card', 'wallet', 'other'];
+const SLIP_MAX = 10 * 1024 * 1024;
+const today10 = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+// Marking a payment received: when, how, a note, and optionally the transfer slip. The slip is saved among the
+// customer's documents and stays linked to the payment.
+function PayDialog({ due, customerId, onClose, onDone }) {
+  const [f, setF] = useState({ paid_at: today10(), method: 'transfer', note: '' });
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async (e) => {
+    e.preventDefault(); setError('');
+    if (file && file.size > SLIP_MAX) return setError(t('pay.tooBig'));
+    setBusy(true);
+    try {
+      let fileId = null;
+      if (file) {
+        const label = `${t('pay.slipLabel')} · ${money(due.amount)} · ${f.paid_at}`;
+        fileId = (await upload(`/customers/${customerId}/files?${new URLSearchParams({ name: file.name, label })}`, file)).id;
+      }
+      await api(`/dues/${due.id}/pay`, { method: 'POST', body: { paid_at: f.paid_at || null, method: f.method, note: f.note.trim() || null, file_id: fileId } });
+      onDone();
+    } catch (err) { setError(err.message); setBusy(false); }
+  };
+  return (
+    <div className="overlay top" onClick={(e) => e.stopPropagation()}>
+      <form className="card modal small" onSubmit={save}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
+        <h2>{t('pay.title')}</h2>
+        <p className="pay-what"><b dir="ltr">{money(due.amount)}</b><span className="muted">{[due.customer_name, due.contract_title, dateOnly(due.due_date)].filter(Boolean).join(' · ')}</span></p>
+        <div className="row">
+          <label>{t('pay.date')}<input type="date" value={f.paid_at} max={today10()} onChange={(e) => setF({ ...f, paid_at: e.target.value })} required /></label>
+          <label>{t('pay.method')}<select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{METHODS.map((m) => <option key={m} value={m}>{t(`pay.m.${m}`)}</option>)}</select></label>
+        </div>
+        <label>{t('pay.note')}<input value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} maxLength={200} placeholder={t('pay.noteEx')} /></label>
+        <label>{t('pay.slip')}<input type="file" accept="image/*,.pdf" onChange={(e) => { setFile(e.target.files[0] || null); setError(''); }} /><small className="muted">{t('pay.slipHelp')}</small></label>
+        {error && <div className="error">{error}</div>}
+        <div className="actions"><button className="primary" disabled={busy}>{busy ? t('lib.uploading') : t('pay.confirm')}</button><button type="button" onClick={onClose}>{t('common.close')}</button></div>
+      </form>
+    </div>
+  );
+}
+const openSlip = (customerId, d) => (/\.(pdf|png|jpe?g|webp)$/i.test(d.receipt_name || '') ? blobUrl(`/customers/${customerId}/files/${d.receipt_file_id}`).then((u) => window.open(u, '_blank', 'noopener')) : download(`/customers/${customerId}/files/${d.receipt_file_id}`, d.receipt_name));
+
 // One line per amount due, with the actions that fit its state.
-function DueLine({ d, editable, onAct }) {
+function DueLine({ d, editable, onAct, customerId, onError }) {
   return (
     <div className={`due-line ${d.state}`}>
       <span className="due-date">{dateOnly(d.due_date)}</span>
       <span className="due-amt" dir="ltr">{money(d.amount)}</span>
       <DueBadge state={d.state} />
-      <span className="muted due-note">{d.state === 'paid' ? [dateOnly(d.paid_at), d.paid_note].filter(Boolean).join(' · ') : d.note}</span>
+      <span className="muted due-note">{d.state === 'paid' ? [dateOnly(d.paid_at), d.paid_method && t(`pay.m.${d.paid_method}`), d.paid_note].filter(Boolean).join(' · ') : d.note}</span>
+      {d.state === 'paid' && d.receipt_file_id && customerId && <button type="button" className="link slip-link" onClick={() => openSlip(customerId, d).catch((e) => onError?.(e.message))}>{t('pay.viewSlip')}</button>}
       {editable && (
         <span className="due-acts">
           {d.state === 'paid' ? <button type="button" className="link" onClick={() => onAct(d, 'unpay')}>{t('due.unpay')}</button>
@@ -241,6 +287,7 @@ export function Contracts({ customerId, deals, can, onChanged, onWon, leadId = n
   const [all, setAll] = useState({});       // contract id → show every due, not only what matters now
   const [adding, setAdding] = useState(null); // contract id → { due_date, amount, note }
   const [printing, setPrinting] = useState(null); // contract id whose document is open
+  const [paying, setPaying] = useState(null);     // the due being marked as received
   useEffect(() => { if (startNew) setEditing({ lead_id: leadId || '' }); }, [startNew]); // eslint-disable-line react-hooks/exhaustive-deps
   // Draft → sent → signed. Signing starts the payments; if the contract's deal is still open, offer to win it now.
   const moveStage = async (c, stage) => {
@@ -265,9 +312,8 @@ export function Contracts({ customerId, deals, can, onChanged, onWon, leadId = n
   useEffect(() => { load(); }, [load]);
   const done = () => { load(); onChanged?.(); };
   const act = async (d, action) => {
-    let body = {};
-    if (action === 'pay') { const note = window.prompt(t('due.payNote'), ''); if (note === null) return; body = { note: note || null }; }
-    try { setError(''); await api(`/dues/${d.id}/${action}`, { method: 'POST', body }); done(); } catch (err) { setError(err.message); }
+    if (action === 'pay') return setPaying(d);
+    try { setError(''); await api(`/dues/${d.id}/${action}`, { method: 'POST', body: {} }); done(); } catch (err) { setError(err.message); }
   };
   const addDue = async (e, id) => {
     e.preventDefault();
@@ -314,7 +360,7 @@ export function Contracts({ customerId, deals, can, onChanged, onWon, leadId = n
                 </span>}
               </div>
             )}
-            {shown.map((d) => <DueLine key={d.id} d={c.stage === 'signed' ? d : { ...d, state: 'planned' }} editable={editable && c.stage === 'signed'} onAct={act} />)}
+            {shown.map((d) => <DueLine key={d.id} d={c.stage === 'signed' ? d : { ...d, state: 'planned' }} editable={editable && c.stage === 'signed'} onAct={act} customerId={customerId} onError={setError} />)}
             <div className="contract-foot">
               <button type="button" className="link" onClick={() => setPrinting(c.id)}>{t('cd.open')}</button>
               {editable && c.stage === 'signed' && c.status === 'active' && !c.dues.some((x) => x.state === 'paid') && <button type="button" className="link" onClick={() => window.confirm(t('cst.unsignConfirm')) && moveStage(c, 'sent')}>{t('cst.unsign')}</button>}
@@ -334,6 +380,7 @@ export function Contracts({ customerId, deals, can, onChanged, onWon, leadId = n
         );
       })}
       {printing && <ContractPrint id={printing} onClose={() => setPrinting(null)} />}
+      {paying && <PayDialog due={paying} customerId={customerId} onClose={() => setPaying(null)} onDone={() => { setPaying(null); done(); }} />}
       {editing && <ContractModal customerId={customerId} contract={editing} deals={deals} can={can} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); done(); }} />}
     </>
   );
@@ -345,12 +392,12 @@ export function DuesView({ can, onOpenCustomer }) {
   const [search, setSearch] = useState('');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [paying, setPaying] = useState(null); // the due being marked as received
   const load = useCallback(() => api(`/dues?state=${state}${search ? `&q=${encodeURIComponent(search)}` : ''}`).then(setData).catch((e) => setError(e.message)), [state, search]);
   useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); return () => clearTimeout(timer); }, [load, search]);
   const act = async (d, action) => {
-    let body = {};
-    if (action === 'pay') { const note = window.prompt(t('due.payNote'), ''); if (note === null) return; body = { note: note || null }; }
-    try { setError(''); await api(`/dues/${d.id}/${action}`, { method: 'POST', body }); load(); } catch (err) { setError(err.message); }
+    if (action === 'pay') return setPaying(d);
+    try { setError(''); await api(`/dues/${d.id}/${action}`, { method: 'POST', body: {} }); load(); } catch (err) { setError(err.message); }
   };
   const editable = can('leads.edit');
   return (
@@ -378,7 +425,8 @@ export function DuesView({ can, onOpenCustomer }) {
                 <td><strong>{d.customer_name}</strong></td>
                 <td>{d.contract_title}{d.note && <div className="muted">{d.note}</div>}</td>
                 <td dir="ltr" className="num">{money(d.amount)}</td>
-                <td><DueBadge state={d.state} />{d.state === 'paid' && <div className="muted">{[dateOnly(d.paid_at), d.paid_note].filter(Boolean).join(' · ')}</div>}</td>
+                <td onClick={(e) => d.receipt_file_id && e.stopPropagation()}><DueBadge state={d.state} />{d.state === 'paid' && <div className="muted">{[dateOnly(d.paid_at), d.paid_method && t(`pay.m.${d.paid_method}`), d.paid_note].filter(Boolean).join(' · ')}
+                  {d.receipt_file_id && <button type="button" className="link slip-link" onClick={() => openSlip(d.customer_id, d).catch((e) => setError(e.message))}>{t('pay.viewSlip')}</button>}</div>}</td>
                 <td>{d.owner_name}</td>
                 <td onClick={(e) => e.stopPropagation()}>{editable && (d.state === 'paid'
                   ? <button type="button" className="link" onClick={() => act(d, 'unpay')}>{t('due.unpay')}</button>
@@ -389,6 +437,7 @@ export function DuesView({ can, onOpenCustomer }) {
         </table>
         {data && data.items.length === 0 && <p className="muted pad">{t('due.none')}</p>}
       </div>
+      {paying && <PayDialog due={paying} customerId={paying.customer_id} onClose={() => setPaying(null)} onDone={() => { setPaying(null); load(); }} />}
     </>
   );
 }

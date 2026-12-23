@@ -52,6 +52,7 @@ const C_COLS = `c.id, c.customer_id, c.lead_id, c.title, c.value::float AS value
   c.approval, c.approval_note, c.approval_at, c.approved_value::float AS approved_value, (SELECT au.name FROM users au WHERE au.id = c.approval_by) AS approval_by_name,
   CASE WHEN c.warranty_until IS NULL THEN 'none' WHEN c.warranty_until >= CURRENT_DATE THEN 'active' ELSE 'expired' END AS warranty`;
 const D_COLS = `d.id, d.contract_id, ${d('d.due_date')} AS due_date, d.amount::float AS amount, d.note, d.manual, d.voided, ${d('d.paid_at')} AS paid_at, d.paid_note,
+  d.paid_method, d.receipt_file_id, (SELECT rf.name FROM customer_files rf WHERE rf.id = d.receipt_file_id) AS receipt_name,
   CASE WHEN d.voided THEN 'void' WHEN d.paid_at IS NOT NULL THEN 'paid' WHEN d.due_date < CURRENT_DATE THEN 'overdue' WHEN d.due_date = CURRENT_DATE THEN 'today' ELSE 'upcoming' END AS state`;
 
 // A contract (or a due) the person may see: its customer must be visible to them.
@@ -338,13 +339,17 @@ router.post('/contracts/:id/dues', requirePermission('leads.edit'), async (req, 
 router.post('/dues/:id/:action', requirePermission('leads.edit'), async (req, res) => {
   const id = uuid.parse(req.params.id);
   const action = z.enum(['pay', 'unpay', 'void', 'restore']).parse(req.params.action);
-  const b = z.object({ paid_at: day, note: z.string().trim().max(200).nullish() }).parse(req.body || {});
+  // Paying can say how the money came and point at the slip, a file already put among the customer's documents.
+  const b = z.object({ paid_at: day, note: z.string().trim().max(200).nullish(),
+    method: z.enum(['transfer', 'cash', 'cheque', 'card', 'wallet', 'other']).nullish(), file_id: uuid.nullish() }).parse(req.body || {});
   const n = await req.db(async (q) => {
-    const due = (await q(`SELECT d.id FROM contract_dues d JOIN contracts c ON c.id = d.contract_id JOIN customers cu ON cu.id = c.customer_id WHERE d.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
+    const due = (await q(`SELECT d.id, c.customer_id FROM contract_dues d JOIN contracts c ON c.id = d.contract_id JOIN customers cu ON cu.id = c.customer_id WHERE d.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
     if (!due) throw notFound();
-    const sql = action === 'pay' ? 'paid_at = COALESCE($2::date, CURRENT_DATE), paid_note = $3, paid_by = $4, voided = false'
-      : action === 'unpay' ? 'paid_at = NULL, paid_note = NULL, paid_by = NULL' : action === 'void' ? 'voided = true, paid_at = NULL' : 'voided = false';
-    return (await q(`UPDATE contract_dues SET ${sql} WHERE id = $1`, action === 'pay' ? [id, b.paid_at || null, b.note || null, req.user.id] : [id])).rowCount;
+    if (action === 'pay' && b.file_id && !(await q('SELECT 1 FROM customer_files WHERE id = $1 AND customer_id = $2', [b.file_id, due.customer_id])).rowCount) throw new HttpError(400, 'Unknown file');
+    // Taking a payment back forgets how it was paid; the slip itself stays among the documents.
+    const sql = action === 'pay' ? 'paid_at = COALESCE($2::date, CURRENT_DATE), paid_note = $3, paid_by = $4, paid_method = $5, receipt_file_id = $6, voided = false'
+      : action === 'unpay' ? 'paid_at = NULL, paid_note = NULL, paid_by = NULL, paid_method = NULL, receipt_file_id = NULL' : action === 'void' ? 'voided = true, paid_at = NULL' : 'voided = false';
+    return (await q(`UPDATE contract_dues SET ${sql} WHERE id = $1`, action === 'pay' ? [id, b.paid_at || null, b.note || null, req.user.id, b.method || null, b.file_id || null] : [id])).rowCount;
   });
   if (!n) throw notFound();
   res.json({ id });
