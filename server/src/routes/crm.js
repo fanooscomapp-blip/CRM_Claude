@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { decidesFor } from '../lib/approvals.js';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
 import { assertLeadSlot, tenantPlan } from '../lib/limits.js';
@@ -572,10 +573,8 @@ router.get('/pulse', async (req, res) => {
             (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM leads) AS leads,
             -- reminders waiting to pop up for this person, and quotes waiting for their approval
             (SELECT count(*) || ':' || COALESCE(max(t.remind_at)::text, '') FROM tasks t WHERE ${DUE_NOW.replace('$1', '$2')}) AS due,
-            (SELECT count(*)::int FROM quotes qt WHERE qt.approval = 'pending' AND qt.created_by IN (
-               WITH RECURSIVE below AS (SELECT u.id FROM users u WHERE u.manager_id = $2 UNION SELECT u.id FROM users u JOIN below b ON u.manager_id = b.id) SELECT id FROM below)) AS approvals,
-            (SELECT count(*)::int FROM contracts ct WHERE ct.approval = 'pending' AND ct.status = 'active' AND ct.created_by IN (
-               WITH RECURSIVE below AS (SELECT u.id FROM users u WHERE u.manager_id = $2 UNION SELECT u.id FROM users u JOIN below b ON u.manager_id = b.id) SELECT id FROM below)) AS contract_approvals`, [req.scopeIds ?? null, req.user.id]))).rows[0];
+            (SELECT count(*)::int FROM quotes qt WHERE qt.approval = 'pending' AND qt.created_by IN ${decidesFor('$2')}) AS approvals,
+            (SELECT count(*)::int FROM contracts ct WHERE ct.approval = 'pending' AND ct.status = 'active' AND ct.created_by IN ${decidesFor('$2')}) AS contract_approvals`, [req.scopeIds ?? null, req.user.id]))).rows[0];
   res.set('Cache-Control', 'no-store').json({ waiting: req.can('leads.create') ? r.waiting : 0, unread: r.unread, intake: `${r.waiting}:${r.intake}`, inbox: r.inbox, leads: r.leads, due: r.due, approvals: r.approvals, contract_approvals: r.contract_approvals });
 });
 

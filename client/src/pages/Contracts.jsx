@@ -307,7 +307,7 @@ export function Contracts({ customerId, deals, can, onChanged, onWon, leadId = n
             {c.stage !== 'signed' && c.status === 'active' && (
               <div className="cst-bar">
                 <span>{t(c.stage === 'draft' ? 'cst.draftHelp' : 'cst.sentHelp')}</span>
-                {editable && <span className="cst-acts">
+                {editable && ['not_needed', 'approved'].includes(c.approval_state || 'not_needed') && <span className="cst-acts">
                   {c.stage === 'draft' && <button type="button" onClick={() => moveStage(c, 'sent')}>{t('cst.markSent')}</button>}
                   {c.stage === 'sent' && <button type="button" className="link" onClick={() => moveStage(c, 'draft')}>{t('cst.backDraft')}</button>}
                   <button type="button" className="primary" onClick={() => moveStage(c, 'signed')}>{t('cst.markSigned')}</button>

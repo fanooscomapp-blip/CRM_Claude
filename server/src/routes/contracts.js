@@ -5,7 +5,7 @@ import { requirePermission } from '../middleware/auth.js';
 import { fillDues } from '../lib/contracts.js';
 import { VISIBLE } from './customers.js';
 import { getCompany } from './quotes.js';
-import { managersOf } from '../lib/approvals.js';
+import { managersOf, decidesFor } from '../lib/approvals.js';
 import { notify } from '../lib/contacts.js';
 
 const router = Router();
@@ -239,11 +239,10 @@ router.get('/contracts', async (req, res) => {
 // Contracts waiting for this person's decision: pending ones written by anyone below them.
 router.get('/contract-approvals', async (req, res) => {
   const { rows } = await req.db((q) => q(
-    `WITH RECURSIVE below AS (SELECT u.id FROM users u WHERE u.manager_id = $1 UNION SELECT u.id FROM users u JOIN below b ON u.manager_id = b.id)
-     SELECT c.id, c.title, c.value::float AS value, c.customer_id, c.approval_requested_at, COALESCE(co.name, pc.name) AS customer_name, u.name AS created_by_name
+    `SELECT c.id, c.title, c.value::float AS value, c.customer_id, c.approval_requested_at, COALESCE(co.name, pc.name) AS customer_name, u.name AS created_by_name
        FROM contracts c JOIN customers cu ON cu.id = c.customer_id LEFT JOIN companies co ON co.id = cu.company_id LEFT JOIN contacts pc ON pc.id = cu.contact_id
        LEFT JOIN users u ON u.id = c.created_by
-      WHERE c.approval = 'pending' AND c.status = 'active' AND c.created_by IN (SELECT id FROM below) ORDER BY c.approval_requested_at`, [req.user.id]));
+      WHERE c.approval = 'pending' AND c.status = 'active' AND c.created_by IN ${decidesFor('$1')} ORDER BY c.approval_requested_at`, [req.user.id]));
   res.json(rows);
 });
 
@@ -302,6 +301,11 @@ router.post('/contracts/:id/stage', requirePermission('leads.edit'), async (req,
   res.json(await req.db(async (q) => {
     const cur = await contractOf(q, req, id);
     const row = (await q('SELECT stage, lead_id, customer_id FROM contracts WHERE id = $1', [id])).rows[0];
+    if (stage !== 'draft' && row.stage !== stage) {
+      const full = (await q(`SELECT ${C_COLS} FROM contracts c WHERE c.id = $1`, [id])).rows[0];
+      const [st] = await withApproval(q, req, [full]);
+      if (!['not_needed', 'approved'].includes(st.approval_state)) throw new HttpError(409, 'This contract needs a manager approval first');
+    }
     if (row.stage === 'signed' && stage !== 'signed' && (await q('SELECT 1 FROM contract_dues WHERE contract_id = $1 AND paid_at IS NOT NULL LIMIT 1', [id])).rowCount) {
       throw new HttpError(409, 'A contract with payments received stays signed');
     }

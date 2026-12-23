@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
 import { requirePermission } from '../middleware/auth.js';
 import sanitizeHtml from 'sanitize-html';
-import { getRule, topDiscount, managersOf, approvalState } from '../lib/approvals.js';
+import { getRule, topDiscount, managersOf, approvalState, decidesFor } from '../lib/approvals.js';
 import { notify } from '../lib/contacts.js';
 
 const router = Router();
@@ -124,15 +124,12 @@ router.put('/settings/approvals', requirePermission('settings.manage'), async (r
 });
 
 // Quotes waiting for this person's decision: pending ones written by anyone below them.
-const BELOW = `WITH RECURSIVE below AS (
-  SELECT u.id FROM users u WHERE u.manager_id = $1
-  UNION SELECT u.id FROM users u JOIN below b ON u.manager_id = b.id)`;
 router.get('/approvals', async (req, res) => {
   const { rows } = await req.db((q) => q(
-    `${BELOW} SELECT qt.id, qt.seq, qt.ref, qt.total::float AS total, qt.currency, qt.discount_pct::float AS discount_pct, qt.approval_requested_at, qt.lead_id,
+    `SELECT qt.id, qt.seq, qt.ref, qt.total::float AS total, qt.currency, qt.discount_pct::float AS discount_pct, qt.approval_requested_at, qt.lead_id,
             c.name AS contact_name, co.name AS company_name, u.name AS created_by_name
        FROM quotes qt JOIN leads l ON l.id = qt.lead_id JOIN contacts c ON c.id = l.contact_id LEFT JOIN companies co ON co.id = c.company_id JOIN users u ON u.id = qt.created_by
-      WHERE qt.approval = 'pending' AND qt.created_by IN (SELECT id FROM below) ORDER BY qt.approval_requested_at`, [req.user.id]));
+      WHERE qt.approval = 'pending' AND qt.created_by IN ${decidesFor('$1')} ORDER BY qt.approval_requested_at`, [req.user.id]));
   res.json(rows);
 });
 
