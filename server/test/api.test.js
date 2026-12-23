@@ -2287,39 +2287,32 @@ test('a deal has an account before it is won: documents and a draft contract; si
   assert.equal((await api('GET', '/api/contracts', { token: stranger })).body.contracts.length, 0);
 });
 
-test('approvals with nobody set above: the administrators decide, so leaving the manager empty is not a way around the rule', async () => {
+test('approvals follow the team structure: nobody above means no approval; with a manager, a contract cannot be sent or signed around it', async () => {
   const boss = await signup('nomgr');
+  const me = (await api('GET', '/api/auth/me', { token: boss })).body;
   const role = (await api('GET', '/api/roles', { token: boss })).body.roles.find((r) => r.name === 'Sales Agent');
-  await api('POST', '/api/users', { token: boss, body: { name: 'Loose', email: `loose-${uniq}@example.com`, role_id: role.id, password } }); // no manager
+  const made = (await api('POST', '/api/users', { token: boss, body: { name: 'Loose', email: `loose-${uniq}@example.com`, role_id: role.id, password } })).body; // no manager
   const rep = (await login(`loose-${uniq}@example.com`)).body.token;
   await api('PUT', '/api/settings/approvals', { token: boss, body: { mode: 'always' } });
   await api('PUT', '/api/settings/contract-approvals', { token: boss, body: { mode: 'always' } });
   const lead = (await api('POST', '/api/leads', { token: rep, body: { name: 'Free', phone: '+201000004001', company: 'Loose Co' } })).body;
-
-  // quote: held until an administrator approves
   const quote = (await api('POST', '/api/quotes', { token: rep, body: { lead_id: lead.id, items: [{ description: 'x', quantity: 1, unit_price: 100 }] } })).body;
-  const q1 = (await api('GET', `/api/quotes/${quote.id}`, { token: rep })).body;
-  assert.deepEqual([q1.approval_state, q1.can_approve], ['needed', false]);
-  assert.equal((await api('PATCH', `/api/quotes/${quote.id}`, { token: rep, body: { status: 'sent', items: q1.items } })).status, 409);
-  assert.equal((await api('POST', `/api/quotes/${quote.id}/approval`, { token: rep, body: { action: 'request' } })).status, 200);
-  assert.deepEqual((await api('GET', '/api/approvals', { token: boss })).body.map((x) => x.id), [quote.id]);
-  assert.equal((await api('GET', `/api/quotes/${quote.id}`, { token: boss })).body.can_approve, true);
-
-  // contract: the same, and it cannot be marked sent or signed around the approval
   const acc = (await api('POST', `/api/leads/${lead.id}/account`, { token: rep })).body;
   const con = (await api('POST', `/api/customers/${acc.id}/contracts`, { token: rep, body: { title: 'Held', value: 500, lead_id: lead.id } })).body;
   const mine = async (tk) => (await api('GET', `/api/customers/${acc.id}/contracts`, { token: tk })).body.find((c) => c.id === con.id);
-  assert.deepEqual([(await mine(rep)).approval_state, (await mine(rep)).can_approve, (await mine(boss)).can_approve], ['needed', false, true]);
   const stage = (tk, x) => api('POST', `/api/contracts/${con.id}/stage`, { token: tk, body: { stage: x } });
+
+  // nobody above: free to go, even under "always"
+  assert.deepEqual([(await api('GET', `/api/quotes/${quote.id}`, { token: rep })).body.approval_state, (await mine(rep)).approval_state], ['not_needed', 'not_needed']);
+  assert.equal((await stage(rep, 'sent')).status, 200);
+  await stage(rep, 'draft');
+
+  // given a manager, the same work is held: the quote, and the contract's way to sent or signed
+  assert.equal((await api('PATCH', `/api/users/${made.id}`, { token: boss, body: { manager_id: me.id } })).status, 200);
+  assert.deepEqual([(await api('GET', `/api/quotes/${quote.id}`, { token: rep })).body.approval_state, (await mine(rep)).approval_state, (await mine(boss)).can_approve], ['needed', 'needed', true]);
   assert.deepEqual([(await stage(rep, 'sent')).status, (await stage(rep, 'signed')).status], [409, 409]);
   await api('POST', `/api/contracts/${con.id}/approval`, { token: rep, body: { action: 'request' } });
-  assert.deepEqual((await api('GET', '/api/contract-approvals', { token: boss })).body.map((x) => x.id), [con.id]);
-  const pulse = (await api('GET', '/api/pulse', { token: boss })).body;
-  assert.deepEqual([pulse.approvals, pulse.contract_approvals, (await api('GET', '/api/pulse', { token: rep })).body.approvals], [1, 1, 0]);
+  assert.equal((await stage(rep, 'sent')).status, 409); // asked is not approved
   assert.equal((await api('POST', `/api/contracts/${con.id}/approval`, { token: boss, body: { action: 'approve' } })).status, 200);
   assert.equal((await stage(rep, 'sent')).status, 200);
-
-  // the administrator's own work, with nobody above, needs no one
-  const own = (await api('POST', '/api/quotes', { token: boss, body: { lead_id: lead.id, items: [{ description: 'y', quantity: 1, unit_price: 5 }] } })).body;
-  assert.equal((await api('GET', `/api/quotes/${own.id}`, { token: boss })).body.approval_state, 'not_needed');
 });

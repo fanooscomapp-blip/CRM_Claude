@@ -6,10 +6,8 @@ export const getRule = async (q) => ({ ...RULE_DEFAULT, ...((await q("SELECT val
 // The highest discount on a quote: the one on the whole quote, or the largest on any line.
 export const topDiscount = (items, discountPct) => Math.max(Number(discountPct) || 0, ...items.map((it) => Number(it.discount_pct) || 0));
 
-// Who decides on what a person makes, nearest first: everyone above them. Someone with nobody set above them is
-// not thereby free of approval: the company's administrators (those who manage its settings) decide instead. Only an
-// administrator with nobody above answers to no one.
-const ADMIN = "r.permissions ? 'settings.manage'";
+// Everyone above a person, nearest first. Someone with nobody set above them has no one to ask, and so needs no
+// approval: a company that wants a person's work approved gives that person a manager.
 export async function managersOf(q, userId) {
   if (!userId) return [];
   const { rows } = await q(
@@ -17,19 +15,12 @@ export async function managersOf(q, userId) {
        SELECT u.manager_id AS id, 1 AS depth FROM users u WHERE u.id = $1
        UNION ALL SELECT m.manager_id, up.depth + 1 FROM up JOIN users m ON m.id = up.id WHERE up.id IS NOT NULL AND up.depth < 12)
      SELECT up.id, u.name, u.is_active FROM up JOIN users u ON u.id = up.id WHERE up.id IS NOT NULL ORDER BY up.depth`, [userId]);
-  if (rows.length) return rows;
-  if ((await q(`SELECT 1 FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = $1 AND ${ADMIN}`, [userId])).rowCount) return [];
-  return (await q(`SELECT u.id, u.name, u.is_active FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id <> $1 AND u.is_active AND ${ADMIN} ORDER BY u.created_at`, [userId])).rows;
+  return rows;
 }
 // The same rule seen from the other side, as SQL: the ids of the people whose quotes and contracts the person in
-// parameter `p` decides on. Everyone below them, and, for an administrator, everyone who has nobody above and is
-// not an administrator themselves.
+// parameter `p` decides on, which is everyone below them.
 export const decidesFor = (p) => `(WITH RECURSIVE below AS (SELECT u.id FROM users u WHERE u.manager_id = ${p} UNION SELECT u.id FROM users u JOIN below b ON u.manager_id = b.id)
-  SELECT id FROM below
-  UNION
-  SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
-   WHERE u.manager_id IS NULL AND u.id <> ${p} AND NOT (${ADMIN})
-     AND EXISTS (SELECT 1 FROM users me JOIN roles mr ON mr.id = me.role_id WHERE me.id = ${p} AND mr.permissions ? 'settings.manage'))`;
+  SELECT id FROM below)`;
 
 // Where a quote stands: 'not_needed', 'needed' (ask, or ask again after a price change), 'pending', 'approved', 'rejected'.
 export function approvalState(rule, quote, total, discount, hasManager) {
