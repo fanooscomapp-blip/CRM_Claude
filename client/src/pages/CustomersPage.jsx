@@ -10,14 +10,14 @@ const fileSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Ma
 
 // The account's documents: the register, the tax card, signed contracts. Pictures and PDFs open in a new tab,
 // anything else downloads.
-export function Files({ customerId, editable }) {
+export function Files({ customerId, editable, onCount }) {
   const [files, setFiles] = useState([]);
   const [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const input = useRef(null);
   const base = `/customers/${customerId}/files`;
-  const load = useCallback(() => api(base).then(setFiles).catch((e) => setError(e.message)), [base]);
+  const load = useCallback(() => api(base).then((list) => { setFiles(list); onCount?.(list.length); }).catch((e) => setError(e.message)), [base]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);
   const add = async (list) => {
     setBusy(true); setError('');

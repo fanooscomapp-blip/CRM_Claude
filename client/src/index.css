@@ -1022,3 +1022,12 @@ tr.clickable { cursor:pointer; } tr.clickable:hover td { background:var(--canvas
 .pay-what { display:flex; flex-direction:column; gap:2px; margin:0 0 12px; padding:10px 12px; background:var(--canvas); border-radius:8px; } .pay-what b { font-size:20px; }
 .slip-link { margin-inline-start:8px; font-size:12.5px; }
 .contract-head .badge[class*='cst-'] { align-self:flex-start; width:fit-content; }
+
+/* ---- Deal card: its side in tabs ---- */
+.lead-side .side-tabs { margin:0 0 14px; margin-inline-end:34px; max-width:calc(100% - 34px); overflow-x:auto; scrollbar-width:thin; }
+.lead-side .side-tabs button { flex:0 0 auto; white-space:nowrap; padding:7px 12px; }
+.tab-n { margin-inline-start:6px; font-size:11.5px; font-weight:600; background:var(--line-soft); color:#55696D; border-radius:999px; padding:1px 7px; }
+.tab-n.alert { background:var(--saffron); color:var(--ink); } .seg button.active .tab-n:not(.alert) { background:#fff; }
+.lead-side .siblings { margin-bottom:10px; }
+
+.lead-side .side-tabs button { padding:6px 9px; font-size:13px; } .lead-side .side-tabs .tab-n { margin-inline-start:4px; padding:1px 6px; }

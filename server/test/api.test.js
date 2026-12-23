@@ -2228,7 +2228,7 @@ test('a deal has an account before it is won: documents and a draft contract; si
   const acc = await api('POST', `/api/leads/${lead.id}/account`, { token: boss });
   assert.equal(acc.status, 201);
   assert.equal((await api('POST', `/api/leads/${lead.id}/account`, { token: boss })).body.id, acc.body.id); // the same account every time
-  assert.deepEqual((await api('GET', `/api/leads/${lead.id}/account`, { token: boss })).body, { id: acc.body.id, is_prospect: true });
+  assert.deepEqual((await api('GET', `/api/leads/${lead.id}/account`, { token: boss })).body, { id: acc.body.id, is_prospect: true, contracts: 0, contracts_pending: 0, files: 0 });
   const listed = async () => (await api('GET', '/api/customers', { token: boss })).body.map((c) => c.name);
   assert.deepEqual(await listed(), []); // not a customer yet
 

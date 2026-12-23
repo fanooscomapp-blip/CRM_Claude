@@ -78,7 +78,11 @@ router.get('/leads/:id/account', async (req, res) => {
   res.json(await req.db(async (q) => {
     const lead = await leadContact(q, req, leadId);
     const row = (await q(
-      `SELECT cu.id, cu.is_prospect FROM customers cu JOIN contacts c ON c.id = $1 WHERE cu.contact_id = c.id OR cu.company_id = c.company_id`, [lead.contact_id])).rows[0];
+      `SELECT cu.id, cu.is_prospect,
+              (SELECT count(*)::int FROM contracts k WHERE k.customer_id = cu.id) AS contracts,
+              (SELECT count(*)::int FROM contracts k WHERE k.customer_id = cu.id AND k.approval = 'pending') AS contracts_pending,
+              (SELECT count(*)::int FROM customer_files f WHERE f.customer_id = cu.id) AS files
+         FROM customers cu JOIN contacts c ON c.id = $1 WHERE cu.contact_id = c.id OR cu.company_id = c.company_id`, [lead.contact_id])).rows[0];
     return row || { id: null };
   }));
 });

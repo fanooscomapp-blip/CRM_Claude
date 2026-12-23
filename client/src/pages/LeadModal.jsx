@@ -85,7 +85,8 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
   };
   // The contact's WhatsApp conversation, shown in the card's "WhatsApp" tab.
   const [chat, setChat] = useState(null);
-  const [view, setView] = useState('activity');
+  const [view, setView] = useState('follow'); // which tab of the card's side is open
+  const [accCounts, setAccCounts] = useState({ contracts: 0, contracts_pending: 0, files: 0 });
   const loadChat = () => (lead?.contact_id ? api(`/conversations/by-contact/${lead.contact_id}`).then((r) => { setChat(r); return r; }).catch(() => setChat({ connected: false, conversation: null })) : Promise.resolve(null));
   useEffect(() => { if (!isNew && lead.phone) loadChat().then((r) => { if (r?.conversation && (lead.source === 'whatsapp' || r.conversation.unread > 0)) setView('chat'); }); }, [lead?.id]);
   const startChat = () => api('/conversations', { method: 'POST', body: { contact_id: lead.contact_id } }).then(loadChat).catch((err) => setError(err.message));
@@ -183,6 +184,24 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                   {t('lead.otherDeals')} {siblings.map((d) => <span key={d.id} className={`badge stage-${d.stage_kind}`}>{d.title} · {d.stage_name}</span>)}
                 </div>
               )}
+              {/* The card's side in tabs, like a customer's: one thing at a time, with a count on each tab. */}
+              <div className="seg lead-tabs side-tabs" role="tablist">
+                {[
+                  ['follow', t('lead.tab.follow'), tasks.filter((x) => !x.done_at).length, tasks.some((x) => !x.done_at && new Date(x.due_at) < Date.now())],
+                  lead.phone && ['chat', t('lead.chat'), chat?.conversation?.unread || 0, (chat?.conversation?.unread || 0) > 0],
+                  ['quotes', t('lead.tab.quotes'), quotes.length, quotes.some((x) => x.approval === 'pending')],
+                  ['contracts', t('da.contracts'), accCounts.contracts, accCounts.contracts_pending > 0],
+                  ['files', t('cust.tab.files'), accCounts.files, false],
+                  ['materials', t('lead.tab.materials'), materials.length, false],
+                ].filter(Boolean).map(([k, label, n, alert]) => (
+                  <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? 'active' : ''} onClick={() => setView(k)}>
+                    {label}{n > 0 && <span className={alert ? 'tab-n alert' : 'tab-n'}>{n}</span>}
+                  </button>
+                ))}
+              </div>
+
+              {view === 'follow' && (
+                <>
               <div className="side-head">
                 <h3>{t('lead.tasks')}</h3>
                 <button type="button" onClick={() => setTaskEditing({})}>{t('task.add')}</button>
@@ -198,45 +217,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                 </div>
               ))}
 
-              <div className="side-head spaced-top">
-                <h3>{t('q.quotes')}</h3>
-                {can('leads.edit') && <button type="button" onClick={() => setQuoteEditing({ lead_id: lead.id })}>{t('q.new')}</button>}
-              </div>
-              {quotes.map((qt) => (
-                <button key={qt.id} type="button" className="deal-line" onClick={() => setQuoteEditing(qt)}>
-                  <span><strong dir="ltr">{qt.ref || `#${qt.seq}`}</strong><small className="muted" dir="ltr">{qt.issue_date}</small></span>
-                  <span className="deal-line-end"><b>{money2(qt.total)} {qt.currency}</b><span className={`badge q-${qt.status}`}>{t(`q.status.${qt.status}`)}</span></span>
-                </button>
-              ))}
-
-              <div className="side-head spaced-top">
-                <h3>{t('lib.materials')}</h3>
-                {can('leads.edit') && <button type="button" onClick={() => setSendingMat(true)}>{t('lib.send')}</button>}
-              </div>
-              {materials.length === 0 ? <p className="muted">{t('lib.noneSent')}</p> : <SentList sent={materials} compact />}
-
-              {/* Documents and contracts from the first stage on: they sit on the account behind the deal. */}
-              <DealAccount lead={lead} can={can} onWon={onSaved} />
-
-              {/* The deal's WhatsApp chat sits beside its activity, so nobody has to leave the card to read or answer. */}
-              <div className="seg lead-tabs" role="tablist">
-                <button type="button" role="tab" aria-selected={view === 'activity'} className={view === 'activity' ? 'active' : ''} onClick={() => setView('activity')}>{t('lead.activity')}</button>
-                {lead.phone && <button type="button" role="tab" aria-selected={view === 'chat'} className={view === 'chat' ? 'active' : ''} onClick={() => setView('chat')}>{t('lead.chat')}{chat?.conversation?.unread > 0 && view !== 'chat' && <span className="nav-count">{chat.conversation.unread}</span>}</button>}
-              </div>
-              {view === 'chat' ? (
-                <div className="lead-chat">
-                  {!chat ? <p className="muted">{t('app.loading')}</p>
-                    : chat.conversation ? <Thread conv={chat.conversation} users={users} can={can} onChanged={loadChat} embedded />
-                    : !chat.connected ? <p className="muted">{t('lead.chatNoConn')}</p>
-                    : (
-                      <div className="lead-chat-empty">
-                        <p className="muted">{t('lead.chatNone')}</p>
-                        {editable && <button type="button" className="wa-button" onClick={startChat}>{t('lead.chatStart')}</button>}
-                      </div>
-                    )}
-                </div>
-              ) : (
-                <>
+                  <div className="side-head spaced-top"><h3>{t('lead.activity')}</h3></div>
                 <form className="row" onSubmit={addActivity}>
                   <select className="narrow" value={entry.type} onChange={(e) => setEntry({ ...entry, type: e.target.value })}>
                     {ACTIVITY_TYPES.map((k) => <option key={k} value={k}>{t(`act.${k}`)}</option>)}
@@ -254,6 +235,49 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
                 </div>
                 </>
               )}
+              {view === 'chat' && (
+                <div className="lead-chat">
+                  {!chat ? <p className="muted">{t('app.loading')}</p>
+                    : chat.conversation ? <Thread conv={chat.conversation} users={users} can={can} onChanged={loadChat} embedded />
+                    : !chat.connected ? <p className="muted">{t('lead.chatNoConn')}</p>
+                    : (
+                      <div className="lead-chat-empty">
+                        <p className="muted">{t('lead.chatNone')}</p>
+                        {editable && <button type="button" className="wa-button" onClick={startChat}>{t('lead.chatStart')}</button>}
+                      </div>
+                    )}
+                </div>
+              )}
+              {view === 'quotes' && (
+                <>
+              <div className="side-head">
+                <h3>{t('q.quotes')}</h3>
+                {can('leads.edit') && <button type="button" onClick={() => setQuoteEditing({ lead_id: lead.id })}>{t('q.new')}</button>}
+              </div>
+              {quotes.map((qt) => (
+                <button key={qt.id} type="button" className="deal-line" onClick={() => setQuoteEditing(qt)}>
+                  <span><strong dir="ltr">{qt.ref || `#${qt.seq}`}</strong><small className="muted" dir="ltr">{qt.issue_date}</small></span>
+                  <span className="deal-line-end"><b>{money2(qt.total)} {qt.currency}</b><span className={`badge q-${qt.status}`}>{t(`q.status.${qt.status}`)}</span></span>
+                </button>
+              ))}
+
+                  {quotes.length === 0 && <p className="muted">{t('lead.noQuotes')}</p>}
+                </>
+              )}
+              {view === 'materials' && (
+                <>
+              <div className="side-head">
+                <h3>{t('lib.materials')}</h3>
+                {can('leads.edit') && <button type="button" onClick={() => setSendingMat(true)}>{t('lib.send')}</button>}
+              </div>
+              {materials.length === 0 ? <p className="muted">{t('lib.noneSent')}</p> : <SentList sent={materials} compact />}
+
+                </>
+              )}
+              {/* Documents and contracts sit on the account behind the deal, from the first stage on. Kept mounted so the tab counts are known before either is opened. */}
+              <div hidden={view !== 'contracts' && view !== 'files'}>
+                <DealAccount lead={lead} can={can} onWon={onSaved} show={view === 'files' ? 'files' : 'contracts'} onCounts={(a) => setAccCounts((cur) => ({ ...cur, ...a }))} />
+              </div>
             </div>
           )}
         </div>
