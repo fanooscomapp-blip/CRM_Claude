@@ -20,13 +20,13 @@ export const Warranty = ({ c }) => (
 // A contract: what was signed, until when it is covered, and how it is billed.
 function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
   const isNew = !contract.id;
-  // A new contract asks for the other side's legal details, because the document cannot be filled without them.
+  // The other side's legal details sit on the contract form, new or old, because the document is filled from them.
+  // They belong to the customer's account, so changing them here changes them for every contract of that customer.
   const [party, setParty] = useState(null); // { kind, cr_number, tax_number, signatory, address }
   const [signedAlready, setSignedAlready] = useState(false);
   useEffect(() => {
-    if (!isNew) return;
     api(`/customers/${customerId}`).then((c) => setParty({ kind: c.kind, cr_number: c.cr_number || '', tax_number: c.tax_number || '', signatory: c.signatory || '', address: c.legal_address || c.address || '' })).catch(() => {});
-  }, [customerId, isNew]);
+  }, [customerId]);
   const [f, setF] = useState({
     title: contract.title || '', lead_id: contract.lead_id || '', value: contract.value ?? '', start_date: contract.start_date || (isNew ? today() : ''), end_date: contract.end_date || '',
     warranty_until: contract.warranty_until || '', status: contract.status || 'active', billing_cycle: contract.billing_cycle || 'none',
@@ -59,10 +59,8 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
       sign_date: f.sign_date || null, sign_place: f.sign_place || null, quote_id: f.quote_id || null,
       ...(custom ? { schedule: rows.filter((r) => !r.paid).map((r) => ({ ...(r.id ? { id: r.id } : {}), due_date: r.due_date, amount: Number(r.amount), note: r.note || null })) } : {}) };
     try {
-      if (isNew && party) {
-        await api(`/customers/${customerId}`, { method: 'PATCH', body: { cr_number: party.cr_number, tax_number: party.tax_number, signatory: party.signatory, address: party.address } });
-        body.stage = signedAlready ? 'signed' : 'draft';
-      }
+      if (party) await api(`/customers/${customerId}`, { method: 'PATCH', body: { cr_number: party.cr_number, tax_number: party.tax_number, signatory: party.signatory, address: party.address } });
+      if (isNew) body.stage = signedAlready ? 'signed' : 'draft';
       await api(isNew ? `/customers/${customerId}/contracts` : `/contracts/${contract.id}`, { method: isNew ? 'POST' : 'PATCH', body }); onSaved();
     } catch (err) { setError(err.message); }
   };
@@ -144,16 +142,16 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
             </div>
           </div>
         )}
-        {isNew && party && (
+        {party && (
           <>
             <div className="form-section">{t('cst.party')}</div>
             <div className="row">
-              <label>{t('cust.cr')}<input dir="ltr" value={party.cr_number} onChange={(e) => setParty({ ...party, cr_number: e.target.value })} maxLength={60} required={party.kind === 'company'} /></label>
+              <label>{t('cust.cr')}<input dir="ltr" value={party.cr_number} onChange={(e) => setParty({ ...party, cr_number: e.target.value })} maxLength={60} required={isNew && party.kind === 'company'} /></label>
               <label>{t('cust.tax')}<input dir="ltr" value={party.tax_number} onChange={(e) => setParty({ ...party, tax_number: e.target.value })} maxLength={60} /></label>
             </div>
             <div className="row">
-              <label>{t('cust.signatory')}<input value={party.signatory} onChange={(e) => setParty({ ...party, signatory: e.target.value })} maxLength={160} required /></label>
-              <label>{t('cust.legalAddress')}<input value={party.address} onChange={(e) => setParty({ ...party, address: e.target.value })} maxLength={300} required /></label>
+              <label>{t('cust.signatory')}<input value={party.signatory} onChange={(e) => setParty({ ...party, signatory: e.target.value })} maxLength={160} required={isNew} /></label>
+              <label>{t('cust.legalAddress')}<input value={party.address} onChange={(e) => setParty({ ...party, address: e.target.value })} maxLength={300} required={isNew} /></label>
             </div>
           </>
         )}

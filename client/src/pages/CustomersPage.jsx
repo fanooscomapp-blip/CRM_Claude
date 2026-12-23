@@ -201,7 +201,7 @@ export function CustomerModal({ id, pipelines, users, user, can, openChat, onClo
             <div className="seg side-tabs" role="tablist">
               {['contracts', 'deals', 'files', 'history'].map((k) => <button key={k} type="button" role="tab" aria-selected={side === k} className={side === k ? 'active' : ''} onClick={() => setSide(k)}>{t(`cust.tab.${k}`)}</button>)}
             </div>
-            {side === 'contracts' && <Contracts customerId={id} deals={startLead ? cu.deals.filter((d) => d.kind === 'won' || d.id === startLead) : of('won')} can={can} onChanged={onChanged} startNew={startContract} leadId={startLead} />}
+            {side === 'contracts' && <Contracts customerId={id} deals={startLead ? cu.deals.filter((d) => d.kind === 'won' || d.id === startLead) : of('won')} can={can} onChanged={() => { load(); onChanged(); }} startNew={startContract} leadId={startLead} />}
             {side === 'deals' && <>
             <div className="side-head">
               <h3>{t('cust.deals')}</h3>
