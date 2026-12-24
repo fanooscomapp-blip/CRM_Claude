@@ -27,6 +27,7 @@ import { applyTheme, cachedTheme, rememberTheme } from './lib/theme.js';
 import Reminders from './pages/Reminders.jsx';
 import LibraryPage from './pages/LibraryPage.jsx';
 import HelpPage from './pages/HelpPage.jsx';
+import SupportButton from './pages/SupportButton.jsx';
 import ContractsPage from './pages/ContractsPage.jsx';
 
 // The side menu, in groups that fold. The first group has no heading: it is the home screen alone.
@@ -128,7 +129,7 @@ export default function App() {
   }
   if (!user || resetToken) {
     // Visitors see the public page first; sign-in and sign-up open from it.
-    if (!resetToken && !entry && !hasSignupReturn) return <LandingPage key={lang} langButton={langButton} onEnter={setEntry} />;
+    if (!resetToken && !entry && !hasSignupReturn) return <><LandingPage key={lang} langButton={langButton} onEnter={setEntry} /><SupportButton /></>;
     return (
       <AuthPage key={lang} notice={notice} langButton={langButton} resetToken={resetToken} isInvite={Boolean(linkFromUrl()?.invite)} isAdminInvite={Boolean(linkFromUrl()?.admin)} onResetDone={clearReset}
         start={entry?.start} plan={entry?.plan} country={entry?.country} onBack={resetToken ? null : () => setEntry(null)}
@@ -155,7 +156,7 @@ export default function App() {
     contacts: <ContactsPage user={user} can={can} openChat={openChat} />,
     quotes: <QuotesPage user={user} can={can} />,
     library: <LibraryPage can={can} />,
-    help: <HelpPage />,
+    help: <HelpPage who={user.tenant?.name} />,
     contracts: <ContractsPage user={user} can={can} openChat={openChat} />,
     tasks: <TasksPage user={user} can={can} />,
     team: <TeamPage user={user} can={can} />,
@@ -252,6 +253,7 @@ export default function App() {
         </div>
       )}
       {!user.platform && <Reminders goTo={goTo} />}
+      {!user.platform && <SupportButton who={user.tenant?.name} />}
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
     </div>
   );

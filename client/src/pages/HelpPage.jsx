@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { t, getLang } from '../lib/i18n.js';
 import { helpContent } from '../lib/helpContent.js';
+import { useSupport, supportLink } from './SupportButton.jsx';
 
 // Help the subscriber can open at any time: topics by area, with a search over titles, steps and search words.
 const flat = (body) => body.map((b) => (Array.isArray(b) ? b.join(' ') : b)).join(' ');
 const norm = (s) => String(s).toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064B-\u0652]/g, '');
 
-export default function HelpPage() {
+export default function HelpPage({ who }) {
+  const support = useSupport();
   const groups = helpContent(getLang());
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(null);
@@ -22,6 +24,7 @@ export default function HelpPage() {
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('help.search')} aria-label={t('help.search')} />
         {words.length > 0 && <small className="muted">{count === 0 ? t('help.none') : `${count} ${t('help.found')}`}</small>}
       </section>
+      {support && <section className="card help-contact"><span>{t('help.contact')}</span><a className="btn-wa" href={supportLink(support, who)} target="_blank" rel="noopener noreferrer">{t('sup.label')}</a></section>}
       {shown.map((g) => (
         <section key={g.group} className="card help-group">
           <h2>{g.group}</h2>

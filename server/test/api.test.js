@@ -2384,3 +2384,13 @@ test('security: a changed password ends other sessions, and wrong passwords lock
   await signup('sec2');
   assert.equal((await login(emailOf('sec2'))).status, 200);
 });
+
+test('support: the platform sets a WhatsApp number that everyone can read; companies cannot change it', async () => {
+  assert.equal((await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: '+20 100 123 4567' } })).body.whatsapp, '201001234567');
+  assert.deepEqual((await api('GET', '/api/public/support')).body, { whatsapp: '201001234567' });
+  assert.equal((await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: '12' } })).status, 400);
+  const token = await signup('sup1');
+  assert.equal((await api('PUT', '/api/platform/settings/support', { token, body: { whatsapp: '201009999999' } })).status, 403);
+  assert.equal((await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: '' } })).body.whatsapp, '');
+  assert.deepEqual((await api('GET', '/api/public/support')).body, { whatsapp: '' });
+});

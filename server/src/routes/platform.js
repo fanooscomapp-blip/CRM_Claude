@@ -1,3 +1,4 @@
+import { supportSettings } from './public.js';
 import { logEvent } from '../lib/events.js';
 import { Router } from 'express';
 import { z } from 'zod';
@@ -257,6 +258,16 @@ router.put('/settings/channels', async (req, res) => {
   const b = z.object({ whatsapp: z.boolean(), meta: z.boolean(), ig_comments: z.boolean().default(false), messages: z.boolean().default(false) }).parse(req.body);
   await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('channels', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [JSON.stringify(b)]);
   audit(req, 'channels.update', `whatsapp ${b.whatsapp ? 'open' : 'soon'}, facebook ${b.meta ? 'open' : 'soon'}, instagram comments ${b.ig_comments ? 'open' : 'soon'}, messages ${b.messages ? 'open' : 'soon'}`);
+  res.json(b);
+});
+
+// ---- Support: the WhatsApp number behind the floating help button ----
+router.get('/settings/support', async (_req, res) => res.json(await supportSettings()));
+router.put('/settings/support', async (req, res) => {
+  // Digits only, with the country code: that is the form wa.me links take.
+  const b = z.object({ whatsapp: z.string().trim().transform((v) => v.replace(/[^\d]/g, '')).pipe(z.string().regex(/^(\d{8,15})?$/, 'Enter the number with its country code')) }).parse(req.body);
+  await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('support', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(b)]);
+  audit(req, 'support.update', b.whatsapp ? `+${b.whatsapp}` : 'off');
   res.json(b);
 });
 

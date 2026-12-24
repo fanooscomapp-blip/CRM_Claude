@@ -266,6 +266,26 @@ function ChannelsCard() {
   );
 }
 
+// The WhatsApp number behind the floating support button that companies and visitors see.
+function SupportCard() {
+  const [f, setF] = useState(null);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { api('/platform/settings/support').then(setF).catch((e) => setMsg({ ok: false, text: e.message })); }, []);
+  const save = async (e) => { e.preventDefault(); try { setF(await api('/platform/settings/support', { method: 'PUT', body: { whatsapp: f.whatsapp } })); setMsg({ ok: true, text: t('ai.saved') }); } catch (err) { setMsg({ ok: false, text: err.message }); } };
+  if (!f) return msg ? <section className="card"><p className="error">{msg.text}</p></section> : null;
+  return (
+    <section className="card">
+      <h2>{t('sup.title')}</h2>
+      <p className="muted">{t('sup.help')}</p>
+      <form className="row" onSubmit={save}>
+        <label>{t('sup.number')}<input dir="ltr" inputMode="tel" placeholder="201001234567" value={f.whatsapp} onChange={(e) => setF({ ...f, whatsapp: e.target.value })} maxLength={20} /></label>
+        <button className="primary" type="submit">{t('common.save')}</button>
+      </form>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
 // Keys for the "are you a person" check on signup. The secret is stored encrypted and never shown again.
 function CaptchaCard() {
   const [f, setF] = useState(null);
@@ -569,7 +589,7 @@ export default function PlatformPage() {
       )}
 
       {tab === 'admins' && <AdminsCard />}
-      {tab === 'setup' && <><SignupCard /><CaptchaCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
+      {tab === 'setup' && <><SupportCard /><SignupCard /><CaptchaCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
       {tab === 'log' && <AuditCard />}
       {openCompany && <CompanyDetail id={openCompany} onClose={() => setOpenCompany(null)} />}
     </div>

@@ -1059,3 +1059,15 @@ tr.clickable { cursor:pointer; } tr.clickable:hover td { background:var(--canvas
 .help-q { width:100%; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 2px; border:0; background:none; text-align:start; font-size:15px; font-weight:500; color:var(--ink); cursor:pointer; border-radius:0; }
 .help-q:hover { color:var(--brand); } .help-topic.open .help-q { color:var(--brand); font-weight:600; } .help-chev { color:var(--muted); font-size:18px; flex:0 0 auto; }
 .help-a { padding:0 2px 14px; color:#33494E; line-height:1.9; max-width:68ch; } .help-a p { margin:0 0 8px; } .help-a ol { margin:0 0 8px; padding-inline-start:22px; } .help-a li { margin-bottom:4px; }
+
+/* ---- Floating support button ---- */
+.support-fab { position:fixed; inset-inline-end:18px; bottom:18px; z-index:38; display:inline-flex; align-items:center; gap:8px; height:52px; min-width:52px; padding:0 12px; border-radius:26px;
+  background:#1FA855; color:#fff; text-decoration:none; font-weight:600; font-size:14px; box-shadow:0 6px 18px rgba(14,58,69,.28); transition:transform .15s ease; }
+.support-fab:hover { transform:translateY(-2px); color:#fff; } .support-fab:focus-visible { outline:3px solid #0E3A45; outline-offset:2px; }
+.support-fab svg { flex:0 0 auto; } .support-text { padding-inline-end:4px; }
+body:has(.support-fab) .rem { bottom:82px; } /* the reminder sits above the button, never over it */
+.help-contact { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.btn-wa { display:inline-flex; align-items:center; padding:9px 16px; border-radius:8px; background:#1FA855; color:#fff; font-weight:600; text-decoration:none; } .btn-wa:hover { color:#fff; background:#178A45; }
+@media (max-width:860px) { .support-fab { bottom:calc(72px + env(safe-area-inset-bottom)); inset-inline-end:12px; padding:0; justify-content:center; } .support-text { display:none; } body:has(.support-fab) .rem { bottom:calc(134px + env(safe-area-inset-bottom)); } }
+@media (prefers-reduced-motion: reduce) { .support-fab { transition:none; } }
+@media print { .support-fab { display:none !important; } }
