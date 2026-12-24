@@ -102,7 +102,7 @@ const tenantIdOf = async (n) =>
 // Register a company, approve it as the platform admin (optionally on a given plan), and sign in.
 const signup = async (n, planId) => {
   assert.equal((await register(n)).status, 201);
-  const body = { status: 'active', ...(planId !== undefined ? { plan_id: planId } : { plan_id: null }) };
+  const body = { status: 'active', wa_manual: true, ...(planId !== undefined ? { plan_id: planId } : { plan_id: null }) }; // tests connect WhatsApp by hand
   assert.equal((await api('PATCH', `/api/platform/tenants/${await tenantIdOf(n)}`, { token: platformToken, body })).status, 200);
   const r = await login(emailOf(n));
   assert.equal(r.status, 200);
@@ -559,7 +559,13 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
     messages: [{ id, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
 
   const token = await signup('h1');
-  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false });
+  // the manual form belongs to the platform: a company sees and may use it only when the platform switched it on
+  const h1Id = await tenantIdOf('h1');
+  await api('PATCH', `/api/platform/tenants/${h1Id}`, { token: platformToken, body: { wa_manual: false } });
+  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: false });
+  assert.equal((await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'good-token-000000000000000000' } })).status, 403);
+  await api('PATCH', `/api/platform/tenants/${h1Id}`, { token: platformToken, body: { wa_manual: true } });
+  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: true });
   // a wrong token is rejected by Meta and nothing is saved
   const bad = await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'bad-token-0000000000000000' } });
   assert.equal(bad.status, 400);

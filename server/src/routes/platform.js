@@ -54,7 +54,7 @@ router.get('/tenants', async (req, res) => {
   const { rows } = await systemQuery(
     `SELECT t.id, t.name, t.status, t.plan_id, t.created_at, t.country, t.trial_ends_at, t.paid_until, t.last_seen_at,
             t.requested_plan_id, t.requested_cycle, t.plan_requested_at,
-            (${EXPIRED}) AS expired, p.max_users + t.extra_users AS max_users, p.max_leads, t.extra_users, t.billing_cycle, t.library_mb,
+            (${EXPIRED}) AS expired, p.max_users + t.extra_users AS max_users, p.max_leads, t.extra_users, t.billing_cycle, t.library_mb, t.wa_manual,
             (SELECT COALESCE(sum(f.size), 0)::bigint FROM library_files f WHERE f.tenant_id = t.id) AS library_used,
             (SELECT count(*)::int FROM users u WHERE u.tenant_id = t.id AND u.is_active) AS users,
             (SELECT count(*)::int FROM leads l WHERE l.tenant_id = t.id) AS leads,
@@ -79,6 +79,7 @@ router.patch('/tenants/:id', async (req, res) => {
     paid_until: day,      // null = not paid; with no trial date either, the company is not time-limited
     extra_users: z.number().int().min(0).max(5000).optional(),
     billing_cycle: z.enum(['monthly', 'yearly']).optional(),
+    wa_manual: z.boolean().optional(), // may this company enter a WhatsApp number's IDs and token by hand
     library_mb: z.number().int().min(0).max(102400).optional(), // how much the company's materials library may hold
     country: z.string().regex(/^[A-Z]{2}$/).nullable().optional(), // decides which price and which payment methods the company sees
   }).parse(req.body);
@@ -89,10 +90,10 @@ router.patch('/tenants/:id', async (req, res) => {
               requested_plan_id = CASE WHEN $3::boolean THEN NULL ELSE requested_plan_id END, -- choosing a plan answers the company's request
               trial_ends_at = CASE WHEN $5::boolean THEN ($6::date + interval '1 day' - interval '1 second') ELSE trial_ends_at END,
               paid_until = CASE WHEN $7::boolean THEN $8::date ELSE paid_until END,
-              extra_users = COALESCE($9, extra_users), library_mb = COALESCE($13, library_mb), country = CASE WHEN $11::boolean THEN $12 ELSE country END, billing_cycle = COALESCE($10, billing_cycle, CASE WHEN $7::boolean AND $8::date IS NOT NULL THEN 'monthly' END)
+              extra_users = COALESCE($9, extra_users), library_mb = COALESCE($13, library_mb), wa_manual = COALESCE($14, wa_manual), country = CASE WHEN $11::boolean THEN $12 ELSE country END, billing_cycle = COALESCE($10, billing_cycle, CASE WHEN $7::boolean AND $8::date IS NOT NULL THEN 'monthly' END)
         WHERE id = $1 RETURNING id, name, status, plan_id, trial_ends_at, paid_until`,
       [id, body.status ?? null, body.plan_id !== undefined, body.plan_id ?? null,
-        body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null, body.extra_users ?? null, body.billing_cycle ?? null, body.country !== undefined, body.country ?? null, body.library_mb ?? null]);
+        body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null, body.extra_users ?? null, body.billing_cycle ?? null, body.country !== undefined, body.country ?? null, body.library_mb ?? null, body.wa_manual ?? null]);
     if (!rows[0]) throw notFound();
     audit(req, 'company.update', rows[0].name, body);
     res.json(rows[0]);

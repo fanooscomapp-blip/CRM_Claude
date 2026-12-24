@@ -84,7 +84,7 @@ function WhatsAppCard({ can }) {
               <p className="muted">{signup && !signup.ready ? t('es.notReady') : t('es.help')}</p>
             </div>
           )}
-          {manage && (
+          {manage && st.manual && (
             <details className="manual-connect"><summary>{t('es.manual')}</summary>
             <form onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await api('/whatsapp/connection', { method: 'PUT', body: f }); if (!r.subscribed) throw new Error(`${t('was.notSubscribed')} ${r.subscribe_error || ''}`); }); }}>
               <div className="row">

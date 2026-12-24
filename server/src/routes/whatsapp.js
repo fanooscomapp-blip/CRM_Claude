@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError, notFound } from '../lib/errors.js';
+import { systemQuery } from '../db/index.js';
 import { requirePermission } from '../middleware/auth.js';
 import { encrypt, decrypt } from '../lib/crypto.js';
 import { graph, conversationFor, getMeta } from '../lib/whatsapp.js';
@@ -25,7 +26,8 @@ const requireConnection = async (q) => {
   return { ...c, token: decrypt(c.token_enc) };
 };
 
-// ---- Connection (manual for now; Embedded Signup with coexistence replaces this once Meta approves the app) ----
+// ---- Connection. Companies connect with Meta's sign-up; the manual form is switched on per company by the platform. ----
+const manualAllowed = async (req) => (await systemQuery('SELECT wa_manual FROM tenants WHERE id = $1', [req.user.tenant_id])).rows[0]?.wa_manual === true;
 router.get('/whatsapp/connection', async (req, res) => {
   const c = await req.db(connection);
   const plan = req.user.plan;
@@ -33,6 +35,7 @@ router.get('/whatsapp/connection', async (req, res) => {
     allowed: !plan?.name || plan.features?.whatsapp === true,
     available: await req.db((q) => channelAvailable(q, 'whatsapp')), // false = not opened to companies yet ("coming soon")
     connected: Boolean(c?.token_enc),
+    manual: await manualAllowed(req),
     ...(c ? { mode: c.mode, phone_number_id: c.phone_number_id, waba_id: c.waba_id, display_phone: c.display_phone, verified_name: c.verified_name, status: c.status,
       sync_status: c.sync_status, sync_progress: c.sync_progress } : {}),
   });
@@ -49,6 +52,7 @@ router.put('/whatsapp/connection', requirePermission('integrations.manage'), req
     phone_number_id: z.string().trim().regex(/^\d{5,25}$/), waba_id: z.string().trim().regex(/^\d{5,25}$/),
     access_token: z.string().trim().min(20).max(1000),
   }).parse(req.body);
+  if (!(await manualAllowed(req))) throw new HttpError(403, 'Manual connection is not enabled for this company');
   // Proves the token really controls this number before anything is saved.
   const info = await graph(`${b.phone_number_id}?fields=display_phone_number,verified_name`, { token: b.access_token });
   let tokenEnc;
