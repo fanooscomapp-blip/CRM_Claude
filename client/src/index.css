@@ -1071,3 +1071,7 @@ body:has(.support-fab) .rem { bottom:82px; } /* the reminder sits above the butt
 @media (max-width:860px) { .support-fab { bottom:calc(72px + env(safe-area-inset-bottom)); inset-inline-end:12px; padding:0; justify-content:center; } .support-text { display:none; } body:has(.support-fab) .rem { bottom:calc(134px + env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion: reduce) { .support-fab { transition:none; } }
 @media print { .support-fab { display:none !important; } }
+
+.help-areas { display:flex; flex-wrap:wrap; gap:6px; } .help-areas button { padding:5px 12px; border-radius:999px; font-size:13px; } .help-areas button.active { background:var(--brand-soft); color:var(--brand); border-color:var(--brand); font-weight:600; }
+.help-ui { font-weight:600; color:var(--ink); background:var(--line-soft); border-radius:5px; padding:0 5px; white-space:nowrap; }
+@media (max-width:640px) { .help-ui { white-space:normal; } }
