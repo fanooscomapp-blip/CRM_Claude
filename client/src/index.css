@@ -1045,3 +1045,17 @@ tr.clickable { cursor:pointer; } tr.clickable:hover td { background:var(--canvas
 .cd-when { color:var(--muted); font-size:12.5px; font-variant-numeric:tabular-nums; } .cd-who { grid-column:2; font-size:12.5px; overflow-wrap:anywhere; }
 @media (max-width:640px) { .cd-log li { grid-template-columns:1fr; } .cd-who { grid-column:1; } .cd-int th { width:auto; } }
 .cd-int th { background:none; } .cd-ip { margin-inline:12px; }
+
+/* ---- Phones: nothing inside a card may push the page sideways ---- */
+@media (max-width:640px) {
+  .card > table, .card :not(.table-wrap) > table:not(.cd-int):not(.sheet):not(.doc-page) { display:block; max-width:100%; overflow-x:auto; }
+  .card pre, .card code { max-width:100%; overflow-x:auto; overflow-wrap:anywhere; white-space:pre-wrap; }
+  .card { min-width:0; } .copy-row { min-width:0; flex-wrap:wrap; } .copy-row input { min-width:0; width:100%; }
+}
+
+/* ---- Help ---- */
+.help-page { max-width:860px; display:grid; gap:14px; } .help-head { display:grid; gap:10px; } .help-head p { margin:0; } .help-head input { margin:0; }
+.help-group h2 { font-size:16px; margin:0 0 6px; } .help-topic { border-top:1px solid var(--line-soft); } .help-topic:first-of-type { border-top:0; }
+.help-q { width:100%; display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 2px; border:0; background:none; text-align:start; font-size:15px; font-weight:500; color:var(--ink); cursor:pointer; border-radius:0; }
+.help-q:hover { color:var(--brand); } .help-topic.open .help-q { color:var(--brand); font-weight:600; } .help-chev { color:var(--muted); font-size:18px; flex:0 0 auto; }
+.help-a { padding:0 2px 14px; color:#33494E; line-height:1.9; max-width:68ch; } .help-a p { margin:0 0 8px; } .help-a ol { margin:0 0 8px; padding-inline-start:22px; } .help-a li { margin-bottom:4px; }

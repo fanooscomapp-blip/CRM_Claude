@@ -2365,3 +2365,22 @@ test('platform: one company page with sign-up, statistics, integrations, people 
   // a company's own people cannot read it
   assert.equal((await api('GET', `/api/platform/tenants/${id}`, { token })).status, 403);
 });
+
+test('security: a changed password ends other sessions, and wrong passwords lock the account for a while', async () => {
+  const token = await signup('sec1');
+  const other = (await login(emailOf('sec1'))).body.token; // a second device
+  assert.equal((await api('GET', '/api/auth/me', { token: other })).status, 200);
+  await new Promise((r) => setTimeout(r, 1100)); // sessions are timed to the second
+  const changed = await api('POST', '/api/auth/change-password', { token, body: { current: password, password: 'N3w-passw0rd!' } });
+  assert.equal(changed.status, 200);
+  assert.equal((await api('GET', '/api/auth/me', { token: other })).status, 401, 'the other device is signed out');
+  assert.equal((await api('GET', '/api/auth/me', { token })).status, 401, 'the old session of this device too');
+  assert.equal((await api('GET', '/api/auth/me', { token: changed.body.token })).status, 200, 'this device carries on with the new session');
+
+  // eight wrong passwords in a row: the ninth try is refused even with the right password
+  for (let i = 0; i < 8; i++) assert.equal((await api('POST', '/api/auth/login', { body: { email: emailOf('sec1'), password: 'wrong-password' } })).status, 401);
+  assert.equal((await api('POST', '/api/auth/login', { body: { email: emailOf('sec1'), password: 'N3w-passw0rd!' } })).status, 429);
+  // another account is not affected
+  await signup('sec2');
+  assert.equal((await login(emailOf('sec2'))).status, 200);
+});

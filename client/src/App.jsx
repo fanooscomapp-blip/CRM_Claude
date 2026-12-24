@@ -26,6 +26,7 @@ import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
 import { applyTheme, cachedTheme, rememberTheme } from './lib/theme.js';
 import Reminders from './pages/Reminders.jsx';
 import LibraryPage from './pages/LibraryPage.jsx';
+import HelpPage from './pages/HelpPage.jsx';
 import ContractsPage from './pages/ContractsPage.jsx';
 
 // The side menu, in groups that fold. The first group has no heading: it is the home screen alone.
@@ -35,6 +36,7 @@ const NAV_GROUPS = [
   ['clients', ['customers', 'contacts', 'contracts']],
   ['comms', ['inbox', 'review', 'library']],
   ['admin', ['team', 'settings']],
+  [null, ['help']],
 ];
 const TABS = NAV_GROUPS.flatMap(([, keys]) => keys);
 const NAV_CLOSED_KEY = 'crm_nav_closed';
@@ -153,6 +155,7 @@ export default function App() {
     contacts: <ContactsPage user={user} can={can} openChat={openChat} />,
     quotes: <QuotesPage user={user} can={can} />,
     library: <LibraryPage can={can} />,
+    help: <HelpPage />,
     contracts: <ContractsPage user={user} can={can} openChat={openChat} />,
     tasks: <TasksPage user={user} can={can} />,
     team: <TeamPage user={user} can={can} />,
@@ -169,7 +172,7 @@ export default function App() {
             const folded = g && closed.includes(g) && !keys.includes(tab);
             const inside = keys.reduce((n, k) => n + countOf(k), 0);
             return (
-              <div key={g || 'home'} className="nav-group">
+              <div key={g || keys[0]} className="nav-group">
                 {g && (
                   <button type="button" className="nav-head" onClick={() => toggleGroup(g)} aria-expanded={!folded}>
                     <span>{t(`nav.g.${g}`)}</span>{folded && inside > 0 && <span className="nav-count">{inside}</span>}<span className="nav-chev" aria-hidden="true">{folded ? '+' : '–'}</span>
@@ -229,7 +232,7 @@ export default function App() {
           {groups.map(([g, keys]) => {
             const rest = keys.filter((k) => !MOBILE_TABS.includes(k));
             return rest.length === 0 ? null : (
-              <div key={g || 'home'} className="msheet-group">
+              <div key={g || keys[0]} className="msheet-group">
                 {g && <h3>{t(`nav.g.${g}`)}</h3>}
                 <div className="msheet-grid">
                   {rest.map((k) => (

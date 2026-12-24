@@ -4,7 +4,7 @@ import { t } from '../lib/i18n.js';
 import { parseCsv, guessMapping, IMPORT_FIELDS } from '../lib/csv.js';
 
 const FIELD_LABEL = { name: 'lead.name', phone: 'lead.phone', email: 'lead.email', company: 'lead.company', value: 'lead.value', source: 'lead.source', title: 'lead.deal' };
-const SAMPLE = '﻿name,phone,email,company,value,source\r\nAhmed Samir,+201001234567,ahmed@example.com,Nile Trading,15000,facebook\r\n';
+const SAMPLE = '﻿name,phone,email,company,value,source\r\nClient name,+201000000000,client@example.com,Company name,15000,facebook\r\n';
 
 export default function ImportModal({ pipelines, users, user, can, onClose, onDone }) {
   const stageOptions = pipelines.flatMap((p) => p.stages.map((s) => ({ id: s.id, name: pipelines.length > 1 ? `${p.name} · ${s.name}` : s.name })));

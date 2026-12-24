@@ -40,7 +40,7 @@ export default function ApiCard() {
     curl: `curl -X POST ${d.endpoint} \\
   -H "Authorization: Bearer ${key}" \\
   -H "Content-Type: application/json" \\
-  -d '{"name":"Sara Ali","phone":"+201000000000","email":"sara@example.com","message":"Interested in the pro plan","form":"Landing page"}'`,
+  -d '{"name":"Client name","phone":"+201000000000","email":"client@example.com","message":"Interested in the pro plan","form":"Landing page"}'`,
     js: `fetch("${d.endpoint}", {
   method: "POST",
   headers: { "Content-Type": "application/json", "Authorization": "Bearer ${key}" },

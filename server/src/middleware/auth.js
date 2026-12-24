@@ -25,7 +25,7 @@ export async function requireAuth(req, _res, next) {
   if (claims.pa || !claims.tid) throw new HttpError(401, 'Unauthorized');
   const user = await withTenant(claims.tid, async (q) => {
     const { rows } = await q(
-      `SELECT u.id, u.tenant_id, u.name, u.email, u.is_active, r.id AS role_id, r.name AS role_name, r.permissions, r.is_system, r.scope AS role_scope,
+      `SELECT u.id, u.tenant_id, u.name, u.email, u.is_active, u.sessions_valid_from, r.id AS role_id, r.name AS role_name, r.permissions, r.is_system, r.scope AS role_scope,
               t.name AS tenant_name, t.status AS tenant_status, t.trial_ends_at, t.paid_until,
               (t.paid_until IS NOT NULL OR t.trial_ends_at IS NOT NULL) AND COALESCE(t.paid_until >= CURRENT_DATE, false) = false
                 AND COALESCE(t.trial_ends_at > now(), false) = false AS subscription_expired
@@ -51,6 +51,9 @@ export async function requireAuth(req, _res, next) {
     return rows[0];
   });
   if (!user || !user.is_active || user.tenant_status !== 'active') throw new HttpError(401, 'Unauthorized');
+  // A session that began before the password was last changed or reset is over.
+  if (user.sessions_valid_from && claims.iat < Math.floor(new Date(user.sessions_valid_from).getTime() / 1000)) throw new HttpError(401, 'Unauthorized');
+  req.remembered = claims.exp - claims.iat > 24 * 3600; // a long "remember me" session stays long when it is renewed
   // The trial ran out or the paid period ended: the session stays valid so the person sees why, but nothing else opens.
   if (user.subscription_expired && !req.allowExpired) throw new HttpError(402, 'Subscription expired');
   // When the company was last active, for the platform's usage view (at most one write per ten minutes).

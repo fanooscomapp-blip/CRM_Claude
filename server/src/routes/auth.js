@@ -98,12 +98,25 @@ router.post('/register', async (req, res) => {
 
 const DUMMY_HASH = '$2b$10$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalidinv';
 
+// Wrong passwords are counted per account, whatever address they come from: after a few in a row the account rests for a
+// while, so a password cannot be guessed by trying thousands. Kept in memory: a restart only forgives, never blocks.
+const MAX_FAILS = Number(process.env.LOGIN_MAX_FAILS || 8); const FAIL_WINDOW = 15 * 60 * 1000;
+const fails = new Map();
+const failed = (email) => {
+  const now = Date.now(); const f = fails.get(email);
+  fails.set(email, f && now - f.first < FAIL_WINDOW ? { ...f, n: f.n + 1 } : { first: now, n: 1 });
+  if (fails.size > 20000) for (const [k, v] of fails) if (now - v.first >= FAIL_WINDOW) fails.delete(k);
+};
+const locked = (email) => { const f = fails.get(email); return Boolean(f && f.n >= MAX_FAILS && Date.now() - f.first < FAIL_WINDOW); };
+
 router.post('/login', async (req, res) => {
-  const body = z.object({ email: z.string().trim().toLowerCase(), password: z.string(), remember: z.boolean().optional() }).parse(req.body);
+  const body = z.object({ email: z.string().trim().toLowerCase().max(200), password: z.string().max(200), remember: z.boolean().optional() }).parse(req.body);
+  if (locked(body.email)) throw new HttpError(429, 'Too many wrong passwords. Try again in 15 minutes or reset your password.');
 
   const admin = (await systemQuery('SELECT id, password_hash FROM platform_admins WHERE lower(email) = $1', [body.email])).rows[0];
   if (admin) {
-    if (!admin.password_hash || !(await bcrypt.compare(body.password, admin.password_hash))) throw new HttpError(401, 'Invalid email or password');
+    if (!admin.password_hash || !(await bcrypt.compare(body.password, admin.password_hash))) { failed(body.email); throw new HttpError(401, 'Invalid email or password'); }
+    fails.delete(body.email);
     return res.json({ token: signPlatformToken(admin) });
   }
 
@@ -112,7 +125,8 @@ router.post('/login', async (req, res) => {
       WHERE lower(u.email) = $1`, [body.email]);
   const user = rows[0];
   const ok = await bcrypt.compare(body.password, user?.password_hash || DUMMY_HASH);
-  if (!user || !ok || !user.is_active) throw new HttpError(401, 'Invalid email or password');
+  if (!user || !ok || !user.is_active) { failed(body.email); throw new HttpError(401, 'Invalid email or password'); }
+  fails.delete(body.email);
   // Only revealed after a correct password.
   if (user.status === 'pending') throw new HttpError(403, 'Company pending approval');
   if (user.status !== 'active') throw new HttpError(403, 'Company suspended');
@@ -131,8 +145,10 @@ router.post('/change-password', requireAuth, async (req, res) => {
   const body = z.object({ current: z.string(), password: newPassword }).parse(req.body);
   const { rows } = await systemQuery('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
   if (!(await bcrypt.compare(body.current, rows[0].password_hash))) throw new HttpError(400, 'Current password is incorrect');
-  await systemQuery('UPDATE users SET password_hash = $2 WHERE id = $1', [req.user.id, await bcrypt.hash(body.password, 10)]);
-  res.json({ ok: true });
+  await systemQuery("UPDATE users SET password_hash = $2, sessions_valid_from = date_trunc('second', now()) WHERE id = $1", [req.user.id, await bcrypt.hash(body.password, 10)]);
+  logEvent(req.user.tenant_id, 'password_changed', { user: req.user, ip: req.ip });
+  // Every other device is signed out; this one carries on with a fresh session.
+  res.json({ ok: true, token: signToken(req.user, req.remembered) });
 });
 
 // Always answers the same way, so it cannot be used to discover which emails are registered.
@@ -188,7 +204,8 @@ router.post('/reset', async (req, res) => {
     `UPDATE password_resets SET used_at = now()
       WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING user_id`, [sha256(body.token)]);
   if (!rows[0]) throw new HttpError(400, 'Reset link is invalid or expired');
-  await systemQuery('UPDATE users SET password_hash = $2, invite_pending = false WHERE id = $1', [rows[0].user_id, await bcrypt.hash(body.password, 10)]);
+  const who = (await systemQuery("UPDATE users SET password_hash = $2, invite_pending = false, sessions_valid_from = date_trunc('second', now()) WHERE id = $1 RETURNING id, tenant_id, name, email", [rows[0].user_id, await bcrypt.hash(body.password, 10)])).rows[0];
+  if (who) logEvent(who.tenant_id, 'password_reset', { user: who, ip: req.ip });
   await systemQuery('UPDATE password_resets SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [rows[0].user_id]);
   res.json({ ok: true });
 });

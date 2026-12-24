@@ -2,7 +2,7 @@
 // A key can only add leads; it reads nothing. Accepts JSON and plain HTML form posts, from any site.
 import crypto from 'node:crypto';
 import express, { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { systemQuery } from '../db/index.js';
 import { deliver } from '../lib/intake-pipeline.js';
 
@@ -22,7 +22,7 @@ router.use(express.urlencoded({ extended: false, limit: '100kb' }));
 const keyOf = (req) => (req.get('authorization') || '').replace(/^Bearer\s+/i, '') || req.get('x-api-key') || clip(req.query.key, 100) || clip(req.body?._key, 100) || '';
 const limiter = rateLimit({
   windowMs: 60 * 1000, limit: Number(process.env.API_RATE_LIMIT || 60), standardHeaders: true, legacyHeaders: false,
-  keyGenerator: (req) => `k:${hashKey(keyOf(req) || req.ip).slice(0, 24)}`, message: { error: 'Too many requests. Slow down and try again in a minute.' },
+  keyGenerator: (req) => `k:${hashKey(keyOf(req) || ipKeyGenerator(req.ip)).slice(0, 24)}`, message: { error: 'Too many requests. Slow down and try again in a minute.' },
 });
 
 const log = (tenantId, keyId, status, result, summary) => systemQuery(

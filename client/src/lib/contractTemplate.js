@@ -97,9 +97,10 @@ export function contractValues(doc, template, lang) {
 export const sampleDoc = (company, lang) => ({
   contract: { title: lang === 'en' ? 'Annual subscription, 50 users' : 'اشتراك سنوي لعدد 50 مستخدم', value: 13930, sign_date: '2026-12-15', sign_place: '', start_date: '2027-01-01', end_date: '2027-12-31' },
   dues: [{ due_date: '2026-12-15', amount: 6965 }, { due_date: '2027-03-15', amount: 6965 }],
+  // Plainly placeholders: a preview must never look like it names a real company or person.
   customer: lang === 'en'
-    ? { name: 'Nile Trading Co.', cr_number: '256614', tax_number: '412-558-903', signatory: 'Mohamed Youssef', address: '55 Mosaddak St., Dokki, Giza', contact: { name: 'Mohamed Mahmoud', phone: '01000000000', email: 'm.mahmoud@example.com' } }
-    : { name: 'شركة النيل للتجارة', cr_number: '256614', tax_number: '412-558-903', signatory: 'محمد يوسف', address: '55 شارع مصدق، الدقي، الجيزة', contact: { name: 'محمد محمود', phone: '01000000000', email: 'm.mahmoud@example.com' } },
+    ? { name: '[Client name]', cr_number: '000000', tax_number: '000-000-000', signatory: '[Authorised signatory]', address: '[Client address]', contact: { name: '[Contact person]', phone: '0000000000', email: 'client@example.com' } }
+    : { name: '[اسم العميل]', cr_number: '000000', tax_number: '000-000-000', signatory: '[اسم المفوض بالتوقيع]', address: '[عنوان العميل]', contact: { name: '[مسؤول التواصل]', phone: '0000000000', email: 'client@example.com' } },
   quote: { seq: 13, ref: null, issue_date: '2026-12-14', currency: company.currency, items: [{ description: lang === 'en' ? 'HR system subscription, per employee' : 'اشتراك نظام الموارد البشرية للموظف', quantity: 50 }] },
   company,
 });

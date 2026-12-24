@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api } from '../lib/api.js';
+import { api, setToken } from '../lib/api.js';
 import { t } from '../lib/i18n.js';
 
 export default function ChangePasswordModal({ onClose }) {
@@ -8,7 +8,12 @@ export default function ChangePasswordModal({ onClose }) {
   const [done, setDone] = useState(false);
   const submit = async (e) => {
     e.preventDefault();
-    try { await api('/auth/change-password', { method: 'POST', body: form }); setDone(true); setError(''); }
+    try {
+      const r = await api('/auth/change-password', { method: 'POST', body: form });
+      // Other devices are signed out; this one continues with the new session, kept where the old one was.
+      if (r?.token) { let remembered = false; try { remembered = Boolean(localStorage.getItem('crm_token')); } catch { /* storage blocked */ } setToken(r.token, remembered); }
+      setDone(true); setError('');
+    }
     catch (err) { setError(err.message); }
   };
   return (
