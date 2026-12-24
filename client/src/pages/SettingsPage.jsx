@@ -1,3 +1,4 @@
+import { setHelpSettingsTab } from '../lib/helpContent.js';
 import { useEffect, useRef, useState } from 'react';
 import SubscriptionPanel from './SubscriptionPanel.jsx';
 import { THEMES, applyTheme, logoOf } from '../lib/theme.js';
@@ -624,6 +625,7 @@ export default function SettingsPage({ can, startTab }) {
     ['fields', can('settings.manage')],
   ].filter(([, ok]) => ok).map(([k]) => k);
   const [tab, setTab] = useState(tabs.includes(startTab) ? startTab : 'integrations');
+  useEffect(() => { setHelpSettingsTab(tab); }, [tab]); // the help button above follows the open tab
 
   return (
     <div className="page">

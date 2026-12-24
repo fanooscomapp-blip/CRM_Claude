@@ -26,7 +26,8 @@ import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
 import { applyTheme, cachedTheme, rememberTheme } from './lib/theme.js';
 import Reminders from './pages/Reminders.jsx';
 import LibraryPage from './pages/LibraryPage.jsx';
-import HelpPage from './pages/HelpPage.jsx';
+import HelpPage, { HelpPanel } from './pages/HelpPage.jsx';
+import { HELP_FOR, helpKeyFor } from './lib/helpContent.js';
 import SupportButton from './pages/SupportButton.jsx';
 import ContractsPage from './pages/ContractsPage.jsx';
 
@@ -52,6 +53,7 @@ export default function App() {
   const [loading, setLoading] = useState(Boolean(getToken()) && !resetTokenFromUrl() && !isPopupReturn);
   // The open page lives in the address (#inbox), so a refresh stays where it was and the back button works.
   const fromHash = () => { const k = window.location.hash.slice(1); return TABS.includes(k) ? k : null; };
+  const [helpFor, setHelpFor] = useState(null); // the screen whose help panel is open
   const [tab, setTabState] = useState(hasSignupReturn ? 'settings' : fromHash() || 'pipeline'); // returning from Meta's WhatsApp sign-in lands on settings
   const setTab = (k) => { setTabState(k); if (window.location.hash !== `#${k}`) window.history.pushState(null, '', `#${k}`); };
   useEffect(() => { const back = () => { const k = fromHash(); if (k) setTabState(k); }; window.addEventListener('popstate', back); return () => window.removeEventListener('popstate', back); }, []);
@@ -204,6 +206,11 @@ export default function App() {
       <div className="main">
         <header className="pagebar">
           <h1>{user.platform ? t('plat.title') : t(`nav.${tab}`)}</h1>
+          {!user.platform && tab !== 'help' && HELP_FOR[helpKeyFor(tab)] && (
+            <button type="button" className="help-here" onClick={() => setHelpFor(helpKeyFor(tab))} title={t('help.forScreen')} aria-label={t('help.forScreen')}>
+              <Icon name="help" /><span>{t('help.short')}</span>
+            </button>
+          )}
           {!user.platform && <NotificationsBell goTo={setTab} />}
         </header>
         {trialDays !== null && <p className="trial-bar">{t('sub.trial')} {trialDays} {t('sub.days')}{can('settings.manage') && <button type="button" className="link" onClick={() => { setSettingsStart('subscription'); setTab('settings'); }}>{t('subs.see')}</button>}</p>}
@@ -254,6 +261,7 @@ export default function App() {
       )}
       {!user.platform && <Reminders goTo={goTo} />}
       {!user.platform && <SupportButton who={user.tenant?.name} />}
+      {helpFor && <HelpPanel screen={helpFor} title={helpFor.startsWith('settings.') ? t(`set.tab.${helpFor.slice(9)}`) : t(`nav.${tab}`)} onClose={() => setHelpFor(null)} onAll={() => { setHelpFor(null); setTab('help'); }} />}
       {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
     </div>
   );
