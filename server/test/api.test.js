@@ -2335,3 +2335,33 @@ test('approvals follow the team structure: nobody above means no approval; with 
   assert.equal((await api('POST', `/api/contracts/${con.id}/approval`, { token: boss, body: { action: 'approve' } })).status, 200);
   assert.equal((await stage(rep, 'sent')).status, 200);
 });
+
+test('platform: one company page with sign-up, statistics, integrations, people and its log', async () => {
+  const token = await signup('pg1');
+  const id = await tenantIdOf('pg1');
+  await api('POST', '/api/leads', { token, body: { name: 'First lead', phone: '+201055512399' } });
+  await api('PUT', '/api/settings/email-intake', { token, body: { enabled: true, subject_filter: '', mode: 'review' } });
+  await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: `66${Date.now()}`, waba_id: '7777777', access_token: 'good-token-000000000000000000' } });
+  await new Promise((r) => setTimeout(r, 300)); // the log is written after the answer goes out
+  const r = await api('GET', `/api/platform/tenants/${id}`, { token: platformToken });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.company.name.length > 0, true);
+  assert.equal(r.body.owner.email, emailOf('pg1'));
+  assert.equal(r.body.owner.email_verified, true);
+  assert.ok(r.body.owner.last_login_at);
+  assert.ok(r.body.signup.at);
+  assert.equal(r.body.stats.leads, 1);
+  assert.equal(r.body.stats.users, 1);
+  assert.equal(r.body.integrations.whatsapp.connected, true);
+  assert.equal(r.body.integrations.email_intake, true);
+  assert.equal(r.body.users.length, 1);
+  const kinds = r.body.events.map((e) => e.kind);
+  for (const k of ['signup', 'platform_update', 'email_intake', 'whatsapp_connected']) assert.ok(kinds.includes(k), `missing ${k}`);
+  assert.ok(!kinds.includes('login'), 'sign-ins are left out unless asked for');
+  // nothing secret is kept: the token sent when connecting is not in the log
+  assert.ok(!JSON.stringify(r.body.events).includes('good-token'));
+  const withLogins = await api('GET', `/api/platform/tenants/${id}?logins=1`, { token: platformToken });
+  assert.ok(withLogins.body.events.some((e) => e.kind === 'login' && e.actor.includes(emailOf('pg1'))));
+  // a company's own people cannot read it
+  assert.equal((await api('GET', `/api/platform/tenants/${id}`, { token })).status, 403);
+});

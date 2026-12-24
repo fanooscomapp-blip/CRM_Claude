@@ -1,3 +1,4 @@
+import { logEvent } from '../lib/events.js';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
@@ -78,6 +79,7 @@ router.post('/register', async (req, res) => {
     await client.query('COMMIT');
     const user = (await systemQuery('SELECT id, tenant_id FROM users WHERE lower(email) = $1', [body.email])).rows[0];
     notifyAdmins(body, trial);
+    logEvent(tenant.id, 'signup', { user: { name: body.name, email: body.email }, ip: req.ip, detail: { country: body.country || null, start: trial ? 'trial' : 'approval', lang: body.lang, confirm_email: mustVerify } });
     if (!trial) return res.status(201).json({ status: 'pending' });
     if (mustVerify) {
       await systemQuery('UPDATE users SET email_verify_pending = true WHERE id = $1', [user.id]);
@@ -115,6 +117,8 @@ router.post('/login', async (req, res) => {
   if (user.status === 'pending') throw new HttpError(403, 'Company pending approval');
   if (user.status !== 'active') throw new HttpError(403, 'Company suspended');
   if (user.email_verify_pending) throw new HttpError(403, 'Email not verified');
+  systemQuery('UPDATE users SET last_login_at = now() WHERE id = $1 RETURNING name, email', [user.id])
+    .then((r) => logEvent(user.tenant_id, 'login', { user: { id: user.id, ...r.rows[0] }, ip: req.ip })).catch(() => {});
   res.json({ token: signToken(user, body.remember === true) }); // platform admins always get the short session
 });
 
@@ -156,7 +160,8 @@ router.post('/verify', async (req, res) => {
   const { rows } = await systemQuery(
     `UPDATE password_resets SET used_at = now() WHERE token_hash = $1 AND kind = 'verify' AND used_at IS NULL AND expires_at > now() RETURNING user_id`, [sha256(body.token)]);
   if (!rows[0]) throw new HttpError(400, 'Verification link is invalid or expired');
-  const user = (await systemQuery('UPDATE users SET email_verify_pending = false WHERE id = $1 RETURNING id, tenant_id', [rows[0].user_id])).rows[0];
+  const user = (await systemQuery('UPDATE users SET email_verify_pending = false, email_verified_at = now(), last_login_at = now() WHERE id = $1 RETURNING id, tenant_id, name, email', [rows[0].user_id])).rows[0];
+  logEvent(user.tenant_id, 'email_verified', { user, ip: req.ip });
   res.json({ token: signToken(user) });
 });
 

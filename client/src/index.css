@@ -1031,3 +1031,17 @@ tr.clickable { cursor:pointer; } tr.clickable:hover td { background:var(--canvas
 .lead-side .siblings { margin-bottom:10px; }
 
 .lead-side .side-tabs button { padding:6px 9px; font-size:13px; } .lead-side .side-tabs .tab-n { margin-inline-start:4px; padding:1px 6px; }
+
+/* ---- Platform: one company's page ---- */
+.company-open { font-weight:700; font-size:inherit; padding:0; border:0; background:none; color:var(--ink); cursor:pointer; text-align:start; } .company-open:hover { color:var(--brand); text-decoration:underline; }
+.company-detail h3 { margin:20px 0 10px; font-size:15px; } .cd-sub { margin:2px 0 14px; } .cd-tabs { margin-bottom:6px; }
+.cd-facts { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px 24px; margin:0; }
+.cd-facts div { display:grid; gap:2px; } .cd-facts dt { color:var(--muted); font-size:12.5px; } .cd-facts dd { margin:0; }
+.company-detail .stat-row b small { font-size:13px; font-weight:400; color:var(--muted); } .company-detail .stat-row b.cd-small { font-size:18px; }
+.cd-int { width:100%; border-collapse:collapse; } .cd-int th { text-align:start; font-weight:500; width:34%; } .cd-int th, .cd-int td { padding:8px 6px; border-bottom:1px solid var(--line-soft); vertical-align:middle; }
+.cd-int td:nth-child(2) { width:22%; white-space:nowrap; } .cd-int td:last-child { color:var(--muted); font-size:13px; } .cd-setup { margin-top:12px; }
+.cd-logins { margin:14px 0 6px; } .cd-log { list-style:none; margin:0; padding:0; max-height:56vh; overflow:auto; }
+.cd-log li { display:grid; grid-template-columns:170px 1fr; gap:2px 14px; padding:9px 2px; border-bottom:1px solid var(--line-soft); }
+.cd-when { color:var(--muted); font-size:12.5px; font-variant-numeric:tabular-nums; } .cd-who { grid-column:2; font-size:12.5px; overflow-wrap:anywhere; }
+@media (max-width:640px) { .cd-log li { grid-template-columns:1fr; } .cd-who { grid-column:1; } .cd-int th { width:auto; } }
+.cd-int th { background:none; } .cd-ip { margin-inline:12px; }

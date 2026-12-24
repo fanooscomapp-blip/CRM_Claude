@@ -1,3 +1,4 @@
+import { logEvent } from '../lib/events.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool, systemQuery } from '../db/index.js';
@@ -69,6 +70,65 @@ router.get('/tenants', async (req, res) => {
   res.json({ items: rows, total, page: f.page, size: f.size });
 });
 
+// Everything about one company on one page: who signed up and how, what they use, what they connected, their people and their log.
+router.get('/tenants/:id', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const one = async (sql) => (await systemQuery(sql, [id])).rows[0];
+  const company = await one(
+    `SELECT t.id, t.name, t.status, t.created_at, t.country, t.trial_ends_at, t.paid_until, t.last_seen_at, t.billing_cycle, t.extra_users, t.library_mb,
+            (${EXPIRED}) AS expired, p.name AS plan_name, p.max_users + t.extra_users AS max_users, p.max_leads
+       FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id WHERE t.id = $1`);
+  if (!company) throw notFound();
+  const owner = await one(
+    `SELECT u.name, u.email, u.email_verify_pending, u.email_verified_at, u.last_login_at FROM users u WHERE u.tenant_id = $1 ORDER BY u.created_at LIMIT 1`);
+  const signup = await one(`SELECT ip, detail, created_at FROM tenant_events WHERE tenant_id = $1 AND kind = 'signup' ORDER BY id LIMIT 1`);
+  const stats = await one(
+    `SELECT (SELECT count(*)::int FROM users WHERE tenant_id = $1 AND is_active) AS users,
+            (SELECT count(*)::int FROM users WHERE tenant_id = $1 AND is_active AND invite_pending) AS users_invited,
+            (SELECT count(*)::int FROM leads WHERE tenant_id = $1) AS leads,
+            (SELECT count(*)::int FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.tenant_id = $1 AND s.kind = 'won') AS won,
+            (SELECT count(*)::int FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.tenant_id = $1 AND s.kind = 'lost') AS lost,
+            (SELECT count(*)::int FROM leads WHERE tenant_id = $1 AND created_at > now() - interval '30 days') AS leads_30d,
+            (SELECT count(*)::int FROM contacts WHERE tenant_id = $1) AS contacts,
+            (SELECT count(*)::int FROM customers WHERE tenant_id = $1 AND NOT is_prospect) AS customers,
+            (SELECT count(*)::int FROM quotes WHERE tenant_id = $1) AS quotes,
+            (SELECT count(*)::int FROM contracts WHERE tenant_id = $1) AS contracts,
+            (SELECT count(*)::int FROM tasks WHERE tenant_id = $1) AS tasks,
+            (SELECT count(*)::int FROM conversations WHERE tenant_id = $1) AS conversations,
+            (SELECT count(*)::int FROM messages WHERE tenant_id = $1 AND created_at > now() - interval '30 days') AS messages_30d,
+            (SELECT count(*)::int FROM intake_items WHERE tenant_id = $1 AND created_at > now() - interval '30 days') AS intake_30d,
+            (SELECT COALESCE(sum(size), 0)::bigint FROM library_files WHERE tenant_id = $1) AS library_used,
+            (SELECT count(*)::int FROM tenant_events WHERE tenant_id = $1 AND kind = 'login' AND created_at > now() - interval '30 days') AS logins_30d`);
+  const wa = await one('SELECT mode, display_phone, verified_name, status, created_at FROM whatsapp_connections WHERE tenant_id = $1 LIMIT 1');
+  const pages = (await systemQuery(
+    `SELECT name, ig_username, leads_enabled, (comments_enabled OR ig_comments_enabled) AS comments, (messages_enabled OR ig_messages_enabled) AS messages, created_at
+       FROM meta_pages WHERE tenant_id = $1 ORDER BY name`, [id])).rows;
+  const settings = Object.fromEntries((await systemQuery(
+    "SELECT key, value FROM tenant_settings WHERE tenant_id = $1 AND key IN ('email_intake', 'ai', 'branding', 'company', 'quote_template', 'contract_template')", [id])).rows.map((r) => [r.key, r.value]));
+  const api = await one('SELECT count(*)::int AS keys, max(last_used_at) AS last_used FROM api_keys WHERE tenant_id = $1 AND revoked_at IS NULL');
+  const users = (await systemQuery(
+    `SELECT u.id, u.name, u.email, r.name AS role, u.is_active, u.invite_pending, u.email_verify_pending, u.last_login_at, u.created_at
+       FROM users u JOIN roles r ON r.id = u.role_id WHERE u.tenant_id = $1 ORDER BY u.created_at`, [id])).rows;
+  const kind = z.string().regex(/^[a-z_]{1,40}$/).optional().parse(req.query.kind);
+  const events = (await systemQuery(
+    `SELECT id, kind, actor, detail, ip, created_at FROM tenant_events WHERE tenant_id = $1 AND ($2::text IS NULL OR kind = $2)
+        AND ($2::text IS NOT NULL OR kind <> 'login' OR $3::boolean) ORDER BY id DESC LIMIT 300`, [id, kind || null, req.query.logins === '1'])).rows;
+  res.json({
+    company, owner: owner ? { ...owner, email_verified: !owner.email_verify_pending } : null,
+    signup: signup ? { at: signup.created_at, ip: signup.ip, ...(signup.detail || {}) } : null,
+    stats,
+    integrations: {
+      whatsapp: wa ? { connected: true, mode: wa.mode, number: wa.display_phone, name: wa.verified_name, since: wa.created_at } : { connected: false },
+      meta: { pages: pages.length, instagram: pages.filter((x) => x.ig_username).length, list: pages },
+      email_intake: settings.email_intake?.enabled === true,
+      ai: settings.ai?.enabled === true && Boolean(settings.ai.key_enc),
+      api: { keys: api.keys, last_used: api.last_used },
+      setup: { company: Boolean(settings.company), branding: Boolean(settings.branding), quote_template: Boolean(settings.quote_template), contract_template: Boolean(settings.contract_template) },
+    },
+    users, events,
+  });
+});
+
 router.patch('/tenants/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
   const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional();
@@ -96,6 +156,7 @@ router.patch('/tenants/:id', async (req, res) => {
         body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null, body.extra_users ?? null, body.billing_cycle ?? null, body.country !== undefined, body.country ?? null, body.library_mb ?? null, body.wa_manual ?? null]);
     if (!rows[0]) throw notFound();
     audit(req, 'company.update', rows[0].name, body);
+    logEvent(id, 'platform_update', { user: { name: req.admin.name, email: req.admin.email }, detail: body });
     res.json(rows[0]);
   } catch (err) {
     if (err.code === '23503') throw new HttpError(400, 'Unknown plan');
@@ -252,6 +313,7 @@ router.post('/orders/:id/:verdict', async (req, res) => {
   }
   const who = (await systemQuery('SELECT u.email, t.name FROM tenants t LEFT JOIN users u ON u.id = $2 WHERE t.id = $1', [o.tenant_id, o.created_by])).rows[0];
   audit(req, `payment.${verdict}`, who?.name, { ref: o.ref, kind: o.kind, amount: Number(o.amount), currency: o.currency, note: note || undefined });
+  logEvent(o.tenant_id, verdict === 'confirm' ? 'payment_confirmed' : 'payment_rejected', { user: { name: req.admin.name, email: req.admin.email }, detail: { ref: o.ref, amount: Number(o.amount), currency: o.currency } });
   if (who?.email) {
     sendMail({ to: who.email, ...(verdict === 'confirm'
       ? { subject: `تم تأكيد الدفع ${o.ref} · Payment confirmed`, text: `تم تأكيد دفعتك (${o.amount} ${o.currency}) وتفعيل طلبك.

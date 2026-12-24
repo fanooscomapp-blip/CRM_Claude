@@ -3,6 +3,7 @@ import { api, blobUrl } from '../lib/api.js';
 import { Lines } from './SubscriptionPanel.jsx';
 import { t, dateOnly, relTime, getLang } from '../lib/i18n.js';
 import { COUNTRIES } from '../lib/countries.js';
+import CompanyDetail from './CompanyDetail.jsx';
 
 const EMPTY_PLAN = { name: '', name_en: '', tagline: '', tagline_en: '', max_users: '', max_leads: '', whatsapp: false, meta: false, ai: false, is_default: false,
   price_model: 'flat', prices: [], is_public: false, is_featured: false, sort_order: 0, trial_days: 14 };
@@ -394,6 +395,7 @@ const Usage = ({ used, max }) => <span dir="ltr" className={max && used >= max ?
 const dayOf = (v) => (v ? String(v).slice(0, 10) : '');
 
 export default function PlatformPage() {
+  const [openCompany, setOpenCompany] = useState(null); // the company whose page is open
   const [tab, setTab] = useState('companies');
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
@@ -458,7 +460,7 @@ export default function PlatformPage() {
                     const sub = subscription(c);
                     return (
                       <tr key={c.id}>
-                        <td><strong>{c.name}</strong>
+                        <td><button type="button" className="link-btn company-open" onClick={() => setOpenCompany(c.id)} title={t('cd.open')}>{c.name}</button>
                           <select className="cycle-pick" value={c.country || ''} onChange={(e) => patchTenant(c.id, { country: e.target.value || null })} aria-label={t('land.country')}>
                             <option value="">{t('plat.noCountry')}</option>
                             {COUNTRIES.filter((x) => x.code !== 'OTHER').map((x) => <option key={x.code} value={x.code}>{getLang() === 'ar' ? x.ar : x.en}</option>)}
@@ -569,6 +571,7 @@ export default function PlatformPage() {
       {tab === 'admins' && <AdminsCard />}
       {tab === 'setup' && <><SignupCard /><CaptchaCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
       {tab === 'log' && <AuditCard />}
+      {openCompany && <CompanyDetail id={openCompany} onClose={() => setOpenCompany(null)} />}
     </div>
   );
 }

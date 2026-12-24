@@ -1,3 +1,4 @@
+import { companyLog } from './lib/events.js';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -49,6 +50,7 @@ export function createApp() {
   app.use(express.json({ limit: '2mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.use('/api', companyLog); // notes sign-ups of integrations, new users and payment steps in each company's log
   app.use('/api/webhooks', webhookRoutes);
   // Creating companies and asking for confirmation emails are the two things a script would hammer: a few per hour per address.
   const hourly = (limit) => rateLimit({ windowMs: 60 * 60 * 1000, limit, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
