@@ -2394,3 +2394,55 @@ test('support: the platform sets a WhatsApp number that everyone can read; compa
   assert.equal((await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: '' } })).body.whatsapp, '');
   assert.deepEqual((await api('GET', '/api/public/support')).body, { whatsapp: '' });
 });
+
+test('security: two-step sign-in for a platform admin', async () => {
+  const { codeAt, stepNow } = await import('../src/lib/totp.js');
+  const { outbox } = await import('../src/lib/mailer.js');
+  // a second admin, so the shared one used by other tests keeps signing in with a password alone
+  const email = `mfa.${Date.now()}@admins.test`;
+  const inv = await api('POST', '/api/platform/admins', { token: platformToken, body: { name: 'Second Admin', email } });
+  const inviteToken = (outbox.at(-1)?.text || inv.body.link || '').match(/admin_invite=([a-f0-9]+)/)[1];
+  assert.equal((await api('POST', '/api/auth/admin-invite', { body: { token: inviteToken, password } })).status, 200);
+  const first = await api('POST', '/api/auth/login', { body: { email, password } });
+  assert.ok(first.body.token, 'before it is switched on, the password is enough');
+  const admin = first.body.token;
+
+  // switching on: nothing changes until a code from the app proves the secret is there
+  const setup = await api('POST', '/api/platform/mfa/setup', { token: admin });
+  assert.match(setup.body.qr, /^data:image\/svg\+xml;base64,/);
+  const secret = setup.body.secret.replace(/\s/g, '');
+  assert.equal((await api('POST', '/api/platform/mfa/enable', { token: admin, body: { code: '000000' } })).status, 400);
+  assert.equal((await api('GET', '/api/platform/mfa', { token: admin })).body.enabled, false);
+  const on = await api('POST', '/api/platform/mfa/enable', { token: admin, body: { code: codeAt(secret, stepNow()) } });
+  assert.equal(on.body.recovery_codes.length, 10);
+
+  // signing in now takes two steps, and the ticket in between opens nothing
+  const step1 = await api('POST', '/api/auth/login', { body: { email, password } });
+  assert.equal(step1.body.mfa, true); assert.equal(step1.body.token, undefined);
+  assert.equal((await api('GET', '/api/platform/tenants', { token: step1.body.ticket })).status, 403);
+  assert.equal((await api('GET', '/api/leads', { token: step1.body.ticket })).status, 401);
+  assert.equal((await api('POST', '/api/auth/mfa', { body: { ticket: step1.body.ticket, code: '123456' } })).status, 401);
+  // the code that switched it on was used: it cannot be replayed
+  assert.equal((await api('POST', '/api/auth/mfa', { body: { ticket: step1.body.ticket, code: codeAt(secret, stepNow()) } })).status, 401);
+  const next = await api('POST', '/api/auth/mfa', { body: { ticket: step1.body.ticket, code: codeAt(secret, stepNow() + 1) } });
+  assert.equal(next.status, 200);
+  assert.equal((await api('GET', '/api/platform/tenants', { token: next.body.token })).status, 200);
+  // a session token cannot be used as a ticket
+  assert.equal((await api('POST', '/api/auth/mfa', { body: { ticket: next.body.token, code: codeAt(secret, stepNow() + 1) } })).status, 401);
+
+  // a recovery code works once
+  const t2 = (await api('POST', '/api/auth/login', { body: { email, password } })).body.ticket;
+  assert.equal((await api('POST', '/api/auth/mfa', { body: { ticket: t2, code: on.body.recovery_codes[0] } })).status, 200);
+  const t3 = (await api('POST', '/api/auth/login', { body: { email, password } })).body.ticket;
+  assert.equal((await api('POST', '/api/auth/mfa', { body: { ticket: t3, code: on.body.recovery_codes[0] } })).status, 401);
+  assert.equal((await api('GET', '/api/platform/mfa', { token: next.body.token })).body.recovery_left, 9);
+
+  // switching off needs the password and a code; a colleague can clear it; the list shows who has it on
+  assert.equal((await api('POST', '/api/platform/mfa/disable', { token: next.body.token, body: { password: 'wrong-one', code: on.body.recovery_codes[1] } })).status, 400);
+  assert.equal((await api('GET', '/api/platform/admins', { token: platformToken })).body.find((a) => a.email === email).mfa, true);
+  const me = (await api('GET', '/api/platform/admins', { token: next.body.token })).body.find((a) => a.me);
+  assert.equal((await api('POST', `/api/platform/admins/${me.id}/mfa-reset`, { token: next.body.token })).status, 400);
+  assert.equal((await api('POST', `/api/platform/admins/${me.id}/mfa-reset`, { token: platformToken })).status, 200);
+  assert.ok((await api('POST', '/api/auth/login', { body: { email, password } })).body.token, 'after a reset the password is enough again');
+  await api('DELETE', `/api/platform/admins/${me.id}`, { token: platformToken });
+});

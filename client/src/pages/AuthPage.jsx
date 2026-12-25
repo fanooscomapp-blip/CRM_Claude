@@ -39,6 +39,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
   const [tries, setTries] = useState(0);
   useEffect(() => { api('/public/plans').then((r) => setSiteKey(r.captcha_site_key || null)).catch(() => {}); }, []);
   const [busy, setBusy] = useState(false);
+  const [ticket, setTicket] = useState(null); // between the password and the code of a two-step sign-in
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const go = (m) => { setMode(m); setError(''); };
 
@@ -47,9 +48,13 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
     setBusy(true); setError('');
     try {
       if (mode === 'login') {
-        const { token } = await api('/auth/login', { method: 'POST', body: { email: form.email, password: form.password, remember } });
+        const r = await api('/auth/login', { method: 'POST', body: { email: form.email, password: form.password, remember } });
         try { localStorage.setItem('crm_remember', remember ? '1' : '0'); } catch { /* private mode */ }
-        onAuth(token, remember);
+        // A platform admin with two-step sign-in gets a ticket first; the code from their app completes it.
+        if (r.mfa) { setTicket(r.ticket); setForm((f) => ({ ...f, code: '' })); setMode('mfa'); } else onAuth(r.token, remember);
+      } else if (mode === 'mfa') {
+        const r = await api('/auth/mfa', { method: 'POST', body: { ticket, code: form.code || '' } });
+        onAuth(r.token, false);
       } else if (mode === 'register') {
         const r = await api('/auth/register', { method: 'POST', body: { ...form, ...(human ? { captcha: human } : {}), lang: getLang(), ...(plan ? { plan_id: plan.id } : {}), ...((country || guessCountry()) !== 'OTHER' ? { country: country || guessCountry() } : {}) } });
         if (r.token) onAuth(r.token); else setMode(r.status === 'verify' ? 'verify' : 'pending'); // confirm the email first, or wait for approval
@@ -92,8 +97,8 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
     );
   }
 
-  const title = { login: 'auth.login', register: 'auth.register', forgot: 'auth.forgotTitle', reset: isInvite ? 'auth.inviteTitle' : 'auth.resetTitle' }[mode];
-  const action = { login: 'auth.signIn', register: 'auth.create', forgot: 'auth.sendLink', reset: 'common.save' }[mode];
+  const title = { login: 'auth.login', mfa: 'mfa.title', register: 'auth.register', forgot: 'auth.forgotTitle', reset: isInvite ? 'auth.inviteTitle' : 'auth.resetTitle' }[mode];
+  const action = { login: 'auth.signIn', mfa: 'mfa.verify', register: 'auth.create', forgot: 'auth.sendLink', reset: 'common.save' }[mode];
   return (
     <div className="center">
       <form className="card auth" onSubmit={submit}>
@@ -108,8 +113,17 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
             <input className="hp-field" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={form.website} onChange={set('website')} />
           </>
         )}
-        {mode !== 'reset' && <label>{t('auth.email')}<input type="email" dir="ltr" value={form.email} onChange={set('email')} required /></label>}
-        {mode !== 'forgot' && (
+        {mode !== 'reset' && mode !== 'mfa' && <label>{t('auth.email')}<input type="email" dir="ltr" value={form.email} onChange={set('email')} required /></label>}
+        {mode === 'mfa' && (
+          <>
+            <p className="muted">{t('mfa.enterHelp')}</p>
+            <label>{t('mfa.code')}
+              <input dir="ltr" inputMode="numeric" autoComplete="one-time-code" autoFocus value={form.code || ''} onChange={set('code')} required minLength={6} maxLength={20} placeholder="123456" className="mfa-input" />
+            </label>
+            <small className="muted">{t('mfa.recoveryHint')}</small>
+          </>
+        )}
+        {mode !== 'forgot' && mode !== 'mfa' && (
           <label>{mode === 'reset' ? t('acct.new') : t('auth.password')}
             <input type="password" dir="ltr" value={form.password} onChange={set('password')} required minLength={mode === 'login' ? 1 : 8} />
           </label>

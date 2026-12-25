@@ -12,6 +12,10 @@ export const signToken = (user, remember = false) =>
 export const signPlatformToken = (admin) =>
   jwt.sign({ sub: admin.id, pa: true }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
 
+// Between the password and the code of a two-step sign-in: proves the password was right, and opens nothing by itself.
+export const signMfaTicket = (admin) => jwt.sign({ sub: admin.id, mfa: true }, config.jwtSecret, { expiresIn: '5m' });
+export const readMfaTicket = (ticket) => { try { const c = jwt.verify(String(ticket || ''), config.jwtSecret); return c.mfa === true && !c.pa ? c : null; } catch { return null; } };
+
 const readClaims = (req) => {
   const header = req.headers.authorization || '';
   if (!header.startsWith('Bearer ')) throw new HttpError(401, 'Unauthorized');
@@ -73,7 +77,7 @@ export const requireAuthEvenExpired = (req, res, next) => { req.allowExpired = t
 // Platform (super) admins: manage companies and plans across all tenants.
 export async function requirePlatform(req, _res, next) {
   const claims = readClaims(req);
-  if (!claims.pa) throw new HttpError(403, 'Forbidden');
+  if (!claims.pa || claims.mfa) throw new HttpError(403, 'Forbidden');
   const { rows } = await systemQuery('SELECT id, name, email FROM platform_admins WHERE id = $1', [claims.sub]);
   if (!rows[0]) throw new HttpError(401, 'Unauthorized');
   req.admin = rows[0];

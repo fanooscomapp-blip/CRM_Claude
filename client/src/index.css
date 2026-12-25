@@ -1094,3 +1094,13 @@ body:has(.support-fab) .rem { bottom:82px; } /* the reminder sits above the butt
 @media (max-width:720px) {
   .lp-top nav button.link, .lp .lp-cta a, .lp-foot a { display:inline-flex; align-items:center; min-height:44px; padding-inline:6px; }
 }
+
+/* ---- Two-step sign-in ---- */
+.mfa-input { font-size:20px; letter-spacing:4px; text-align:center; max-width:220px; font-variant-numeric:tabular-nums; }
+.mfa-card h2 .badge { margin-inline-start:8px; vertical-align:middle; } .mfa-badge { margin-inline-start:6px; }
+.mfa-setup ol { margin:0 0 14px; padding-inline-start:22px; display:grid; gap:14px; } .mfa-setup img { margin:10px 0; border:1px solid var(--line); border-radius:10px; background:#fff; padding:6px; }
+.mfa-setup code { background:var(--line-soft); padding:3px 8px; border-radius:6px; font-size:14px; user-select:all; }
+.mfa-codes { background:var(--saffron-soft); border:1px solid #F1D49A; border-radius:10px; padding:14px 16px; margin:0 0 14px; }
+.mfa-codes ul { list-style:none; margin:8px 0 12px; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); gap:6px 14px; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:15px; }
+.mfa-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.mfa-nudge { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; background:var(--saffron-soft); border:1px solid #F1D49A; border-radius:10px; padding:10px 14px; margin-bottom:14px; }

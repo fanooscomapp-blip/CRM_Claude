@@ -1,10 +1,13 @@
+import bcrypt from 'bcryptjs';
+import QRCode from 'qrcode';
+import { newSecret, matchStep, otpauth, hashCode, newRecoveryCodes } from '../lib/totp.js';
 import { supportSettings } from './public.js';
 import { logEvent } from '../lib/events.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool, systemQuery } from '../db/index.js';
 import { HttpError, notFound } from '../lib/errors.js';
-import { encrypt } from '../lib/crypto.js';
+import { encrypt, decrypt } from '../lib/crypto.js';
 import { sendMail } from '../lib/mailer.js';
 import crypto from 'node:crypto';
 import { sha256 } from '../lib/tokens.js';
@@ -340,9 +343,77 @@ Reason: ${note}` : ''}` }) })
   res.json({ id, status: verdict === 'confirm' ? 'paid' : 'rejected' });
 });
 
+// ---- Two-step sign-in for the admin who is signed in ----
+const mfaRow = async (id) => (await systemQuery('SELECT id, email, password_hash, totp_enabled, totp_secret_enc, totp_last_step, recovery_hashes FROM platform_admins WHERE id = $1', [id])).rows[0];
+// A code from the app, or a recovery code (used up when it matches). Returns what to save, or null when wrong.
+const checkCode = (a, code) => {
+  const step = a.totp_secret_enc ? matchStep(decrypt(a.totp_secret_enc), code, a.totp_last_step) : null;
+  if (step !== null) return { step, recovery: a.recovery_hashes || [] };
+  const h = hashCode(code); const left = (a.recovery_hashes || []).filter((x) => x !== h);
+  return left.length === (a.recovery_hashes || []).length ? null : { step: a.totp_last_step, recovery: left };
+};
+router.get('/mfa', async (req, res) => {
+  const a = await mfaRow(req.admin.id);
+  res.json({ enabled: a.totp_enabled, recovery_left: a.totp_enabled ? (a.recovery_hashes || []).length : 0 });
+});
+// Step 1 of switching it on: a new secret, shown as a QR code and as text. Nothing changes until a code proves the app has it.
+router.post('/mfa/setup', async (req, res) => {
+  const a = await mfaRow(req.admin.id);
+  if (a.totp_enabled) throw new HttpError(409, 'Two-step sign-in is already on');
+  const secret = newSecret();
+  await systemQuery('UPDATE platform_admins SET totp_secret_enc = $2, totp_last_step = NULL WHERE id = $1', [a.id, encrypt(secret)]);
+  const svg = await QRCode.toString(otpauth('TalentLink CRM', a.email, secret), { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+  res.json({ secret: secret.replace(/(.{4})/g, '$1 ').trim(), qr: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}` });
+});
+// Step 2: the first code from the app switches it on and gives the recovery codes, shown this once.
+router.post('/mfa/enable', async (req, res) => {
+  const { code } = z.object({ code: z.string().trim().min(6).max(10) }).parse(req.body);
+  const a = await mfaRow(req.admin.id);
+  if (a.totp_enabled) throw new HttpError(409, 'Two-step sign-in is already on');
+  if (!a.totp_secret_enc) throw new HttpError(400, 'Start the setup first');
+  const step = matchStep(decrypt(a.totp_secret_enc), code, null);
+  if (step === null) throw new HttpError(400, 'Wrong code');
+  const { codes, hashes } = newRecoveryCodes();
+  await systemQuery('UPDATE platform_admins SET totp_enabled = true, totp_last_step = $2, recovery_hashes = $3 WHERE id = $1', [a.id, step, JSON.stringify(hashes)]);
+  audit(req, 'mfa.enable', a.email);
+  res.json({ enabled: true, recovery_codes: codes });
+});
+// New recovery codes replace the old ones. Needs a current code.
+router.post('/mfa/recovery', async (req, res) => {
+  const { code } = z.object({ code: z.string().trim().min(6).max(20) }).parse(req.body);
+  const a = await mfaRow(req.admin.id);
+  if (!a.totp_enabled) throw new HttpError(400, 'Two-step sign-in is off');
+  const ok = checkCode(a, code);
+  if (!ok) throw new HttpError(400, 'Wrong code');
+  const { codes, hashes } = newRecoveryCodes();
+  await systemQuery('UPDATE platform_admins SET totp_last_step = $2, recovery_hashes = $3 WHERE id = $1', [a.id, ok.step, JSON.stringify(hashes)]);
+  audit(req, 'mfa.recovery', a.email);
+  res.json({ recovery_codes: codes });
+});
+// Switching it off needs the password and a code: a session left open on a screen is not enough.
+router.post('/mfa/disable', async (req, res) => {
+  const b = z.object({ password: z.string().max(200), code: z.string().trim().min(6).max(20) }).parse(req.body);
+  const a = await mfaRow(req.admin.id);
+  if (!a.totp_enabled) return res.json({ enabled: false });
+  if (!a.password_hash || !(await bcrypt.compare(b.password, a.password_hash))) throw new HttpError(400, 'Wrong password');
+  if (!checkCode(a, b.code)) throw new HttpError(400, 'Wrong code');
+  await systemQuery("UPDATE platform_admins SET totp_enabled = false, totp_secret_enc = NULL, totp_last_step = NULL, recovery_hashes = '[]' WHERE id = $1", [a.id]);
+  audit(req, 'mfa.disable', a.email);
+  res.json({ enabled: false });
+});
+// Another admin lost their phone and their recovery codes: a colleague clears it, and they set it up again.
+router.post('/admins/:id/mfa-reset', async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  if (id === req.admin.id) throw new HttpError(400, 'Use your own security settings');
+  const { rows } = await systemQuery("UPDATE platform_admins SET totp_enabled = false, totp_secret_enc = NULL, totp_last_step = NULL, recovery_hashes = '[]' WHERE id = $1 RETURNING email", [id]);
+  if (!rows[0]) throw notFound();
+  audit(req, 'mfa.reset', rows[0].email);
+  res.json({ ok: true });
+});
+
 // ---- Platform admins ----
 router.get('/admins', async (req, res) => {
-  const { rows } = await systemQuery('SELECT id, name, email, created_at, password_hash IS NULL AS invite_pending FROM platform_admins ORDER BY created_at');
+  const { rows } = await systemQuery('SELECT id, name, email, created_at, password_hash IS NULL AS invite_pending, totp_enabled AS mfa FROM platform_admins ORDER BY created_at');
   res.json(rows.map((a) => ({ ...a, me: a.id === req.admin.id })));
 });
 

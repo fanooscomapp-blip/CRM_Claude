@@ -1,4 +1,6 @@
 import { logEvent } from '../lib/events.js';
+import { matchStep, hashCode } from '../lib/totp.js';
+import { decrypt } from '../lib/crypto.js';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
@@ -6,7 +8,7 @@ import { z } from 'zod';
 import { pool, systemQuery } from '../db/index.js';
 import { HttpError } from '../lib/errors.js';
 import { DEFAULT_ROLES, defaultStages, defaultPipelineName } from '../lib/permissions.js';
-import { requireAnySession, requireAuth, signToken, signPlatformToken } from '../middleware/auth.js';
+import { requireAnySession, requireAuth, signToken, signPlatformToken, signMfaTicket, readMfaTicket } from '../middleware/auth.js';
 import { config } from '../lib/config.js';
 import { issueLink, sha256 } from '../lib/tokens.js';
 import { isDisposable } from '../lib/disposable.js';
@@ -113,9 +115,11 @@ router.post('/login', async (req, res) => {
   const body = z.object({ email: z.string().trim().toLowerCase().max(200), password: z.string().max(200), remember: z.boolean().optional() }).parse(req.body);
   if (locked(body.email)) throw new HttpError(429, 'Too many wrong passwords. Try again in 15 minutes or reset your password.');
 
-  const admin = (await systemQuery('SELECT id, password_hash FROM platform_admins WHERE lower(email) = $1', [body.email])).rows[0];
+  const admin = (await systemQuery('SELECT id, password_hash, totp_enabled FROM platform_admins WHERE lower(email) = $1', [body.email])).rows[0];
   if (admin) {
     if (!admin.password_hash || !(await bcrypt.compare(body.password, admin.password_hash))) { failed(body.email); throw new HttpError(401, 'Invalid email or password'); }
+    // With two-step sign-in on, the password alone gives only a short-lived ticket; the code turns it into a session.
+    if (admin.totp_enabled) return res.json({ mfa: true, ticket: signMfaTicket(admin) });
     fails.delete(body.email);
     return res.json({ token: signPlatformToken(admin) });
   }
@@ -136,6 +140,27 @@ router.post('/login', async (req, res) => {
   res.json({ token: signToken(user, body.remember === true) }); // platform admins always get the short session
 });
 
+
+// Second step for a platform admin: the six digits from the authenticator app, or one of the recovery codes.
+router.post('/mfa', async (req, res) => {
+  const body = z.object({ ticket: z.string().max(600), code: z.string().trim().min(6).max(20) }).parse(req.body);
+  const claims = readMfaTicket(body.ticket);
+  if (!claims) throw new HttpError(401, 'Sign in again');
+  const admin = (await systemQuery('SELECT id, email, totp_enabled, totp_secret_enc, totp_last_step, recovery_hashes FROM platform_admins WHERE id = $1', [claims.sub])).rows[0];
+  if (!admin || !admin.totp_enabled) throw new HttpError(401, 'Sign in again');
+  const email = admin.email.toLowerCase();
+  if (locked(email)) throw new HttpError(429, 'Too many wrong passwords. Try again in 15 minutes or reset your password.');
+  const step = matchStep(decrypt(admin.totp_secret_enc), body.code, admin.totp_last_step);
+  if (step !== null) {
+    await systemQuery('UPDATE platform_admins SET totp_last_step = $2 WHERE id = $1', [admin.id, step]);
+  } else {
+    const h = hashCode(body.code); const left = (admin.recovery_hashes || []).filter((x) => x !== h);
+    if (left.length === (admin.recovery_hashes || []).length) { failed(email); throw new HttpError(401, 'Wrong code'); }
+    await systemQuery('UPDATE platform_admins SET recovery_hashes = $2 WHERE id = $1', [admin.id, JSON.stringify(left)]); // used once, gone
+  }
+  fails.delete(email);
+  res.json({ token: signPlatformToken(admin) });
+});
 router.get('/me', requireAnySession, (req, res) =>
   res.json(req.admin ? { platform: true, name: req.admin.name, email: req.admin.email } : publicUser(req.user)));
 

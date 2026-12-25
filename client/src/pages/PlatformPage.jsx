@@ -191,6 +191,65 @@ function PayMethodsCard() {
 }
 
 // Other platform admins: invited by email, each chooses their own password.
+// Two-step sign-in for the admin who is signed in: switch on with an authenticator app, keep the recovery codes, switch off.
+function MfaCard({ onChange }) {
+  const [st, setSt] = useState(null);
+  const [setup, setSetup] = useState(null);   // { secret, qr } while switching on
+  const [codes, setCodes] = useState(null);   // recovery codes, shown once
+  const [code, setCode] = useState('');
+  const [off, setOff] = useState(null);       // { password, code } while switching off
+  const [msg, setMsg] = useState(null);
+  const load = () => api('/platform/mfa').then((r) => { setSt(r); onChange?.(r.enabled); }).catch((e) => setMsg({ ok: false, text: e.message }));
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const run = async (fn) => { try { setMsg(null); await fn(); } catch (err) { setMsg({ ok: false, text: err.message }); } };
+  const start = () => run(async () => { setSetup(await api('/platform/mfa/setup', { method: 'POST' })); setCode(''); });
+  const enable = (e) => { e.preventDefault(); run(async () => { const r = await api('/platform/mfa/enable', { method: 'POST', body: { code } }); setCodes(r.recovery_codes); setSetup(null); setCode(''); load(); }); };
+  const renew = () => { const c = window.prompt(t('mfa.askCode')); if (c) run(async () => { setCodes((await api('/platform/mfa/recovery', { method: 'POST', body: { code: c } })).recovery_codes); load(); }); };
+  const disable = (e) => { e.preventDefault(); run(async () => { await api('/platform/mfa/disable', { method: 'POST', body: off }); setOff(null); setCodes(null); load(); }); };
+  if (!st) return msg ? <section className="card"><p className="error">{msg.text}</p></section> : null;
+  return (
+    <section className="card mfa-card">
+      <h2>{t('mfa.cardTitle')} {st.enabled ? <span className="badge active">{t('mfa.on')}</span> : <span className="badge pending">{t('mfa.off')}</span>}</h2>
+      <p className="muted">{t('mfa.cardHelp')}</p>
+      {codes && (
+        <div className="mfa-codes">
+          <strong>{t('mfa.codesTitle')}</strong>
+          <p className="muted">{t('mfa.codesHelp')}</p>
+          <ul dir="ltr">{codes.map((c) => <li key={c}>{c}</li>)}</ul>
+          <button type="button" onClick={() => navigator.clipboard?.writeText(codes.join('\n'))}>{t('mfa.copyCodes')}</button>
+          <button type="button" className="link" onClick={() => setCodes(null)}>{t('mfa.savedThem')}</button>
+        </div>
+      )}
+      {!st.enabled && !setup && <button className="primary" type="button" onClick={start}>{t('mfa.enable')}</button>}
+      {!st.enabled && setup && (
+        <form className="mfa-setup" onSubmit={enable}>
+          <ol>
+            <li>{t('mfa.step1')}</li>
+            <li>{t('mfa.step2')}<br /><img src={setup.qr} alt={t('mfa.qrAlt')} width="190" height="190" /><br /><small className="muted">{t('mfa.orType')}</small> <code dir="ltr">{setup.secret}</code></li>
+            <li>{t('mfa.step3')}<br /><input dir="ltr" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} required minLength={6} maxLength={10} placeholder="123456" className="mfa-input" /></li>
+          </ol>
+          <button className="primary" type="submit">{t('mfa.confirm')}</button> <button type="button" onClick={() => setSetup(null)}>{t('common.cancel')}</button>
+        </form>
+      )}
+      {st.enabled && !off && (
+        <div className="mfa-actions">
+          <span className="muted">{t('mfa.left')}: <b>{st.recovery_left}</b></span>
+          <button type="button" onClick={renew}>{t('mfa.newCodes')}</button>
+          <button type="button" className="danger" onClick={() => setOff({ password: '', code: '' })}>{t('mfa.disable')}</button>
+        </div>
+      )}
+      {st.enabled && off && (
+        <form className="row" onSubmit={disable}>
+          <label>{t('auth.password')}<input type="password" dir="ltr" value={off.password} onChange={(e) => setOff({ ...off, password: e.target.value })} required /></label>
+          <label>{t('mfa.code')}<input dir="ltr" inputMode="numeric" value={off.code} onChange={(e) => setOff({ ...off, code: e.target.value })} required minLength={6} /></label>
+          <button className="danger" type="submit">{t('mfa.disable')}</button><button type="button" onClick={() => setOff(null)}>{t('common.cancel')}</button>
+        </form>
+      )}
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+    </section>
+  );
+}
+
 function AdminsCard() {
   const [list, setList] = useState([]);
   const [f, setF] = useState({ name: '', email: '' });
@@ -204,6 +263,10 @@ function AdminsCard() {
       setF({ name: '', email: '' }); setMsg({ ok: true, text: r.sent ? t('adm.sent') : `${t('adm.copyLink')} ${r.link}` }); load();
     } catch (err) { setMsg({ ok: false, text: err.message }); }
   };
+  const resetMfa = async (a) => {
+    if (!window.confirm(`${t('mfa.resetConfirm')} ${a.email}`)) return;
+    try { await api(`/platform/admins/${a.id}/mfa-reset`, { method: 'POST' }); load(); } catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
   const remove = async (a) => {
     if (!window.confirm(`${t('adm.removeConfirm')} ${a.email}`)) return;
     try { await api(`/platform/admins/${a.id}`, { method: 'DELETE' }); load(); } catch (err) { setMsg({ ok: false, text: err.message }); }
@@ -216,8 +279,9 @@ function AdminsCard() {
         <thead><tr><th>{t('team.name')}</th><th>{t('auth.email')}</th><th>{t('team.status')}</th><th /></tr></thead>
         <tbody>{list.map((a) => (
           <tr key={a.id}><td><strong>{a.name}</strong>{a.me && <span className="muted"> ({t('adm.you')})</span>}</td><td dir="ltr">{a.email}</td>
-            <td><span className={`badge ${a.invite_pending ? 'pending' : 'active'}`}>{a.invite_pending ? t('adm.invited') : t('status.active')}</span></td>
-            <td>{!a.me && <button className="danger" onClick={() => remove(a)}>{t('common.delete')}</button>}</td></tr>
+            <td><span className={`badge ${a.invite_pending ? 'pending' : 'active'}`}>{a.invite_pending ? t('adm.invited') : t('status.active')}</span>
+              {!a.invite_pending && <span className={`badge ${a.mfa ? 'active' : 'pending'} mfa-badge`}>{t('mfa.short')}: {a.mfa ? t('mfa.on') : t('mfa.off')}</span>}</td>
+            <td>{!a.me && a.mfa && <button onClick={() => resetMfa(a)}>{t('mfa.reset')}</button>} {!a.me && <button className="danger" onClick={() => remove(a)}>{t('common.delete')}</button>}</td></tr>
         ))}</tbody>
       </table></div>
       <form className="row spaced-top" onSubmit={invite}>
@@ -416,6 +480,8 @@ const dayOf = (v) => (v ? String(v).slice(0, 10) : '');
 
 export default function PlatformPage() {
   const [openCompany, setOpenCompany] = useState(null); // the company whose page is open
+  const [mfaOn, setMfaOn] = useState(true); // false once known: shows the reminder to switch two-step sign-in on
+  useEffect(() => { api('/platform/mfa').then((r) => setMfaOn(r.enabled)).catch(() => {}); }, []);
   const [tab, setTab] = useState('companies');
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
@@ -445,6 +511,9 @@ export default function PlatformPage() {
 
   return (
     <div className="page wide">
+      {!mfaOn && tab !== 'admins' && (
+        <div className="mfa-nudge"><span>{t('mfa.nudge')}</span><button type="button" className="primary" onClick={() => setTab('admins')}>{t('mfa.enable')}</button></div>
+      )}
       <nav className="subnav" aria-label={t('plat.title')}>
         {['companies', 'payments', 'plans', 'admins', 'setup', 'log'].map((k) => <button key={k} type="button" className={tab === k ? 'active' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t(`plat.tab.${k}`)}{k === 'payments' && overview?.payments_waiting > 0 && <span className="nav-count">{overview.payments_waiting}</span>}</button>)}
       </nav>
@@ -588,7 +657,7 @@ export default function PlatformPage() {
         </section>
       )}
 
-      {tab === 'admins' && <AdminsCard />}
+      {tab === 'admins' && <><MfaCard onChange={setMfaOn} /><AdminsCard /></>}
       {tab === 'setup' && <><SupportCard /><SignupCard /><CaptchaCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
       {tab === 'log' && <AuditCard />}
       {openCompany && <CompanyDetail id={openCompany} onClose={() => setOpenCompany(null)} />}
