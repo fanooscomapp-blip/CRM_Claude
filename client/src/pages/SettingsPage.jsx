@@ -1,4 +1,4 @@
-import { setHelpSettingsTab } from '../lib/helpContent.js';
+import { setHelpSettingsTab } from '../lib/helpMap.js';
 import { useEffect, useRef, useState } from 'react';
 import SubscriptionPanel from './SubscriptionPanel.jsx';
 import { THEMES, applyTheme, logoOf } from '../lib/theme.js';

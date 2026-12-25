@@ -73,9 +73,9 @@ export default function TasksPage({ user, can }) {
         )}
         {view === 'calendar' && (
           <div className="cal-nav">
-            <button onClick={() => shift(-1)} aria-label="previous">‹</button>
+            <button onClick={() => shift(-1)} aria-label={t('common.prev')}>‹</button>
             <strong>{month.toLocaleDateString(locale(), { month: 'long', year: 'numeric' })}</strong>
-            <button onClick={() => shift(1)} aria-label="next">›</button>
+            <button onClick={() => shift(1)} aria-label={t('common.next')}>›</button>
             <button onClick={() => setMonth(startOfMonth(new Date()))}>{t('cal.today')}</button>
           </div>
         )}

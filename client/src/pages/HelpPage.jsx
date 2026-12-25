@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { t, getLang } from '../lib/i18n.js';
-import { helpContent, HELP_FOR } from '../lib/helpContent.js';
+import { helpContent } from '../lib/helpContent.js';
+import { HELP_FOR } from '../lib/helpMap.js';
 import { useSupport, supportLink } from './SupportButton.jsx';
 
 // The guide the subscriber can open at any time: topics by area, with a search over titles, steps and search words.

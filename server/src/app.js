@@ -1,3 +1,4 @@
+import { pageFor, robotsTxt, sitemapXml, SEO_PATHS } from './lib/seo.js';
 import { companyLog } from './lib/events.js';
 import express from 'express';
 import helmet from 'helmet';
@@ -69,8 +70,18 @@ export function createApp() {
 
   const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
   if (fs.existsSync(publicDir)) {
-    app.use(express.static(publicDir));
-    app.get('/{*any}', (_req, res) => res.sendFile(path.join(publicDir, 'index.html')));
+    app.get('/robots.txt', (req, res) => res.type('text/plain').send(robotsTxt(req)));
+    app.get('/sitemap.xml', (req, res) => res.type('application/xml').send(sitemapXml(req)));
+    // Built files carry a hash in their name and never change; the page itself is always fetched fresh.
+    app.use(express.static(publicDir, { index: false, setHeaders: (res, file) => { if (/[\\/]assets[\\/]/.test(file)) res.setHeader('Cache-Control', 'public, max-age=31536000, immutable'); } }));
+    // A script or style that is not there is a 404, never the page: after an update, an open tab asking for an old file gets a clear answer.
+    app.use('/assets', (_req, res) => res.status(404).type('text/plain').send('Not found'));
+    app.get('/{*any}', (req, res) => {
+      const known = SEO_PATHS.includes(req.path.replace(/\/$/, '') || '/');
+      if (!known) res.setHeader('X-Robots-Tag', 'noindex'); // only the real pages belong in search results
+      res.setHeader('Cache-Control', 'no-cache');
+      res.type('html').send(pageFor(path.join(publicDir, 'index.html'), known ? req.path : '/', req));
+    });
   }
 
   app.use((err, _req, res, _next) => {

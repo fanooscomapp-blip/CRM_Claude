@@ -1089,3 +1089,8 @@ body:has(.support-fab) .rem { bottom:82px; } /* the reminder sits above the butt
 @media (max-width:640px) { .help-here span { display:none; } .help-here { padding:6px; } }
 @media (prefers-reduced-motion: reduce) { .help-drawer { animation:none; } }
 @media print { .help-here, .help-drawer-back { display:none !important; } }
+
+/* ---- Public page on phones: links large enough to tap ---- */
+@media (max-width:720px) {
+  .lp-top nav button.link, .lp .lp-cta a, .lp-foot a { display:inline-flex; align-items:center; min-height:44px; padding-inline:6px; }
+}

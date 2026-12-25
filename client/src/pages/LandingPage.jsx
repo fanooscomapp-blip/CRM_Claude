@@ -33,7 +33,7 @@ export default function LandingPage({ langButton, onEnter }) {
   return (
     <div className="lp">
       <header className="lp-top">
-        <a className="lp-brand" href="/" aria-label="TalentLink CRM"><Logo size={34} onDark /></a>
+        <a className="lp-brand" href={getLang() === 'ar' ? '/' : '/en'} aria-label="TalentLink CRM"><Logo size={34} onDark /></a>
         <nav>
           <a href="#how">{c.navHow}</a>
           <a href="#features">{t('land.navFeatures')}</a>

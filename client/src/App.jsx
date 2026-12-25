@@ -1,35 +1,38 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { api, getToken, setToken } from './lib/api.js';
 import { t, getLang, setLang, roleLabel, initials } from './lib/i18n.js';
 import Icon from './lib/icons.jsx';
 import AuthPage from './pages/AuthPage.jsx';
-import DashboardPage from './pages/DashboardPage.jsx';
-import PipelinePage from './pages/PipelinePage.jsx';
-import LeadsPage from './pages/LeadsPage.jsx';
-import ContactsPage from './pages/ContactsPage.jsx';
-import CustomersPage from './pages/CustomersPage.jsx';
-import TasksPage from './pages/TasksPage.jsx';
-import TeamPage from './pages/TeamPage.jsx';
-import InboxPage from './pages/InboxPage.jsx';
-import QuotesPage from './pages/QuotesPage.jsx';
-import SettingsPage from './pages/SettingsPage.jsx';
-import PlatformPage from './pages/PlatformPage.jsx';
-import ChangePasswordModal from './pages/ChangePasswordModal.jsx';
 import NotificationsBell from './pages/NotificationsBell.jsx';
 import LegalPage from './pages/LegalPage.jsx';
-import IntakePage from './pages/IntakePage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
-import SubscriptionPanel from './pages/SubscriptionPanel.jsx';
 import Logo from './lib/Logo.jsx';
 import { hasSignupReturn, isPopupReturn } from './lib/facebook.js';
 import { usePulse, pulseNow, pulseEnable } from './lib/pulse.js';
 import { applyTheme, cachedTheme, rememberTheme } from './lib/theme.js';
 import Reminders from './pages/Reminders.jsx';
-import LibraryPage from './pages/LibraryPage.jsx';
-import HelpPage, { HelpPanel } from './pages/HelpPage.jsx';
-import { HELP_FOR, helpKeyFor } from './lib/helpContent.js';
+import { HELP_FOR, helpKeyFor } from './lib/helpMap.js';
 import SupportButton from './pages/SupportButton.jsx';
-import ContractsPage from './pages/ContractsPage.jsx';
+
+// Screens behind the sign-in are fetched when first opened, so a visitor to the public page downloads only that page.
+const DashboardPage = lazy(() => import('./pages/DashboardPage.jsx'));
+const PipelinePage = lazy(() => import('./pages/PipelinePage.jsx'));
+const LeadsPage = lazy(() => import('./pages/LeadsPage.jsx'));
+const ContactsPage = lazy(() => import('./pages/ContactsPage.jsx'));
+const CustomersPage = lazy(() => import('./pages/CustomersPage.jsx'));
+const TasksPage = lazy(() => import('./pages/TasksPage.jsx'));
+const TeamPage = lazy(() => import('./pages/TeamPage.jsx'));
+const InboxPage = lazy(() => import('./pages/InboxPage.jsx'));
+const QuotesPage = lazy(() => import('./pages/QuotesPage.jsx'));
+const SettingsPage = lazy(() => import('./pages/SettingsPage.jsx'));
+const PlatformPage = lazy(() => import('./pages/PlatformPage.jsx'));
+const ChangePasswordModal = lazy(() => import('./pages/ChangePasswordModal.jsx'));
+const IntakePage = lazy(() => import('./pages/IntakePage.jsx'));
+const SubscriptionPanel = lazy(() => import('./pages/SubscriptionPanel.jsx'));
+const LibraryPage = lazy(() => import('./pages/LibraryPage.jsx'));
+const HelpPage = lazy(() => import('./pages/HelpPage.jsx'));
+const HelpPanel = lazy(() => import('./pages/HelpPage.jsx').then((m) => ({ default: m.HelpPanel })));
+const ContractsPage = lazy(() => import('./pages/ContractsPage.jsx'));
 
 // The side menu, in groups that fold. The first group has no heading: it is the home screen alone.
 const NAV_GROUPS = [
@@ -125,7 +128,7 @@ export default function App() {
             <button className="link" onClick={() => { setToken(null); setExpired(false); }}>{t('app.logout')}</button>
           </div>
         </div>
-        <SubscriptionPanel />
+        <Suspense fallback={null}><SubscriptionPanel /></Suspense>
       </div>
     );
   }
@@ -214,7 +217,7 @@ export default function App() {
           {!user.platform && <NotificationsBell goTo={setTab} />}
         </header>
         {trialDays !== null && <p className="trial-bar">{t('sub.trial')} {trialDays} {t('sub.days')}{can('settings.manage') && <button type="button" className="link" onClick={() => { setSettingsStart('subscription'); setTab('settings'); }}>{t('subs.see')}</button>}</p>}
-        <main>{user.platform ? <PlatformPage /> : pages[tab]}</main>
+        <main><Suspense fallback={<div className="center muted">{t('app.loading')}</div>}>{user.platform ? <PlatformPage /> : pages[tab]}</Suspense></main>
       </div>
       {/* Phones: the side menu becomes a bar at the bottom with the four everyday screens, and a sheet for the rest. */}
       {!user.platform && (
@@ -261,8 +264,8 @@ export default function App() {
       )}
       {!user.platform && <Reminders goTo={goTo} />}
       {!user.platform && <SupportButton who={user.tenant?.name} />}
-      {helpFor && <HelpPanel screen={helpFor} title={helpFor.startsWith('settings.') ? t(`set.tab.${helpFor.slice(9)}`) : t(`nav.${tab}`)} onClose={() => setHelpFor(null)} onAll={() => { setHelpFor(null); setTab('help'); }} />}
-      {changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}
+      <Suspense fallback={null}>{helpFor && <HelpPanel screen={helpFor} title={helpFor.startsWith('settings.') ? t(`set.tab.${helpFor.slice(9)}`) : t(`nav.${tab}`)} onClose={() => setHelpFor(null)} onAll={() => { setHelpFor(null); setTab('help'); }} />}</Suspense>
+      <Suspense fallback={null}>{changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}</Suspense>
     </div>
   );
 }
