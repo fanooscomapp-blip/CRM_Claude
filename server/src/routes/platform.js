@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import { newSecret, matchStep, otpauth, hashCode, newRecoveryCodes } from '../lib/totp.js';
 import { supportSettings } from './public.js';
 import { logEvent } from '../lib/events.js';
+import { backupStatus } from '../lib/backups.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool, systemQuery } from '../db/index.js';
@@ -263,6 +264,9 @@ router.put('/settings/channels', async (req, res) => {
   audit(req, 'channels.update', `whatsapp ${b.whatsapp ? 'open' : 'soon'}, facebook ${b.meta ? 'open' : 'soon'}, instagram comments ${b.ig_comments ? 'open' : 'soon'}, messages ${b.messages ? 'open' : 'soon'}`);
   res.json(b);
 });
+
+// ---- Off-server backups: when the last one ran and whether it went through ----
+router.get('/backup', async (_req, res) => res.json(await backupStatus()));
 
 // ---- Support: the WhatsApp number behind the floating help button ----
 router.get('/settings/support', async (_req, res) => res.json(await supportSettings()));

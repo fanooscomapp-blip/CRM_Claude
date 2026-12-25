@@ -2446,3 +2446,56 @@ test('security: two-step sign-in for a platform admin', async () => {
   assert.ok((await api('POST', '/api/auth/login', { body: { email, password } })).body.token, 'after a reset the password is enough again');
   await api('DELETE', `/api/platform/admins/${me.id}`, { token: platformToken });
 });
+
+test('reminder emails link back to the site', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../src/lib/reminders.js', import.meta.url), 'utf8');
+  assert.ok(!src.includes('config.appUrl'), 'config.appUrl does not exist: the link would read "undefined/#tasks"');
+});
+
+test('backups: the platform sees the off-server backup status and is emailed when a day passes without one', async () => {
+  const { systemQuery } = await import('../src/db/index.js');
+  const { watchBackups } = await import('../src/lib/backups.js');
+  const { outbox } = await import('../src/lib/mailer.js');
+  await systemQuery('TRUNCATE backup_runs'); await systemQuery("DELETE FROM platform_settings WHERE key = 'backup_alert'");
+  const status = async () => (await api('GET', '/api/platform/backup', { token: platformToken })).body;
+
+  // Never set up: shown as off, and nobody is emailed about it.
+  assert.equal((await status()).state, 'off');
+  let before = outbox.length;
+  assert.equal(await watchBackups(), false); assert.equal(outbox.length, before);
+
+  // A good backup last night.
+  await systemQuery("INSERT INTO backup_runs (name, started_at, finished_at, ok, db_bytes, media_bytes) VALUES ('2026-12-25-030000', now() - interval '5 hours', now() - interval '5 hours', true, 52000000, 3000000)");
+  let st = await status();
+  assert.equal(st.state, 'ok'); assert.equal(st.last_ok.db_bytes, 52000000); assert.equal(st.last_error, null); assert.equal(st.runs.length, 1);
+  assert.equal(await watchBackups(), false);
+
+  // Tonight's run fails, but last night's copy is still fresh: shown with its reason, no alarm yet.
+  await systemQuery("INSERT INTO backup_runs (name, started_at, ok, error) VALUES ('2026-12-26-030000', now(), false, 'upload failed: 403 AccessDenied')");
+  st = await status();
+  assert.equal(st.state, 'ok'); assert.equal(st.last_error, 'upload failed: 403 AccessDenied');
+
+  // More than a day without a good one: a problem, and one email - not one every half hour.
+  await systemQuery("UPDATE backup_runs SET finished_at = now() - interval '30 hours' WHERE ok");
+  st = await status();
+  assert.equal(st.state, 'problem'); assert.equal(st.last_ok.name, '2026-12-25-030000');
+  before = outbox.length;
+  assert.equal(await watchBackups(), true);
+  const mail = outbox.slice(before);
+  assert.ok(mail.length >= 1 && mail.every((m) => m.subject.includes('Backup alert') && m.text.includes('403 AccessDenied') && m.text.includes('https://crm.test/')));
+  assert.equal(await watchBackups(), false); assert.equal(outbox.length, before + mail.length, 'no second email the same day');
+
+  // The container itself is down: no failed run is recorded, only silence. Still a problem.
+  await systemQuery('DELETE FROM backup_runs WHERE NOT ok');
+  st = await status(); assert.equal(st.state, 'problem'); assert.equal(st.last_error, null);
+
+  // Good again: the marker clears, so a later problem is announced afresh.
+  await systemQuery("INSERT INTO backup_runs (name, started_at, ok, db_bytes) VALUES ('2026-12-27-030000', now(), true, 52100000)");
+  assert.equal((await status()).state, 'ok'); assert.equal(await watchBackups(), false);
+  assert.equal((await systemQuery("SELECT 1 FROM platform_settings WHERE key = 'backup_alert'")).rows.length, 0);
+
+  // Companies have no business here.
+  const token = await signup('bk1');
+  assert.equal((await api('GET', '/api/platform/backup', { token })).status, 403);
+  await systemQuery('TRUNCATE backup_runs');
+});

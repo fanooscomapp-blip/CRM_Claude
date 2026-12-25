@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, blobUrl } from '../lib/api.js';
 import { Lines } from './SubscriptionPanel.jsx';
-import { t, dateOnly, relTime, getLang } from '../lib/i18n.js';
+import { t, dateOnly, dateTime, relTime, getLang } from '../lib/i18n.js';
 import { COUNTRIES } from '../lib/countries.js';
 import CompanyDetail from './CompanyDetail.jsx';
 
@@ -331,6 +331,46 @@ function ChannelsCard() {
 }
 
 // The WhatsApp number behind the floating support button that companies and visitors see.
+// Off-server backups: taken every night by the server's backup container; this only shows how they went.
+const fmtSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+function BackupCard({ st }) {
+  if (!st) return null;
+  const badge = st.state === 'ok' ? 'active' : st.state === 'problem' ? 'suspended' : 'pending';
+  return (
+    <section className="card backup-card" id="backup-card">
+      <h2>{t('bk.title')} <span className={`badge ${badge}`}>{t(`bk.${st.state}`)}</span></h2>
+      <p className="muted">{t('bk.help')}</p>
+      {st.state === 'off' ? (
+        <p>{t('bk.offHelp')} <code dir="ltr">sudo bash /opt/sales-crm/deploy/backup-setup.sh</code></p>
+      ) : (
+        <>
+          <p className="backup-last">
+            <b>{t('bk.last')}:</b>{' '}
+            {st.last_ok ? <>{dateTime(st.last_ok.finished_at)} <span className="muted">({relTime(st.last_ok.finished_at)})</span> · {t('bk.db')} <span dir="ltr">{fmtSize(st.last_ok.db_bytes)}</span>{st.last_ok.media_bytes > 0 && <> · {t('bk.files')} <span dir="ltr">{fmtSize(st.last_ok.media_bytes)}</span></>}</> : t('bk.never')}
+          </p>
+          {st.last_error && <p className="error">{t('bk.lastError')}: <span dir="ltr">{st.last_error}</span></p>}
+          {st.state === 'problem' && !st.last_error && <p className="error">{t('bk.silent')}</p>}
+          {st.runs.length > 0 && (
+            <table className="backup-runs">
+              <caption>{t('bk.recent')}</caption>
+              <tbody>
+                {st.runs.map((r) => (
+                  <tr key={r.name}>
+                    <td>{dateTime(r.finished_at)}</td>
+                    <td><span className={`badge ${r.ok ? 'active' : 'suspended'}`}>{t(r.ok ? 'bk.done' : 'bk.failed')}</span></td>
+                    <td dir="ltr">{r.ok ? fmtSize(r.db_bytes + r.media_bytes) : ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p className="muted">{t('bk.restoreHelp')} <code dir="ltr">sudo bash /opt/sales-crm/deploy/restore.sh</code></p>
+        </>
+      )}
+    </section>
+  );
+}
+
 function SupportCard() {
   const [f, setF] = useState(null);
   const [msg, setMsg] = useState(null);
@@ -482,6 +522,8 @@ export default function PlatformPage() {
   const [openCompany, setOpenCompany] = useState(null); // the company whose page is open
   const [mfaOn, setMfaOn] = useState(true); // false once known: shows the reminder to switch two-step sign-in on
   useEffect(() => { api('/platform/mfa').then((r) => setMfaOn(r.enabled)).catch(() => {}); }, []);
+  const [backup, setBackup] = useState(null); // off-server backup status; a banner shows when it stopped working
+  useEffect(() => { api('/platform/backup').then(setBackup).catch(() => {}); }, []);
   const [tab, setTab] = useState('companies');
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
@@ -513,6 +555,9 @@ export default function PlatformPage() {
     <div className="page wide">
       {!mfaOn && tab !== 'admins' && (
         <div className="mfa-nudge"><span>{t('mfa.nudge')}</span><button type="button" className="primary" onClick={() => setTab('admins')}>{t('mfa.enable')}</button></div>
+      )}
+      {backup?.state === 'problem' && tab !== 'setup' && (
+        <div className="mfa-nudge backup-nudge" role="alert"><span>{t('bk.banner')}</span><button type="button" className="primary" onClick={() => setTab('setup')}>{t('bk.see')}</button></div>
       )}
       <nav className="subnav" aria-label={t('plat.title')}>
         {['companies', 'payments', 'plans', 'admins', 'setup', 'log'].map((k) => <button key={k} type="button" className={tab === k ? 'active' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t(`plat.tab.${k}`)}{k === 'payments' && overview?.payments_waiting > 0 && <span className="nav-count">{overview.payments_waiting}</span>}</button>)}
@@ -658,7 +703,7 @@ export default function PlatformPage() {
       )}
 
       {tab === 'admins' && <><MfaCard onChange={setMfaOn} /><AdminsCard /></>}
-      {tab === 'setup' && <><SupportCard /><SignupCard /><CaptchaCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
+      {tab === 'setup' && <><BackupCard st={backup} /><SupportCard /><SignupCard /><CaptchaCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
       {tab === 'log' && <AuditCard />}
       {openCompany && <CompanyDetail id={openCompany} onClose={() => setOpenCompany(null)} />}
     </div>

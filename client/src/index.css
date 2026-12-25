@@ -1104,3 +1104,12 @@ body:has(.support-fab) .rem { bottom:82px; } /* the reminder sits above the butt
 .mfa-codes ul { list-style:none; margin:8px 0 12px; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); gap:6px 14px; font-family:ui-monospace, Menlo, Consolas, monospace; font-size:15px; }
 .mfa-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .mfa-nudge { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; background:var(--saffron-soft); border:1px solid #F1D49A; border-radius:10px; padding:10px 14px; margin-bottom:14px; }
+
+/* Off-server backup status (platform screen) */
+.backup-card code { background:var(--line-soft); padding:3px 8px; border-radius:6px; font-size:13px; user-select:all; unicode-bidi:isolate; }
+.backup-last { margin:10px 0; line-height:1.9; }
+.backup-runs { border-collapse:collapse; margin:10px 0 14px; font-size:13.5px; }
+.backup-runs caption { text-align:start; font-weight:600; padding-bottom:6px; }
+.backup-runs td { padding:5px 14px 5px 0; border-top:1px solid var(--line-soft); }
+[dir="rtl"] .backup-runs td { padding:5px 0 5px 14px; }
+.backup-nudge { background:var(--danger-soft); border-color:var(--danger); }

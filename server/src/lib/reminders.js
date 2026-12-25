@@ -30,7 +30,7 @@ export async function sendDueReminders() {
        LEFT JOIN leads l ON l.id = d.lead_id LEFT JOIN contacts c ON c.id = l.contact_id`);
   for (const r of rows.filter((x) => x.email_reminders)) {
     sendMail({ to: r.email, subject: `⏰ ${r.title}${r.lead_name ? ` · ${r.lead_name}` : ''}`,
-      text: `${TYPES[r.type] || r.type}\n${r.title}${r.lead_name ? `\n${r.lead_name}` : ''}\n${when(r.due_at, zoneOf(r.country))}\n\n${config.appUrl}/#tasks` })
+      text: `${TYPES[r.type] || r.type}\n${r.title}${r.lead_name ? `\n${r.lead_name}` : ''}\n${when(r.due_at, zoneOf(r.country))}\n\n${config.publicUrl}/#tasks` })
       .catch((err) => console.warn(`reminder mail failed: ${err.message}`));
   }
   return rows.length;
@@ -57,7 +57,7 @@ export async function sendDigests() {
     if (!tasks.length) continue;
     const line = (x) => `• ${when(x.due_at, tz)} — ${x.title}${x.lead_name ? ` (${x.lead_name})` : ''}`;
     const late = tasks.filter((x) => x.late); const today = tasks.filter((x) => !x.late);
-    const text = [late.length ? `متأخرة · Overdue (${late.length})\n${late.map(line).join('\n')}` : '', today.length ? `اليوم · Today (${today.length})\n${today.map(line).join('\n')}` : '', `${config.appUrl}/#tasks`].filter(Boolean).join('\n\n');
+    const text = [late.length ? `متأخرة · Overdue (${late.length})\n${late.map(line).join('\n')}` : '', today.length ? `اليوم · Today (${today.length})\n${today.map(line).join('\n')}` : '', `${config.publicUrl}/#tasks`].filter(Boolean).join('\n\n');
     await sendMail({ to: p.email, subject: `مهامك اليوم · Your tasks today (${tasks.length})`, text }).then(() => { sent += 1; }).catch((err) => console.warn(`digest mail failed: ${err.message}`));
   }
   return sent;

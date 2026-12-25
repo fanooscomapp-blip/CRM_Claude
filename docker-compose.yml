@@ -61,6 +61,36 @@ services:
         find /backups -name "*.sql.gz" -mtime +14 -delete;
         sleep 86400; done'
 
+  # Off-server backup: the database and the stored files, encrypted, to S3-compatible storage
+  # (Cloudflare R2, Backblaze B2...). Every night, keeping the last few. Stays idle until the
+  # BACKUP_ values are set in .env - deploy/backup-setup.sh fills them in. Restore: deploy/restore.sh
+  offsite:
+    build: ./deploy/offsite
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TZ: ${TZ:-Africa/Cairo}
+      PGHOST: db
+      PGUSER: ${POSTGRES_USER:-crm}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-crm}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_KEY: ${BACKUP_S3_KEY:-}
+      BACKUP_S3_SECRET: ${BACKUP_S3_SECRET:-}
+      BACKUP_S3_PROVIDER: ${BACKUP_S3_PROVIDER:-Cloudflare}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      BACKUP_KEEP: ${BACKUP_KEEP:-3}
+      BACKUP_HOUR: ${BACKUP_HOUR:-3}
+      # The app writes its files as user "node" (1000); a restore hands them back to it.
+      MEDIA_OWNER: "1000:1000"
+    volumes:
+      - media_data:/data
+      - ./backups:/backups
+      - ./.env:/config/app.env:ro
+
 volumes:
   db_data:
   media_data:
