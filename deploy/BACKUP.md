@@ -4,7 +4,7 @@ Two layers run by themselves:
 
 | | Where | What | Kept |
 |---|---|---|---|
-| Local (`backup` service) | `./backups` on the server | the database | 14 days |
+| Local (`backup` service) | `./backups` on the server | the database | 5 days |
 | Off-server (`offsite` service) | S3-compatible storage (Cloudflare R2, Backblaze B2...) | the database, the files on disk (WhatsApp and email attachments) and `.env`, all encrypted | the last 3 (`BACKUP_KEEP`) |
 
 The local one covers mistakes found late. The off-server one covers losing the server.

@@ -333,6 +333,22 @@ function ChannelsCard() {
 // The WhatsApp number behind the floating support button that companies and visitors see.
 // Off-server backups: taken every night by the server's backup container; this only shows how they went.
 const fmtSize = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
+// The server's disk: the database, the files and the local backups all sit on it.
+function DiskCard({ d }) {
+  if (!d) return null;
+  const used = Math.min(100, Math.max(0, 100 - d.free_pct));
+  const badge = d.level === 'ok' ? 'active' : d.level === 'low' ? 'pending' : 'suspended';
+  return (
+    <section className="card disk-card" id="disk-card">
+      <h2>{t('dk.title')} <span className={`badge ${badge}`}>{t(`dk.${d.level}`)}</span></h2>
+      <div className={`disk-bar ${d.level}`} role="img" aria-label={`${t('dk.free')} ${d.free_pct}%`}><span style={{ width: `${used}%` }} /></div>
+      <p className="disk-line"><b>{t('dk.free')}:</b> <span dir="ltr">{fmtSize(d.free)}</span> {t('dk.of')} <span dir="ltr">{fmtSize(d.total)}</span> <span className="muted" dir="ltr">({d.free_pct}%)</span> · {t('dk.db')}: <span dir="ltr">{fmtSize(d.db_bytes)}</span></p>
+      {d.level !== 'ok' && <p className="error">{t(`dk.banner.${d.level}`)} {t('dk.advice')}</p>}
+      <p className="muted">{t('dk.help')}</p>
+    </section>
+  );
+}
+
 function BackupCard({ st }) {
   if (!st) return null;
   const badge = st.state === 'ok' ? 'active' : st.state === 'problem' ? 'suspended' : 'pending';
@@ -524,6 +540,8 @@ export default function PlatformPage() {
   useEffect(() => { api('/platform/mfa').then((r) => setMfaOn(r.enabled)).catch(() => {}); }, []);
   const [backup, setBackup] = useState(null); // off-server backup status; a banner shows when it stopped working
   useEffect(() => { api('/platform/backup').then(setBackup).catch(() => {}); }, []);
+  const [disk, setDisk] = useState(null); // free space on the server; a banner shows when it runs low
+  useEffect(() => { api('/platform/disk').then(setDisk).catch(() => {}); }, []);
   const [tab, setTab] = useState('companies');
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
@@ -558,6 +576,9 @@ export default function PlatformPage() {
       )}
       {backup?.state === 'problem' && tab !== 'setup' && (
         <div className="mfa-nudge backup-nudge" role="alert"><span>{t('bk.banner')}</span><button type="button" className="primary" onClick={() => setTab('setup')}>{t('bk.see')}</button></div>
+      )}
+      {disk && disk.level !== 'ok' && tab !== 'setup' && (
+        <div className={`mfa-nudge ${disk.level === 'critical' ? 'backup-nudge' : ''}`} role="alert"><span>{t(`dk.banner.${disk.level}`)}</span><button type="button" className="primary" onClick={() => setTab('setup')}>{t('bk.see')}</button></div>
       )}
       <nav className="subnav" aria-label={t('plat.title')}>
         {['companies', 'payments', 'plans', 'admins', 'setup', 'log'].map((k) => <button key={k} type="button" className={tab === k ? 'active' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => setTab(k)}>{t(`plat.tab.${k}`)}{k === 'payments' && overview?.payments_waiting > 0 && <span className="nav-count">{overview.payments_waiting}</span>}</button>)}
@@ -703,7 +724,7 @@ export default function PlatformPage() {
       )}
 
       {tab === 'admins' && <><MfaCard onChange={setMfaOn} /><AdminsCard /></>}
-      {tab === 'setup' && <><BackupCard st={backup} /><SupportCard /><SignupCard /><CaptchaCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
+      {tab === 'setup' && <><DiskCard d={disk} /><BackupCard st={backup} /><SupportCard /><SignupCard /><CaptchaCard /><ChannelsCard /><MetaCard /><SmtpCard /></>}
       {tab === 'log' && <AuditCard />}
       {openCompany && <CompanyDetail id={openCompany} onClose={() => setOpenCompany(null)} />}
     </div>

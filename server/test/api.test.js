@@ -2499,3 +2499,42 @@ test('backups: the platform sees the off-server backup status and is emailed whe
   assert.equal((await api('GET', '/api/platform/backup', { token })).status, 403);
   await systemQuery('TRUNCATE backup_runs');
 });
+
+test('server disk: the platform sees the free space and is emailed when it runs low, without being nagged', async () => {
+  const { systemQuery } = await import('../src/db/index.js');
+  const { watchDisk, levelOf } = await import('../src/lib/disk.js');
+  const { outbox } = await import('../src/lib/mailer.js');
+  await systemQuery("DELETE FROM platform_settings WHERE key = 'disk_alert'");
+  const real = (await api('GET', '/api/platform/disk', { token: platformToken })).body;
+  assert.ok(real.total > 0 && real.free > 0 && real.free <= real.total && real.db_bytes > 1e6);
+  assert.equal(real.level, levelOf(real.free_pct));
+  assert.deepEqual([levelOf(55), levelOf(20), levelOf(19.9), levelOf(10), levelOf(9.9)], ['ok', 'ok', 'low', 'low', 'critical']);
+
+  const disk = (freePct) => ({ total: 60e9, free: 60e9 * freePct / 100, free_pct: freePct, level: levelOf(freePct), db_bytes: 3.2e9 });
+  const age = (days) => systemQuery("UPDATE platform_settings SET value = jsonb_set(value, '{at}', to_jsonb((now() - make_interval(days => $1))::text)) WHERE key = 'disk_alert'", [days]);
+  let before = outbox.length;
+  assert.equal(await watchDisk(disk(45)), false); assert.equal(outbox.length, before, 'plenty of room: silence');
+
+  // Under 20%: one email, with the numbers.
+  assert.equal(await watchDisk(disk(18)), true);
+  const low = outbox.slice(before);
+  assert.ok(low.length >= 1 && low.every((m) => m.subject.includes('running low') && m.text.includes('10.8 GB') && m.text.includes('60.0 GB') && m.text.includes('3.2 GB')));
+  before = outbox.length;
+  assert.equal(await watchDisk(disk(17)), false); await age(3); assert.equal(await watchDisk(disk(17)), false);
+  assert.equal(outbox.length, before, 'still low a few days later: no repeat yet');
+  await age(8); assert.equal(await watchDisk(disk(16)), true, 'a weekly reminder while low');
+
+  // Under 10%: said at once even though the weekly one just went, then daily.
+  before = outbox.length;
+  assert.equal(await watchDisk(disk(8)), true);
+  assert.ok(outbox.slice(before).every((m) => m.subject.includes('almost full')));
+  assert.equal(await watchDisk(disk(7)), false);
+  await age(2); assert.equal(await watchDisk(disk(7)), true);
+
+  // Room again: the marker clears.
+  assert.equal(await watchDisk(disk(60)), false);
+  assert.equal((await systemQuery("SELECT 1 FROM platform_settings WHERE key = 'disk_alert'")).rows.length, 0);
+
+  const token = await signup('dk1');
+  assert.equal((await api('GET', '/api/platform/disk', { token })).status, 403);
+});

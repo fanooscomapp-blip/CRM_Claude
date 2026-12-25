@@ -1,6 +1,7 @@
 import { systemQuery } from '../db/index.js';
 import { sendMail } from './mailer.js';
 import { config } from './config.js';
+import { watchDisk } from './disk.js';
 
 // Off-server backups are taken by the "offsite" container (deploy/offsite/offsite.sh), which writes
 // one row per run into backup_runs. Here we only read them: the status the super admin sees, and an
@@ -53,7 +54,10 @@ export async function watchBackups() {
 }
 
 export function startBackupWatch() {
-  const tick = () => watchBackups().catch((err) => console.error('backup watch failed:', err.message));
+  const tick = () => {
+    watchBackups().catch((err) => console.error('backup watch failed:', err.message));
+    watchDisk().catch((err) => console.error('disk watch failed:', err.message));
+  };
   setTimeout(tick, 5 * 60 * 1000).unref(); // not at boot: the backup container starts at the same time
   setInterval(tick, 30 * 60 * 1000).unref();
 }

@@ -4,6 +4,7 @@ import { newSecret, matchStep, otpauth, hashCode, newRecoveryCodes } from '../li
 import { supportSettings } from './public.js';
 import { logEvent } from '../lib/events.js';
 import { backupStatus } from '../lib/backups.js';
+import { diskStatus } from '../lib/disk.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool, systemQuery } from '../db/index.js';
@@ -267,6 +268,8 @@ router.put('/settings/channels', async (req, res) => {
 
 // ---- Off-server backups: when the last one ran and whether it went through ----
 router.get('/backup', async (_req, res) => res.json(await backupStatus()));
+// ---- The server's disk: how much room is left, and how big the database is ----
+router.get('/disk', async (_req, res) => res.json(await diskStatus()));
 
 // ---- Support: the WhatsApp number behind the floating help button ----
 router.get('/settings/support', async (_req, res) => res.json(await supportSettings()));

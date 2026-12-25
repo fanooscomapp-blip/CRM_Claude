@@ -1113,3 +1113,9 @@ body:has(.support-fab) .rem { bottom:82px; } /* the reminder sits above the butt
 .backup-runs td { padding:5px 14px 5px 0; border-top:1px solid var(--line-soft); }
 [dir="rtl"] .backup-runs td { padding:5px 0 5px 14px; }
 .backup-nudge { background:var(--danger-soft); border-color:var(--danger); }
+
+/* Server disk (platform screen) */
+.disk-bar { height:10px; border-radius:999px; background:var(--line-soft); overflow:hidden; margin:12px 0 10px; max-width:520px; }
+.disk-bar span { display:block; height:100%; border-radius:999px; background:var(--brand); }
+.disk-bar.low span { background:var(--saffron); } .disk-bar.critical span { background:var(--danger); }
+.disk-line { margin:8px 0; line-height:1.9; }

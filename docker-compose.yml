@@ -44,7 +44,7 @@ services:
       # Local only. In production Caddy (or your existing reverse proxy) fronts it.
       - "127.0.0.1:${APP_PORT:-4100}:4100"
 
-  # Nightly database backup, kept 14 days, in ./backups
+  # Nightly database backup on this server, kept 5 days, in ./backups (the off-server one is "offsite" below)
   backup:
     image: postgres:16-alpine
     restart: unless-stopped
@@ -58,7 +58,7 @@ services:
     entrypoint: >
       sh -c 'while true; do
         pg_dump -h db -U ${POSTGRES_USER:-crm} ${POSTGRES_DB:-crm} | gzip > /backups/crm-$$(date +%F-%H%M).sql.gz;
-        find /backups -name "*.sql.gz" -mtime +14 -delete;
+        find /backups -name "*.sql.gz" -mtime +4 -delete;
         sleep 86400; done'
 
   # Off-server backup: the database and the stored files, encrypted, to S3-compatible storage
