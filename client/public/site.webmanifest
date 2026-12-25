@@ -2,7 +2,7 @@
   "name": "TalentLink CRM",
   "short_name": "TalentLink",
   "start_url": "/",
-  "display": "standalone",
+  "display": "browser",
   "background_color": "#F2F8F6",
   "theme_color": "#17313A",
   "icons": [
