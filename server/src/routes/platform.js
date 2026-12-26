@@ -59,7 +59,7 @@ router.get('/tenants', async (req, res) => {
       WHEN 'trial' THEN t.status = 'active' AND t.paid_until IS NULL AND t.trial_ends_at > now() END)`;
   const args = [f.q || null, f.state || null];
   const { rows } = await systemQuery(
-    `SELECT t.id, t.name, t.status, t.plan_id, t.created_at, t.country, t.trial_ends_at, t.paid_until, t.last_seen_at,
+    `SELECT t.id, t.name, t.status, t.plan_id, t.created_at, t.country, t.phone, t.trial_ends_at, t.paid_until, t.last_seen_at,
             t.requested_plan_id, t.requested_cycle, t.plan_requested_at,
             (${EXPIRED}) AS expired, p.max_users + t.extra_users AS max_users, p.max_leads, t.extra_users, t.billing_cycle, t.library_mb, t.wa_manual,
             (SELECT COALESCE(sum(f.size), 0)::bigint FROM library_files f WHERE f.tenant_id = t.id) AS library_used,
@@ -81,7 +81,7 @@ router.get('/tenants/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
   const one = async (sql) => (await systemQuery(sql, [id])).rows[0];
   const company = await one(
-    `SELECT t.id, t.name, t.status, t.created_at, t.country, t.trial_ends_at, t.paid_until, t.last_seen_at, t.billing_cycle, t.extra_users, t.library_mb,
+    `SELECT t.id, t.name, t.status, t.created_at, t.country, t.phone, t.trial_ends_at, t.paid_until, t.last_seen_at, t.billing_cycle, t.extra_users, t.library_mb,
             (${EXPIRED}) AS expired, p.name AS plan_name, p.max_users + t.extra_users AS max_users, p.max_leads
        FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id WHERE t.id = $1`);
   if (!company) throw notFound();
@@ -275,7 +275,11 @@ router.get('/disk', async (_req, res) => res.json(await diskStatus()));
 router.get('/settings/support', async (_req, res) => res.json(await supportSettings()));
 router.put('/settings/support', async (req, res) => {
   // Digits only, with the country code: that is the form wa.me links take.
-  const b = z.object({ whatsapp: z.string().trim().transform((v) => v.replace(/[^\d]/g, '')).pipe(z.string().regex(/^(\d{8,15})?$/, 'Enter the number with its country code')) }).parse(req.body);
+  const b = z.object({
+    whatsapp: z.string().trim().transform((v) => v.replace(/[^\d]/g, '')).pipe(z.string().regex(/^(\d{8,15})?$/, 'Enter the number with its country code')),
+    // The Meta Pixel on the public pages (landing, sign-up): digits only; empty = no pixel is loaded.
+    pixel: z.string().trim().regex(/^(\d{8,20})?$/, 'The Pixel ID is a number').default(''),
+  }).parse(req.body);
   await systemQuery(`INSERT INTO platform_settings (key, value) VALUES ('support', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(b)]);
   audit(req, 'support.update', b.whatsapp ? `+${b.whatsapp}` : 'off');
   res.json(b);

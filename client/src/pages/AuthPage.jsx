@@ -1,4 +1,5 @@
 import { guessCountry } from '../lib/countries.js';
+import { pixelOnPublicPage, pixelTrack } from '../lib/pixel.js';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, getLang } from '../lib/i18n.js';
@@ -30,7 +31,8 @@ function HumanCheck({ siteKey, onToken, resetKey }) {
 // modes: login | register | pending | verify | forgot | forgotSent | reset | resetDone
 export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isAdminInvite, onResetDone, start = 'login', plan, country, onBack, notice }) {
   const [mode, setMode] = useState(resetToken ? 'reset' : start);
-  const [form, setForm] = useState({ company: '', name: '', email: '', password: '', website: '' });
+  useEffect(() => { pixelOnPublicPage(); }, []);
+  const [form, setForm] = useState({ company: '', name: '', phone: '', email: '', password: '', website: '' });
   const [error, setError] = useState(notice || '');
   const [resent, setResent] = useState(false);
   const [remember, setRemember] = useState(() => { try { return localStorage.getItem('crm_remember') === '1'; } catch { return false; } }); // the last choice on this device
@@ -57,6 +59,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
         onAuth(r.token, false);
       } else if (mode === 'register') {
         const r = await api('/auth/register', { method: 'POST', body: { ...form, ...(human ? { captcha: human } : {}), lang: getLang(), ...(plan ? { plan_id: plan.id } : {}), ...((country || guessCountry()) !== 'OTHER' ? { country: country || guessCountry() } : {}) } });
+        pixelTrack('CompleteRegistration'); // lets an ad campaign count sign-ups (only when the platform set a Pixel)
         if (r.token) onAuth(r.token); else setMode(r.status === 'verify' ? 'verify' : 'pending'); // confirm the email first, or wait for approval
       } else if (mode === 'forgot') {
         await api('/auth/forgot', { method: 'POST', body: { email: form.email, lang: getLang() } });
@@ -109,6 +112,7 @@ export default function AuthPage({ onAuth, langButton, resetToken, isInvite, isA
           <>
             <label>{t('auth.company')}<input value={form.company} onChange={set('company')} required /></label>
             <label>{t('auth.yourName')}<input value={form.name} onChange={set('name')} required /></label>
+            <label>{t('auth.phone')}<input type="tel" dir="ltr" inputMode="tel" autoComplete="tel" placeholder="01012345678" value={form.phone} onChange={set('phone')} required minLength={8} maxLength={30} /></label>
             {/* Not for people: left empty by a person, filled in by sign-up scripts. */}
             <input className="hp-field" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true" value={form.website} onChange={set('website')} />
           </>

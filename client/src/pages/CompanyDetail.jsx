@@ -60,6 +60,7 @@ export default function CompanyDetail({ id, onClose }) {
                 <dl className="cd-facts">
                   <div><dt>{t('cd.registered')}</dt><dd>{dateTime(c.created_at)}</dd></div>
                   <div><dt>{t('cd.owner')}</dt><dd>{d.owner?.name} · <span dir="ltr">{d.owner?.email}</span></dd></div>
+                  <div><dt>{t('cd.phone')}</dt><dd>{c.phone ? <><span dir="ltr">{c.phone}</span> · <a href={`https://wa.me/${c.phone.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer">{t('cd.whatsapp')}</a></> : '—'}</dd></div>
                   <div><dt>{t('cd.emailConfirm')}</dt><dd>{d.owner?.email_verified
                     ? <>{on(true, t('cd.confirmed'))} {d.owner.email_verified_at ? dateTime(d.owner.email_verified_at) : <span className="muted">{t('cd.noDate')}</span>}</>
                     : on(false, t('cd.notConfirmed'))}</dd></div>

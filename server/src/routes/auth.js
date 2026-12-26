@@ -5,6 +5,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { z } from 'zod';
+import { normalizePhone } from '../lib/contacts.js';
 import { pool, systemQuery } from '../db/index.js';
 import { HttpError } from '../lib/errors.js';
 import { DEFAULT_ROLES, defaultStages, defaultPipelineName } from '../lib/permissions.js';
@@ -25,11 +26,27 @@ const publicUser = (u) => ({
   subscription: { trial_ends_at: u.trial_ends_at, paid_until: u.paid_until },
 });
 
+// A sign-up mobile number in international form. People type it the local way (010...), so a number without
+// a country code takes the code of the country they signed up from; one we cannot place is kept as typed.
+const DIAL = { EG: '20', SA: '966', AE: '971', KW: '965', QA: '974', BH: '973', OM: '968', JO: '962', IQ: '964', LB: '961', PS: '970', SY: '963', YE: '967', LY: '218', TN: '216', DZ: '213', MA: '212', SD: '249', TR: '90' };
+export function signupPhone(raw, country) {
+  const p = normalizePhone(raw);
+  if (!p) return null;
+  const digits = p.replace(/\D/g, '');
+  if (digits.length < 8 || digits.length > 15) return null;
+  if (p.startsWith('+')) return p;
+  const code = DIAL[country];
+  if (!code) return p;
+  if (digits.startsWith(code) && digits.length > code.length + 7) return `+${digits}`;
+  return `+${code}${digits.replace(/^0+/, '')}`;
+}
+
 const registerSchema = z.object({
   company: z.string().trim().min(2).max(120),
   name: z.string().trim().min(2).max(120),
   email: z.string().trim().toLowerCase().email(),
   password: z.string().min(8).max(200),
+  phone: z.string().trim().min(6).max(30),                // the person's mobile, so the platform can help them get started
   lang: z.enum(['ar', 'en']).default('ar'),
   plan_id: z.string().uuid().optional(),                 // a plan chosen on the public page
   country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/).optional(),
@@ -44,6 +61,8 @@ router.post('/register', async (req, res) => {
   // A script filled the hidden field: answer as if it worked and create nothing.
   if (body.website) return res.status(201).json({ status: 'pending' });
   if (isDisposable(body.email)) throw new HttpError(400, 'Please use a permanent email address');
+  const phone = signupPhone(body.phone, body.country);
+  if (!phone) throw new HttpError(400, 'Enter a valid mobile number');
   if (!(await verifyHuman(body.captcha, req.ip))) throw new HttpError(400, 'Please confirm you are not a robot');
   const mustVerify = await mailConfigured(); // with email set up, the address has to be confirmed before the account opens
   const client = await pool.connect();
@@ -59,9 +78,9 @@ router.post('/register', async (req, res) => {
       || (await client.query('SELECT id, trial_days FROM plans WHERE is_default')).rows[0];
     const trial = mode === 'trial';
     const tenant = (await client.query(
-      `INSERT INTO tenants (name, status, plan_id, country, trial_ends_at)
-       VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() + make_interval(days => $6) END) RETURNING id`,
-      [body.company, trial ? 'active' : 'pending', plan?.id || null, body.country || null, trial, plan?.trial_days ?? 14])).rows[0];
+      `INSERT INTO tenants (name, status, plan_id, country, trial_ends_at, phone)
+       VALUES ($1, $2, $3, $4, CASE WHEN $5 THEN now() + make_interval(days => $6) END, $7) RETURNING id`,
+      [body.company, trial ? 'active' : 'pending', plan?.id || null, body.country || null, trial, plan?.trial_days ?? 14, phone])).rows[0];
     let adminRoleId;
     for (const role of DEFAULT_ROLES) {
       const r = await client.query(

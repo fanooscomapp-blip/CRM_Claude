@@ -7,8 +7,8 @@ import { channelSettings } from '../lib/channels.js';
 const router = Router();
 
 // The platform's support WhatsApp number, shown as a floating button. Empty = no button.
-export const supportSettings = async () => ({ whatsapp: '', ...((await systemQuery("SELECT value FROM platform_settings WHERE key = 'support'")).rows[0]?.value || {}) });
-router.get('/support', async (_req, res) => res.json({ whatsapp: (await supportSettings()).whatsapp || '' }));
+export const supportSettings = async () => ({ whatsapp: '', pixel: '', ...((await systemQuery("SELECT value FROM platform_settings WHERE key = 'support'")).rows[0]?.value || {}) });
+router.get('/support', async (_req, res) => { const s = await supportSettings(); res.json({ whatsapp: s.whatsapp || '', pixel: s.pixel || '' }); });
 
 router.get('/plans', async (_req, res) => {
   const { rows } = await systemQuery(

@@ -93,7 +93,7 @@ const password = 'Passw0rd!123';
 const emailOf = (n) => `owner-${n}-${uniq}@example.com`;
 
 const register = (n, extra = {}) => api('POST', '/api/auth/register', {
-  body: { company: `Company ${n}`, name: `Owner ${n}`, email: emailOf(n), password, ...extra },
+  body: { company: `Company ${n}`, name: `Owner ${n}`, email: emailOf(n), password, phone: '+201001234567', ...extra },
 });
 const login = (email) => api('POST', '/api/auth/login', { body: { email, password } });
 const tenantIdOf = async (n) =>
@@ -1330,7 +1330,7 @@ test('signup protection and channels that are not open yet', async () => {
   assert.deepEqual([bot.status, bot.body.status], [201, 'pending']);
   assert.equal((await pool.query('SELECT 1 FROM users WHERE lower(email) = $1', [emailOf('bot1')])).rowCount, 0);
   // throwaway mailboxes are refused
-  const tmp = await api('POST', '/api/auth/register', { body: { company: 'Tmp Co', name: 'Tmp', email: `x${uniq}@mailinator.com`, password } });
+  const tmp = await api('POST', '/api/auth/register', { body: { company: 'Tmp Co', name: 'Tmp', email: `x${uniq}@mailinator.com`, password, phone: '+201001234567' } });
   assert.deepEqual([tmp.status, tmp.body.error], [400, 'Please use a permanent email address']);
 
   // a real signup: no session until the emailed link is opened; platform admins are told
@@ -2391,12 +2391,12 @@ test('security: a changed password ends other sessions, and wrong passwords lock
 
 test('support: the platform sets a WhatsApp number that everyone can read; companies cannot change it', async () => {
   assert.equal((await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: '+20 100 123 4567' } })).body.whatsapp, '201001234567');
-  assert.deepEqual((await api('GET', '/api/public/support')).body, { whatsapp: '201001234567' });
+  assert.deepEqual((await api('GET', '/api/public/support')).body, { whatsapp: '201001234567', pixel: '' });
   assert.equal((await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: '12' } })).status, 400);
   const token = await signup('sup1');
   assert.equal((await api('PUT', '/api/platform/settings/support', { token, body: { whatsapp: '201009999999' } })).status, 403);
   assert.equal((await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: '' } })).body.whatsapp, '');
-  assert.deepEqual((await api('GET', '/api/public/support')).body, { whatsapp: '' });
+  assert.deepEqual((await api('GET', '/api/public/support')).body, { whatsapp: '', pixel: '' });
 });
 
 test('security: two-step sign-in for a platform admin', async () => {
@@ -2671,4 +2671,34 @@ test('whatsapp by hand: chats wait in the chat screen, the team opens the deals,
   assert.equal((await api('POST', `/api/conversations/${conv1}/lead`, { token: other, body: {} })).status, 404);
   assert.equal((await api('POST', `/api/conversations/${conv1}/ignore`, { token: other, body: { ignored: true } })).status, 404);
   assert.equal((await api('GET', '/api/whatsapp/cleanup?days=2', { token: other })).body.count, 0);
+});
+
+test('sign-up asks for a mobile number and the platform sees it; the public pages learn the Pixel ID', async () => {
+  const { signupPhone } = await import('../src/routes/auth.js');
+  // typed the local way, it takes the code of the country the person signed up from
+  assert.equal(signupPhone('010 0123 4567', 'EG'), '+201001234567');
+  assert.equal(signupPhone('+20 100 123 4567', 'EG'), '+201001234567');
+  assert.equal(signupPhone('00201001234567', 'SA'), '+201001234567');
+  assert.equal(signupPhone('201001234567', 'EG'), '+201001234567');
+  assert.equal(signupPhone('0791234567', 'JO'), '+962791234567');
+  assert.equal(signupPhone('0501234567', undefined), '0501234567', 'no country: kept as typed');
+  assert.equal(signupPhone('12345', 'EG'), null); assert.equal(signupPhone('abc', 'EG'), null); assert.equal(signupPhone('1'.repeat(17), 'EG'), null);
+
+  const base = { company: 'Phone Co', name: 'Owner', password };
+  assert.equal((await api('POST', '/api/auth/register', { body: { ...base, email: `nophone${uniq}@example.com` } })).status, 400);
+  assert.equal((await api('POST', '/api/auth/register', { body: { ...base, email: `badphone${uniq}@example.com`, phone: '123' } })).status, 400);
+  assert.equal((await api('POST', '/api/auth/register', { body: { ...base, email: `ph${uniq}@example.com`, phone: '0100 123 4567', country: 'EG' } })).status, 201);
+  const id = (await pool.query('SELECT tenant_id FROM users WHERE lower(email) = $1', [`ph${uniq}@example.com`])).rows[0].tenant_id;
+  assert.equal((await api('GET', `/api/platform/tenants/${id}`, { token: platformToken })).body.company.phone, '+201001234567');
+  assert.equal((await api('GET', '/api/platform/tenants', { token: platformToken })).body.find((x) => x.id === id).phone, '+201001234567');
+
+  // the Pixel ID: set by the platform, read by the public pages; a company cannot set it
+  assert.equal((await api('GET', '/api/public/support')).body.pixel, '');
+  const before = (await api('GET', '/api/platform/settings/support', { token: platformToken })).body;
+  assert.equal((await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: before.whatsapp, pixel: 'abc<script>' } })).status, 400);
+  assert.equal((await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: before.whatsapp, pixel: '1234567890123456' } })).status, 200);
+  assert.deepEqual((await api('GET', '/api/public/support')).body, { whatsapp: before.whatsapp || '', pixel: '1234567890123456' });
+  const token = await signup('px1');
+  assert.equal((await api('PUT', '/api/platform/settings/support', { token, body: { whatsapp: '', pixel: '999999999999' } })).status, 403);
+  await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: before.whatsapp, pixel: '' } });
 });

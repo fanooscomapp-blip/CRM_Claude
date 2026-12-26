@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { pixelOnPublicPage } from '../lib/pixel.js';
 import { api } from '../lib/api.js';
 import { t, getLang } from '../lib/i18n.js';
 import { COUNTRIES, guessCountry, priceFor } from '../lib/countries.js';
@@ -16,6 +17,7 @@ const GROUPS = [
 ];
 
 export default function LandingPage({ langButton, onEnter }) {
+  useEffect(() => { pixelOnPublicPage(); }, []);
   const ar = getLang() === 'ar';
   const c = COPY[ar ? 'ar' : 'en'];
   const [data, setData] = useState(null);
