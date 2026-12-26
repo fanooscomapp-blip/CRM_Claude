@@ -34,6 +34,8 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
   const [busy, setBusy] = useState(false);
   const [thinking, setThinking] = useState(false);
   const [opening, setOpening] = useState(false);
+  // The assistant's note folds to one line so it never takes the chat's place; open by default only where there is room.
+  const [aiOpen, setAiOpen] = useState(() => !embedded && typeof window !== 'undefined' && window.innerHeight >= 800);
   const end = useRef(null);
   const count = useRef(0);
 
@@ -118,10 +120,18 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
       </div>
 
       {data?.ai?.summary && (
-        <aside className="ai-note">
-          {data.ai.rating && <span className={`badge ai-${data.ai.rating}`}>{t(`ai.${data.ai.rating}`)}</span>}
-          <span>{data.ai.summary}</span>
-          {data.ai.next_step && <span className="ai-next"><b>{t('ai.next')}</b> {data.ai.next_step}</span>}
+        <aside className={`ai-note ${aiOpen ? 'open' : 'folded'}`}>
+          <button type="button" className="ai-note-head" aria-expanded={aiOpen} onClick={() => setAiOpen(!aiOpen)}>
+            {data.ai.rating && <span className={`badge ai-${data.ai.rating}`}>{t(`ai.${data.ai.rating}`)}</span>}
+            <span className="ai-note-title">{aiOpen ? t('ai.noteTitle') : data.ai.summary}</span>
+            <span className="ai-note-toggle">{aiOpen ? t('ai.hide') : t('ai.show')}</span>
+          </button>
+          {aiOpen && (
+            <div className="ai-note-body">
+              <span>{data.ai.summary}</span>
+              {data.ai.next_step && <span className="ai-next"><b>{t('ai.next')}</b> {data.ai.next_step}</span>}
+            </div>
+          )}
         </aside>
       )}
       {error && <div className="error">{error}</div>}

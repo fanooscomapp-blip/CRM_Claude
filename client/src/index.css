@@ -318,8 +318,16 @@ table.items input, table.items select { min-width:84px; } .item-desc { min-width
 .manual-connect { margin:10px 0; } .manual-connect summary { cursor:pointer; color:var(--muted); font-size:13px; margin-bottom:10px; }
 
 /* AI assessment strip above the composer */
-.ai-note { display:flex; flex-wrap:wrap; gap:6px 10px; align-items:baseline; padding:8px 14px; border-top:1px solid var(--line); background:var(--line-soft); font-size:13px; line-height:1.6; }
-.ai-note .ai-next { flex-basis:100%; }
+.ai-note { flex:none; border-top:1px solid var(--line); background:var(--line-soft); font-size:13px; line-height:1.6; display:flex; flex-direction:column; min-height:0; }
+.ai-note.open { max-height:38%; }
+.ai-note-head { display:flex; align-items:center; gap:8px; width:100%; min-height:38px; padding:6px 14px; border:0; border-radius:0; background:none; text-align:start; font:inherit; color:inherit; cursor:pointer; }
+.ai-note-head:hover { background:rgba(0,0,0,.03); }
+.ai-note-title { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ai-note.open .ai-note-title { font-weight:600; }
+.ai-note-toggle { flex:none; color:var(--brand-dark); font-weight:600; font-size:12.5px; }
+.ai-note-body { display:flex; flex-direction:column; gap:6px; padding:0 14px 10px; overflow:auto; min-height:0; }
+/* The messages always keep room of their own, whatever sits under them. */
+.bubbles { min-height:120px; }
 .badge.ai-hot { background:var(--danger-soft); color:var(--danger); } .badge.ai-warm { background:var(--saffron-soft); color:#8A5800; } .badge.ai-cold { background:#DDEAF6; color:#1F4E82; }
 
 /* Settings sub-navigation and the integrations catalogue */
@@ -1024,8 +1032,10 @@ tr.clickable { cursor:pointer; } tr.clickable:hover td { background:var(--canvas
 .contract-head .badge[class*='cst-'] { align-self:flex-start; width:fit-content; }
 
 /* ---- Deal card: its side in tabs ---- */
-.lead-side .side-tabs { margin:0 0 14px; margin-inline-end:34px; max-width:calc(100% - 34px); overflow-x:auto; scrollbar-width:thin; }
-.lead-side .side-tabs button { flex:0 0 auto; white-space:nowrap; padding:7px 12px; }
+/* Six tabs do not always fit one row: they wrap as separate buttons instead of scrolling sideways. */
+.lead-side .side-tabs { margin:0 0 14px; margin-inline-end:34px; max-width:calc(100% - 34px); flex-wrap:wrap; gap:6px; overflow:visible; }
+.lead-side .side-tabs button, .lead-side .side-tabs button:first-child, .lead-side .side-tabs button:last-child { flex:0 1 auto; white-space:nowrap; padding:7px 12px; border-radius:8px; border:1px solid var(--line); }
+.lead-side .side-tabs button.active { border-color:var(--brand); }
 .tab-n { margin-inline-start:6px; font-size:11.5px; font-weight:600; background:var(--line-soft); color:#55696D; border-radius:999px; padding:1px 7px; }
 .tab-n.alert { background:var(--saffron); color:var(--ink); } .seg button.active .tab-n:not(.alert) { background:#fff; }
 .lead-side .siblings { margin-bottom:10px; }
