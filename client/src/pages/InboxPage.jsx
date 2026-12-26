@@ -33,6 +33,7 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [thinking, setThinking] = useState(false);
+  const [opening, setOpening] = useState(false);
   const end = useRef(null);
   const count = useRef(0);
 
@@ -57,6 +58,13 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
     try { const r = await api(`/conversations/${conv.id}/ai`, { method: 'POST', body: { lang: getLang() } }); if (r.reply) setText(r.reply); await load(); onChanged(); }
     catch (err) { setError(err.message); } finally { setThinking(false); }
   };
+  // "Not a customer": the number stops opening deals and its chat leaves the list (it can be brought back).
+  const setIgnored = async (ignored) => {
+    if (ignored && !window.confirm(t('wa.ignoreConfirm'))) return;
+    setError('');
+    try { await api(`/conversations/${conv.id}/ignore`, { method: 'POST', body: { ignored } }); await load(); onChanged(); }
+    catch (err) { setError(err.message); }
+  };
   const chosen = templates?.find((x) => `${x.name}|${x.language}` === tpl);
   const sendTemplate = () => send({ template: { name: chosen.name, language: chosen.language, body: chosen.body, params: params.slice(0, paramCount(chosen.body)) } });
 
@@ -69,6 +77,8 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
         <div className="thread-who"><strong>{conv.contact_name}</strong><small className="muted num" dir="ltr">{conv.phone}</small></div>
         {data?.deals.map((d) => <span key={d.id} className={`badge stage-${d.stage_kind}`}>{d.title} · {d.stage_name}</span>)}
         <div className="spacer" />
+        {data?.can_open_deal && can('leads.create') && <button type="button" className="primary small" onClick={() => setOpening(true)}>{t('wa.openDeal')}</button>}
+        {data?.can_open_deal && can('leads.edit') && <button type="button" className="small" onClick={() => setIgnored(true)}>{t('wa.ignore')}</button>}
         {can('leads.assign') && (
           <select className="filter" value={conv.assigned_to || ''} aria-label={t('wa.assignee')}
             onChange={(e) => api(`/conversations/${conv.id}`, { method: 'PATCH', body: { assigned_to: e.target.value || null } }).then(onChanged).catch((err) => setError(err.message))}>
@@ -78,6 +88,11 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
         )}
       </header>
       )}
+
+      {!embedded && data?.ignored && (
+        <div className="ignored-note"><span>{t('wa.ignoredNote')}</span>{can('leads.edit') && <button type="button" className="small" onClick={() => setIgnored(false)}>{t('wa.unignore')}</button>}</div>
+      )}
+      {opening && <OpenDealModal conv={conv} can={can} users={users} onClose={() => setOpening(false)} onDone={async () => { setOpening(false); await load(); onChanged(); }} />}
 
       <div className="bubbles">
         {data?.messages.map((m) => {
@@ -142,6 +157,54 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
   );
 }
 
+// Open a deal for the person in this chat: it belongs to whoever opens it (a manager may give it to someone
+// on the team) and starts in the stage they choose - the first one unless they pick another.
+function OpenDealModal({ conv, can, users, onClose, onDone }) {
+  const [f, setF] = useState({ name: conv.contact_name || '', pipeline_id: '', stage_id: '', owner_id: '' });
+  const [pipelines, setPipelines] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api('/pipelines').then((p) => { setPipelines(p); setF((cur) => ({ ...cur, pipeline_id: p[0]?.id || '', stage_id: p[0]?.stages[0]?.id || '' })); }).catch((e) => setError(e.message));
+  }, []);
+  const stages = pipelines.find((p) => p.id === f.pipeline_id)?.stages || [];
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true); setError('');
+    try {
+      await api(`/conversations/${conv.id}/lead`, { method: 'POST', body: { name: f.name.trim() || undefined, stage_id: f.stage_id || undefined, ...(can('leads.assign') && f.owner_id ? { owner_id: f.owner_id } : {}) } });
+      onDone();
+    } catch (err) { setError(err.message); setBusy(false); }
+  };
+  return (
+    <div className="overlay">
+      <form className="card modal small" onSubmit={save}>
+        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
+        <h2>{t('wa.openDealTitle')}</h2>
+        <p className="muted"><strong>{conv.contact_name}</strong> · <span className="num" dir="ltr">{conv.phone}</span></p>
+        <label>{t('wa.dealName')}<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={160} autoFocus /></label>
+        {pipelines.length > 1 && (
+          <label>{t('rv.pipeline')}
+            <select value={f.pipeline_id} onChange={(e) => setF({ ...f, pipeline_id: e.target.value, stage_id: pipelines.find((p) => p.id === e.target.value)?.stages[0]?.id || '' })}>
+              {pipelines.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </label>
+        )}
+        <label>{t('rv.stage')}<select value={f.stage_id} onChange={(e) => setF({ ...f, stage_id: e.target.value })}>{stages.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}</select></label>
+        {can('leads.assign') && (
+          <label>{t('lead.owner')}
+            <select value={f.owner_id} onChange={(e) => setF({ ...f, owner_id: e.target.value })}>
+              <option value="">{t('rv.me')}</option>
+              {users.filter((u) => u.is_active && u.assignable).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          </label>
+        )}
+        {error && <div className="error">{error}</div>}
+        <div className="actions"><button type="button" onClick={onClose}>{t('common.cancel')}</button><button className="primary" disabled={busy || !f.stage_id}>{t('wa.openDeal')}</button></div>
+      </form>
+    </div>
+  );
+}
+
 function StartModal({ onClose, onStarted }) {
   const [q, setQ] = useState('');
   const [contacts, setContacts] = useState([]);
@@ -171,10 +234,11 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
   const [users, setUsers] = useState([]);
   const [activeId, setActiveId] = useState(openId || null);
   const [search, setSearch] = useState('');
+  const [view, setView] = useState('all'); // all | nodeal (waiting for someone to decide) | ignored
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
 
-  const load = useCallback(() => api(`/conversations${search ? `?q=${encodeURIComponent(search)}` : ''}`).then(setConvs).catch((e) => setError(e.message)), [search]);
+  const load = useCallback(() => api(`/conversations?view=${view}${search ? `&q=${encodeURIComponent(search)}` : ''}`).then(setConvs).catch((e) => setError(e.message)), [search, view]);
   useEffect(() => { api('/whatsapp/connection').then(setStatus).catch((e) => setError(e.message)); api('/users').then(setUsers).catch(() => {}); }, []);
   useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); return () => clearTimeout(timer); }, [load, search]);
   useOnPulse('inbox', load); // the list reloads when a message arrives, not on a timer
@@ -198,13 +262,16 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
           <input placeholder={t('wa.search')} value={search} onChange={(e) => setSearch(e.target.value)} />
           <button onClick={() => setStarting(true)}>{t('wa.new')}</button>
         </div>
+        <div className="conv-views" role="tablist" aria-label={t('nav.inbox')}>
+          {['all', 'nodeal', 'ignored'].map((v) => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{t(`wa.view.${v}`)}</button>)}
+        </div>
         {error && <div className="error">{error}</div>}
-        {convs.length === 0 && <p className="muted pad">{t('wa.empty')}</p>}
+        {convs.length === 0 && <p className="muted pad">{view === 'all' && !search ? t('wa.empty') : t('wa.emptyView')}</p>}
         {convs.map((c) => (
           <button key={c.id} className={`conv ${c.id === activeId ? 'active' : ''}`} onClick={() => setActiveId(c.id)}>
             <span className="avatar">{initials(c.contact_name)}</span>
             <span className="conv-main">
-              <span className="conv-top"><strong>{c.contact_name}</strong><small className="muted">{relTime(c.last_message_at)}</small></span>
+              <span className="conv-top"><strong>{c.contact_name}</strong>{c.live && !c.has_deal && !c.ignored && <span className="chip no-deal">{t('wa.noDeal')}</span>}<small className="muted">{relTime(c.last_message_at)}</small></span>
               <span className="conv-bottom"><span className="conv-preview">{c.last_preview}</span>{c.unread > 0 && c.id !== activeId && <span className="unread">{c.unread}</span>}</span>
             </span>
           </button>

@@ -559,13 +559,16 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
     messages: [{ id, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
 
   const token = await signup('h1');
+  // this test covers the automatic way: every new number becomes a deal (new companies start on manual - tested further down)
+  assert.equal((await api('GET', '/api/whatsapp/connection', { token })).body.lead_mode, 'manual');
+  assert.equal((await api('PUT', '/api/whatsapp/lead-mode', { token, body: { mode: 'auto' } })).status, 200);
   // the manual form belongs to the platform: a company sees and may use it only when the platform switched it on
   const h1Id = await tenantIdOf('h1');
   await api('PATCH', `/api/platform/tenants/${h1Id}`, { token: platformToken, body: { wa_manual: false } });
-  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: false });
+  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: false, lead_mode: 'auto' });
   assert.equal((await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'good-token-000000000000000000' } })).status, 403);
   await api('PATCH', `/api/platform/tenants/${h1Id}`, { token: platformToken, body: { wa_manual: true } });
-  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: true });
+  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: true, lead_mode: 'auto' });
   // a wrong token is rejected by Meta and nothing is saved
   const bad = await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'bad-token-0000000000000000' } });
   assert.equal(bad.status, 400);
@@ -750,6 +753,7 @@ test('distribution: manual by default; automatic round-robin skips unavailable p
     return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
 
   const admin = await signup('z1');
+  await api('PUT', '/api/whatsapp/lead-mode', { token: admin, body: { mode: 'auto' } }); // distribution is about deals the system opens by itself
   await api('PUT', '/api/whatsapp/connection', { token: admin, body: { phone_number_id: phoneId, waba_id: '555555', access_token: 'good-token-000000000000000000' } });
   const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
   const mk = async (name) => {
@@ -2537,4 +2541,134 @@ test('server disk: the platform sees the free space and is emailed when it runs 
 
   const token = await signup('dk1');
   assert.equal((await api('GET', '/api/platform/disk', { token })).status, 403);
+});
+
+test('whatsapp by hand: chats wait in the chat screen, the team opens the deals, ignored numbers stay out, piled-up cards are cleared', async () => {
+  const { systemQuery } = await import('../src/db/index.js');
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const phoneId = `55${Date.now()}`;
+  let n = 0;
+  const inbound = (from, text = 'hi') => { const raw = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId },
+    contacts: [{ wa_id: from, profile: { name: `W${from.slice(-2)}` } }], messages: [{ id: `wamid.w.${phoneId}.${++n}`, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
+    return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  const admin = await signup('wh1');
+  const tenantId = await tenantIdOf('wh1');
+  await api('PUT', '/api/whatsapp/connection', { token: admin, body: { phone_number_id: phoneId, waba_id: '777777', access_token: 'good-token-000000000000000000' } });
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const mk = async (name) => {
+    const email = `${name.toLowerCase()}-w-${uniq}@example.com`;
+    const u = await api('POST', '/api/users', { token: admin, body: { name, email, password, role_id: role } });
+    return { id: u.body.id, token: (await login(email)).body.token };
+  };
+  const aya = await mk('Aya'); const bilal = await mk('Bilal');
+  const convs = async (token, view) => (await api('GET', `/api/conversations${view ? `?view=${view}` : ''}`, { token })).body;
+  const leads = async () => (await api('GET', '/api/leads', { token: admin })).body;
+  const unread = async (token) => (await api('GET', '/api/pulse', { token })).body.unread;
+  const bells = async (token) => (await api('GET', '/api/notifications', { token })).body.items.filter((x) => x.type === 'whatsapp_message').length;
+
+  // A new company opens deals by hand: a message is a chat, not a card.
+  assert.equal((await api('GET', '/api/whatsapp/connection', { token: admin })).body.lead_mode, 'manual');
+  await inbound('201300000001');
+  assert.equal((await leads()).length, 0);
+  // Both salespeople see the chat nobody owns yet, with its unread count, and each is told once - not per message.
+  for (const rep of [aya, bilal]) {
+    const list = await convs(rep.token);
+    assert.equal(list.length, 1); assert.equal(list[0].has_deal, false); assert.equal(list[0].assigned_to, null);
+    assert.equal(await unread(rep.token), 1); assert.equal(await bells(rep.token), 1);
+  }
+  await inbound('201300000001', 'are you there?');
+  assert.equal(await bells(aya.token), 1); assert.equal(await unread(aya.token), 2);
+  assert.equal((await convs(aya.token, 'nodeal')).length, 1);
+  const conv1 = (await convs(aya.token))[0].id;
+  assert.equal((await api('GET', `/api/conversations/${conv1}/messages`, { token: aya.token })).body.can_open_deal, true);
+
+  // Aya decides it is a real customer asking for a price: the deal starts in the stage she picks, and it is hers.
+  const stages = (await api('GET', '/api/pipelines', { token: admin })).body[0].stages;
+  assert.equal((await api('POST', `/api/conversations/${conv1}/lead`, { token: aya.token, body: { stage_id: '00000000-0000-4000-8000-000000000000' } })).status, 400);
+  const made = await api('POST', `/api/conversations/${conv1}/lead`, { token: aya.token, body: { name: 'W01 - price request', stage_id: stages[2].id, owner_id: bilal.id } });
+  assert.equal(made.status, 201);
+  let all = await leads();
+  assert.equal(all.length, 1);
+  assert.equal(all[0].id, made.body.lead_id); assert.equal(all[0].title, 'W01 - price request'); assert.equal(all[0].name, 'W01'); assert.equal(all[0].source, 'whatsapp');
+  assert.equal(all[0].stage_id, stages[2].id);
+  assert.equal(all[0].owner_id, aya.id, 'a salesperson cannot hand the deal to someone else: it is theirs');
+  // The chat is now hers: Bilal no longer has it, and a second deal for the same person is refused.
+  assert.equal((await convs(aya.token))[0].assigned_to, aya.id); assert.equal((await convs(aya.token))[0].has_deal, true);
+  assert.equal((await convs(bilal.token)).length, 0);
+  assert.equal((await api('POST', `/api/conversations/${conv1}/lead`, { token: aya.token, body: {} })).status, 409);
+  assert.equal((await api('GET', `/api/conversations/${conv1}/messages`, { token: aya.token })).body.can_open_deal, false);
+  assert.equal((await api('POST', `/api/conversations/${conv1}/lead`, { token: bilal.token, body: {} })).status, 404, 'not his chat any more');
+
+  // The manager may open the deal for someone on the team; with no stage it starts in the first one.
+  await inbound('201300000002');
+  const conv2 = (await convs(admin)).find((c) => c.contact_name === 'W02').id;
+  const forBilal = await api('POST', `/api/conversations/${conv2}/lead`, { token: admin, body: { owner_id: bilal.id } });
+  assert.equal(forBilal.status, 201);
+  const l2 = (await leads()).find((l) => l.id === forBilal.body.lead_id);
+  assert.equal(l2.owner_id, bilal.id); assert.equal(l2.stage_id, stages[0].id); assert.equal(l2.title, 'W02');
+  assert.equal((await convs(bilal.token)).length, 1);
+
+  // A supplier writes: Bilal marks the number "not a customer". The chat leaves everyone's list and count, and stays out.
+  await inbound('201300000003');
+  const conv3 = (await convs(bilal.token)).find((c) => c.contact_name === 'W03').id;
+  assert.equal((await api('POST', `/api/conversations/${conv3}/ignore`, { token: bilal.token, body: { ignored: true } })).status, 200);
+  assert.equal((await convs(aya.token)).some((c) => c.id === conv3), false);
+  assert.equal((await convs(aya.token, 'ignored')).map((c) => c.id).join(), conv3);
+  const ayaBells = await bells(aya.token); const ayaUnread = await unread(aya.token);
+  await inbound('201300000003', 'invoice attached');
+  assert.equal(await bells(aya.token), ayaBells); assert.equal(await unread(aya.token), ayaUnread);
+  assert.equal((await api('GET', `/api/conversations/${conv3}/messages`, { token: aya.token })).body.messages.length, 2, 'its messages are still kept');
+  assert.equal((await api('GET', `/api/conversations/${conv3}/messages`, { token: aya.token })).body.can_open_deal, false);
+
+  // Old chats imported from the phone app are not handed to the whole team.
+  const old = (await systemQuery(`INSERT INTO contacts (tenant_id, name, phone) VALUES ($1, 'Old Chat', '+201300000099') RETURNING id`, [tenantId])).rows[0].id;
+  await systemQuery(`INSERT INTO conversations (tenant_id, connection_id, contact_id, last_message_at, last_inbound_at)
+                     SELECT $1, id, $2, now() - interval '40 days', now() - interval '40 days' FROM whatsapp_connections WHERE tenant_id = $1`, [tenantId, old]);
+  assert.equal((await convs(aya.token)).some((c) => c.contact_name === 'Old Chat'), false);
+  assert.equal((await convs(admin)).some((c) => c.contact_name === 'Old Chat'), true);
+
+  // Switched to automatic: a new number becomes a card by itself - but never the ignored one.
+  assert.equal((await api('PUT', '/api/whatsapp/lead-mode', { token: aya.token, body: { mode: 'auto' } })).status, 403);
+  assert.equal((await api('PUT', '/api/whatsapp/lead-mode', { token: admin, body: { mode: 'auto' } })).status, 200);
+  await inbound('201300000003', 'hello again'); await inbound('201300000004');
+  all = await leads();
+  assert.deepEqual(all.map((l) => l.name).sort(), ['W01', 'W02', 'W04']);
+  // Brought back, the number behaves like any other again.
+  await api('POST', `/api/conversations/${conv3}/ignore`, { token: admin, body: { ignored: false } });
+  await inbound('201300000003', 'one more');
+  assert.equal((await leads()).some((l) => l.name === 'W03'), true);
+
+  // ---- Clearing the pile: only WhatsApp cards nobody touched, older than the chosen days ----
+  for (const p of ['05', '06', '07', '08']) await inbound(`2013000000${p}`);
+  const byName = async (name) => (await leads()).find((l) => l.name === name);
+  const ageing = async (name, days = 3) => systemQuery(`UPDATE leads SET created_at = now() - make_interval(days => $2), updated_at = now() - make_interval(days => $2) WHERE id = $1`, [(await byName(name)).id, days]);
+  // W04: three days old, untouched -> goes.  W05: today's -> stays.  W06: has a note.  W07: the company replied.  W08: moved to another stage.
+  for (const name of ['W04', 'W06', 'W07', 'W08']) await ageing(name);
+  await api('POST', `/api/leads/${(await byName('W06')).id}/activities`, { token: admin, body: { type: 'note', body: 'called, will come Sunday' } });
+  await systemQuery(`INSERT INTO messages (tenant_id, conversation_id, direction, source, type, body, status)
+                     SELECT $1, cv.id, 'out', 'app', 'text', 'hello, how can we help?', 'sent' FROM conversations cv JOIN contacts c ON c.id = cv.contact_id WHERE cv.tenant_id = $1 AND c.name = 'W07'`, [tenantId]);
+  await api('PATCH', `/api/leads/${(await byName('W08')).id}`, { token: admin, body: { stage_id: stages[1].id } });
+  // a deal typed in by hand is never part of it, however old and bare
+  const typed = await api('POST', '/api/leads', { token: admin, body: { name: 'Typed By Hand', phone: '+201300000050' } });
+  await systemQuery(`UPDATE leads SET created_at = now() - interval '9 days', updated_at = now() - interval '9 days' WHERE id = $1`, [typed.body.id]);
+
+  assert.equal((await api('GET', '/api/whatsapp/cleanup?days=2', { token: aya.token })).status, 403);
+  assert.equal((await api('GET', '/api/whatsapp/cleanup?days=1', { token: admin })).status, 400, 'never the last two days');
+  assert.equal((await api('GET', '/api/whatsapp/cleanup?days=7', { token: admin })).body.count, 0);
+  assert.equal((await api('GET', '/api/whatsapp/cleanup?days=2', { token: admin })).body.count, 1);
+  const before = (await leads()).length;
+  assert.deepEqual((await api('POST', '/api/whatsapp/cleanup', { token: admin, body: { days: 2 } })).body, { days: 2, deleted: 1 });
+  all = await leads();
+  assert.equal(all.length, before - 1); assert.equal(all.some((l) => l.name === 'W04'), false);
+  for (const name of ['W05', 'W06', 'W07', 'W08', 'Typed By Hand', 'W01', 'W02']) assert.ok(all.some((l) => l.name === name), `${name} stays`);
+  // the chat of the cleared card is still there, and is nobody's again
+  const c4 = (await convs(admin)).find((c) => c.contact_name === 'W04');
+  assert.ok(c4); assert.equal(c4.assigned_to, null); assert.equal(c4.has_deal, false);
+  assert.equal((await api('POST', '/api/whatsapp/cleanup', { token: admin, body: { days: 2 } })).body.deleted, 0);
+
+  // another company's chats and cards are out of reach
+  const other = await signup('wh2');
+  assert.equal((await api('POST', `/api/conversations/${conv1}/lead`, { token: other, body: {} })).status, 404);
+  assert.equal((await api('POST', `/api/conversations/${conv1}/ignore`, { token: other, body: { ignored: true } })).status, 404);
+  assert.equal((await api('GET', '/api/whatsapp/cleanup?days=2', { token: other })).body.count, 0);
 });

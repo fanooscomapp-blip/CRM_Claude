@@ -1119,3 +1119,22 @@ body:has(.support-fab) .rem { bottom:82px; } /* the reminder sits above the butt
 .disk-bar span { display:block; height:100%; border-radius:999px; background:var(--brand); }
 .disk-bar.low span { background:var(--saffron); } .disk-bar.critical span { background:var(--danger); }
 .disk-line { margin:8px 0; line-height:1.9; }
+
+/* Chats: views, "no deal" tag, ignored note; WhatsApp settings: who opens the deal, clearing the pile */
+.conv-views { display:flex; gap:6px; padding:0 10px 8px; flex-wrap:wrap; }
+.conv-views button { min-height:32px; padding:4px 12px; border-radius:999px; font-size:13px; background:transparent; border:1px solid var(--line); color:var(--muted); }
+.conv-views button.on { background:var(--brand-soft); border-color:var(--brand); color:var(--brand-dark); font-weight:600; }
+.chip.no-deal { background:var(--saffron-soft); color:#7A4A00; margin-inline-start:6px; }
+.conv-top strong { min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.ignored-note { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 14px; background:var(--line-soft); border-bottom:1px solid var(--line); font-size:13.5px; }
+.ignored-note span { flex:1; min-width:200px; }
+button.small { min-height:34px; padding:4px 12px; font-size:13px; }
+.wa-leadmode .choice { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid var(--line); border-radius:10px; margin-top:8px; cursor:pointer; }
+.wa-leadmode .choice.on { border-color:var(--brand); background:var(--brand-soft); }
+.wa-leadmode .choice input { width:auto; margin-top:4px; flex:none; }
+.wa-leadmode .choice span { display:flex; flex-direction:column; gap:2px; }
+.wa-clean { margin-top:16px; padding:12px; border:1px dashed var(--line); border-radius:10px; }
+.wa-clean p { margin:4px 0 10px; }
+.wa-clean-row { display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; }
+.wa-clean-row label { margin:0; min-width:150px; }
+.wa-clean-count { flex:1; min-width:140px; padding-bottom:9px; font-weight:600; }

@@ -14,6 +14,54 @@ import ContractSettings from './ContractSettings.jsx';
 const TYPES = ['text', 'number', 'date', 'select', 'checkbox'];
 const splitOptions = (v) => v.split(/[,،]/).map((o) => o.trim()).filter(Boolean);
 
+// Who decides that a WhatsApp chat is a deal - the system for every new number, or a person from the chat -
+// and a one-off clearing of the cards that piled up while it was automatic.
+const CLEAN_DAYS = [2, 3, 5, 7, 14, 30];
+function WaLeadMode({ st, manage, onChanged }) {
+  const [days, setDays] = useState(2);
+  const [count, setCount] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const recount = () => api(`/whatsapp/cleanup?days=${days}`).then((r) => setCount(r.count)).catch(() => setCount(null));
+  useEffect(() => { if (manage) recount(); }, [days, manage]);
+  const setMode = async (mode) => {
+    setMsg(null);
+    try { await api('/whatsapp/lead-mode', { method: 'PUT', body: { mode } }); await onChanged(); setMsg({ ok: true, text: t('common.saved') }); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  const clean = async () => {
+    if (!window.confirm(t('wal.cleanConfirm').replace('{n}', count))) return;
+    setBusy(true); setMsg(null);
+    try { const r = await api('/whatsapp/cleanup', { method: 'POST', body: { days } }); setMsg({ ok: true, text: t('wal.cleaned').replace('{n}', r.deleted) }); await recount(); }
+    catch (err) { setMsg({ ok: false, text: err.message }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="wa-leadmode">
+      <div className="form-section spaced-top">{t('wal.title')}</div>
+      {['manual', 'auto'].map((m) => (
+        <label key={m} className={`choice ${st.lead_mode === m ? 'on' : ''}`}>
+          <input type="radio" name="wa-lead-mode" checked={st.lead_mode === m} disabled={!manage} onChange={() => setMode(m)} />
+          <span><strong>{t(`wal.${m}`)}</strong><small className="muted">{t(`wal.${m}Help`)}</small></span>
+        </label>
+      ))}
+      {manage && (
+        <div className="wa-clean">
+          <strong>{t('wal.cleanTitle')}</strong>
+          <p className="muted">{t('wal.cleanHelp')}</p>
+          <div className="wa-clean-row">
+            <label>{t('wal.olderThan')}
+              <select value={days} onChange={(e) => setDays(Number(e.target.value))}>{CLEAN_DAYS.map((d) => <option key={d} value={d}>{t(`wal.d${d}`)}</option>)}</select>
+            </label>
+            <span className="wa-clean-count">{count === null ? '' : count === 0 ? t('wal.none') : t('wal.found').replace('{n}', count)}</span>
+            <button type="button" className="danger" disabled={busy || !count} onClick={clean}>{t('wal.clean')}</button>
+          </div>
+        </div>
+      )}
+      {msg && <div className={msg.ok ? 'success' : 'error'}>{msg.text}</div>}
+    </div>
+  );
+}
+
 function WhatsAppCard({ can }) {
   const [st, setSt] = useState(null);
   const [f, setF] = useState({ phone_number_id: '', waba_id: '', access_token: '' });
@@ -101,6 +149,7 @@ function WhatsAppCard({ can }) {
             </details>
           )}
           {manage && st.connected && <div className="actions"><button type="button" className="danger" onClick={() => window.confirm(t('was.disconnectConfirm')) && run(() => api('/whatsapp/connection', { method: 'DELETE' }))}>{t('was.disconnect')}</button></div>}
+          {st.connected && <WaLeadMode st={st} manage={manage} onChanged={load} />}
           {st.connected && (
             <>
               <div className="form-section spaced-top">{t('was.templates')}</div>

@@ -4,9 +4,11 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { systemQuery } from '../db/index.js';
 import { requirePermission } from '../middleware/auth.js';
 import { encrypt, decrypt } from '../lib/crypto.js';
-import { graph, conversationFor, getMeta } from '../lib/whatsapp.js';
+import { graph, conversationFor, getMeta, CONV_VISIBLE } from '../lib/whatsapp.js';
 import crypto from 'node:crypto';
-import { tenantPlan } from '../lib/limits.js';
+import { tenantPlan, assertLeadSlot } from '../lib/limits.js';
+import { insertLead } from './crm.js';
+import { logEvent } from '../lib/events.js';
 import path from 'node:path';
 import fs from 'node:fs';
 import { downloadMedia, MEDIA_DIR } from '../lib/media.js';
@@ -16,8 +18,10 @@ import { channelAvailable } from '../lib/channels.js';
 const router = Router();
 const uuid = z.string().uuid();
 const scope = (req) => req.scopeIds;
-// Limited users see conversations assigned to them or their team, or with a contact whose deal is theirs.
-const VISIBLE = `($1::uuid[] IS NULL OR cv.assigned_to = ANY($1) OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = ANY($1)))`;
+// Limited users see conversations assigned to them or their team, or with a contact whose deal is theirs -
+// and, when the company opens deals by hand, the live chats nobody owns yet (see CONV_VISIBLE).
+const VISIBLE = CONV_VISIBLE;
+const leadMode = async (req) => (await systemQuery('SELECT wa_lead_mode FROM tenants WHERE id = $1', [req.user.tenant_id])).rows[0]?.wa_lead_mode || 'manual';
 
 const connection = async (q) => (await q('SELECT * FROM whatsapp_connections ORDER BY created_at LIMIT 1')).rows[0];
 const requireConnection = async (q) => {
@@ -36,6 +40,7 @@ router.get('/whatsapp/connection', async (req, res) => {
     available: await req.db((q) => channelAvailable(q, 'whatsapp')), // false = not opened to companies yet ("coming soon")
     connected: Boolean(c?.token_enc),
     manual: await manualAllowed(req),
+    lead_mode: await leadMode(req), // auto = every new number becomes a deal; manual = someone opens the deal from the chat
     ...(c ? { mode: c.mode, phone_number_id: c.phone_number_id, waba_id: c.waba_id, display_phone: c.display_phone, verified_name: c.verified_name, status: c.status,
       sync_status: c.sync_status, sync_progress: c.sync_progress } : {}),
   });
@@ -257,12 +262,17 @@ router.post('/whatsapp/templates', requirePermission('integrations.manage'), asy
 // ---- Conversations ----
 router.get('/conversations', async (req, res) => {
   const search = z.string().trim().max(80).optional().parse(req.query.q);
+  // view: all (default, without ignored numbers) | nodeal (waiting for someone to decide) | ignored
+  const view = z.enum(['all', 'nodeal', 'ignored']).default('all').parse(req.query.view);
   const { rows } = await req.db((q) => q(
     `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.last_message_at, cv.last_inbound_at, cv.last_preview, cv.unread, cv.ai_rating,
-            c.name AS contact_name, c.phone, u.name AS assignee_name
+            c.name AS contact_name, c.phone, c.wa_ignored AS ignored, cv.live, u.name AS assignee_name,
+            EXISTS (SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind = 'open') AS has_deal
        FROM conversations cv JOIN contacts c ON c.id = cv.contact_id LEFT JOIN users u ON u.id = cv.assigned_to
       WHERE ${VISIBLE} AND ($2::text IS NULL OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%')
-      ORDER BY cv.last_message_at DESC LIMIT 300`, [scope(req), search || null]));
+        AND c.wa_ignored = ($3 = 'ignored')
+        AND ($3 <> 'nodeal' OR (cv.live AND NOT EXISTS (SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind = 'open')))
+      ORDER BY cv.last_message_at DESC NULLS LAST LIMIT 300`, [scope(req), search || null, view]));
   res.json(rows);
 });
 
@@ -294,7 +304,7 @@ router.post('/conversations', async (req, res) => {
 
 const visibleConversation = async (q, req, id) => {
   const row = (await q(
-    `SELECT cv.id, cv.last_inbound_at, cv.contact_id, cv.ai_rating, cv.ai_summary, cv.ai_next_step, cv.ai_evaluated_at, c.phone, c.name AS contact_name FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
+    `SELECT cv.id, cv.last_inbound_at, cv.contact_id, cv.assigned_to, cv.ai_rating, cv.ai_summary, cv.ai_next_step, cv.ai_evaluated_at, c.phone, c.name AS contact_name, c.wa_ignored FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
       WHERE cv.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
   if (!row) throw notFound();
   return row;
@@ -315,7 +325,10 @@ router.get('/conversations/:id/messages', async (req, res) => {
     const aiCfg = await getAi(q);
     // Free-form replies are only allowed within 24 hours of the customer's last message.
     const windowOpen = Boolean(cv.last_inbound_at) && Date.now() - new Date(cv.last_inbound_at).getTime() < 24 * 3600e3;
+    // A deal can be opened from the chat when this person has no open one - whoever owns it, seen or not.
+    const hasOpen = (await q(`SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = $1 AND s.kind = 'open' LIMIT 1`, [cv.contact_id])).rowCount > 0;
     return { messages, window_open: windowOpen, window_ends_at: cv.last_inbound_at ? new Date(new Date(cv.last_inbound_at).getTime() + 24 * 3600e3) : null, deals,
+      ignored: cv.wa_ignored, can_open_deal: !hasOpen && !cv.wa_ignored,
       ai: { on: aiCfg.allowed && aiCfg.enabled && Boolean(aiCfg.key_enc), rating: cv.ai_rating, summary: cv.ai_summary, next_step: cv.ai_next_step, evaluated_at: cv.ai_evaluated_at } };
   });
   res.json(data);
@@ -334,6 +347,90 @@ router.post('/conversations/:id/ai', requirePermission('leads.edit'), async (req
   const out = await assess({ ai: ctx.ai, company: req.user.tenant_name || '', contactName: ctx.cv.contact_name, messages: ctx.messages, lang });
   await req.db((q) => q('UPDATE conversations SET ai_rating = $2, ai_summary = $3, ai_next_step = $4, ai_evaluated_at = now() WHERE id = $1', [id, out.rating, out.summary || null, out.next_step || null]));
   res.json(out);
+});
+
+// Open a deal from a chat: the person who decides it is a real customer owns it (a manager may hand it to
+// someone else), and chooses the stage it starts in - the first one unless they say otherwise.
+router.post('/conversations/:id/lead', requirePermission('leads.create'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object({ name: z.string().trim().min(1).max(160).optional(), stage_id: uuid.optional(), owner_id: uuid.optional() }).parse(req.body || {});
+  const owner = b.owner_id && req.can('leads.assign') ? b.owner_id : req.user.id;
+  req.assertAssignable(owner);
+  try {
+    const leadId = await req.db(async (q) => {
+      const cv = await visibleConversation(q, req, id);
+      // One at a time per person: two people pressing the button together must not make two cards.
+      await q('SELECT 1 FROM contacts WHERE id = $1 FOR UPDATE', [cv.contact_id]);
+      const open = await q(`SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = $1 AND s.kind = 'open' LIMIT 1`, [cv.contact_id]);
+      if (open.rowCount) throw new HttpError(409, 'This person already has an open deal');
+      await assertLeadSlot(q);
+      const lead = await insertLead(q, req, cv.contact_id, cv.contact_name, { title: b.name, source: 'whatsapp', stage_id: b.stage_id }, owner);
+      await q('UPDATE conversations SET assigned_to = $2 WHERE id = $1', [id, owner]);
+      if (cv.wa_ignored) await q('UPDATE contacts SET wa_ignored = false WHERE id = $1', [cv.contact_id]);
+      return lead;
+    });
+    res.status(201).json({ lead_id: leadId });
+  } catch (err) {
+    if (err.code === '23503') throw new HttpError(400, 'Unknown stage or owner');
+    throw err;
+  }
+});
+
+// "Not a customer": a supplier, a colleague, a wrong number. The number never opens a deal again and its
+// chat leaves the list (it stays under "Ignored", where it can be brought back). Its messages are still stored.
+router.post('/conversations/:id/ignore', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const { ignored } = z.object({ ignored: z.boolean() }).parse(req.body);
+  await req.db(async (q) => {
+    const cv = await visibleConversation(q, req, id);
+    await q('UPDATE contacts SET wa_ignored = $2 WHERE id = $1', [cv.contact_id, ignored]);
+    if (ignored) await q('UPDATE conversations SET unread = 0 WHERE contact_id = $1', [cv.contact_id]);
+  });
+  res.json({ id, ignored });
+});
+
+// ---- Who opens the deal: the system (every new number) or a person (from the chat) ----
+router.put('/whatsapp/lead-mode', requirePermission('integrations.manage'), async (req, res) => {
+  const { mode } = z.object({ mode: z.enum(['auto', 'manual']) }).parse(req.body);
+  await systemQuery('UPDATE tenants SET wa_lead_mode = $2 WHERE id = $1', [req.user.tenant_id, mode]);
+  await logEvent(req.user.tenant_id, 'wa_lead_mode', { user: req.user, detail: { mode }, ip: req.ip });
+  res.json({ lead_mode: mode });
+});
+
+// ---- Clearing the cards that piled up ----
+// WhatsApp deals nobody ever worked on: still where they landed, older than the chosen number of days, with no
+// note, call, task, quote, contract or sent material, never edited, and no reply to the customer from the company.
+// The chats themselves stay, and go back to being nobody's so the team sees them again.
+const UNTOUCHED = `
+  l.source = 'whatsapp' AND s.kind = 'open' AND l.created_at < now() - make_interval(days => $1)
+  AND l.value = 0 AND l.updated_at < l.created_at + interval '1 minute'
+  AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type <> 'created')
+  AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.lead_id = l.id)
+  AND NOT EXISTS (SELECT 1 FROM quotes qt WHERE qt.lead_id = l.id)
+  AND NOT EXISTS (SELECT 1 FROM contracts ct WHERE ct.lead_id = l.id)
+  AND NOT EXISTS (SELECT 1 FROM library_shares ls WHERE ls.lead_id = l.id)
+  AND NOT EXISTS (SELECT 1 FROM messages m JOIN conversations cv ON cv.id = m.conversation_id
+                   WHERE cv.contact_id = l.contact_id AND m.direction = 'out' AND m.created_at >= l.created_at)`;
+const cleanupDays = z.coerce.number().int().min(2).max(365);
+
+router.get('/whatsapp/cleanup', requirePermission('integrations.manage'), async (req, res) => {
+  const days = cleanupDays.parse(req.query.days ?? 2);
+  const n = (await req.db((q) => q(`SELECT count(*)::int AS n FROM leads l JOIN stages s ON s.id = l.stage_id WHERE ${UNTOUCHED}`, [days]))).rows[0].n;
+  res.json({ days, count: n });
+});
+
+router.post('/whatsapp/cleanup', requirePermission('integrations.manage'), async (req, res) => {
+  const { days } = z.object({ days: cleanupDays }).parse(req.body);
+  const deleted = await req.db(async (q) => {
+    const gone = (await q(`DELETE FROM leads WHERE id IN (SELECT l.id FROM leads l JOIN stages s ON s.id = l.stage_id WHERE ${UNTOUCHED}) RETURNING contact_id`, [days])).rows;
+    if (gone.length) {
+      await q(`UPDATE conversations cv SET assigned_to = NULL WHERE cv.contact_id = ANY($1::uuid[])
+                 AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id)`, [gone.map((r) => r.contact_id)]);
+    }
+    return gone.length;
+  });
+  await logEvent(req.user.tenant_id, 'wa_cleanup', { user: req.user, detail: { days, deleted }, ip: req.ip });
+  res.json({ days, deleted });
 });
 
 router.patch('/conversations/:id', requirePermission('leads.assign'), async (req, res) => {

@@ -60,9 +60,9 @@ export function messageText(m) {
 
 // Find the contact by phone inside a tenant, or create it. `q` must be tenant-scoped.
 async function contactForPhone(q, tenantId, phone, name) {
-  const found = (await q('SELECT id, name FROM contacts WHERE phone = $1', [phone])).rows[0];
+  const found = (await q('SELECT id, name, wa_ignored FROM contacts WHERE phone = $1', [phone])).rows[0];
   if (found) return { ...found, created: false };
-  const row = (await q('INSERT INTO contacts (tenant_id, name, phone) VALUES ($1,$2,$3) RETURNING id, name',
+  const row = (await q('INSERT INTO contacts (tenant_id, name, phone) VALUES ($1,$2,$3) RETURNING id, name, wa_ignored',
     [tenantId, (name || '').trim().slice(0, 160) || phone, phone])).rows[0];
   return { ...row, created: true };
 }
@@ -77,9 +77,19 @@ async function conversationFor(q, tenantId, connectionId, contactId) {
 }
 export { conversationFor };
 
+// Who may see a conversation. $1 = the user ids this person may see (null = everyone); alias cv.
+// Their own and their team's chats and deals - and, when the company opens deals by hand, the live
+// chats that nobody owns yet and that have no deal: anyone working the chat screen can pick those up.
+export const CONV_VISIBLE = `($1::uuid[] IS NULL OR cv.assigned_to = ANY($1)
+  OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = ANY($1))
+  OR (cv.live AND cv.assigned_to IS NULL AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id)
+      AND (SELECT t.wa_lead_mode FROM tenants t WHERE t.id = cv.tenant_id) = 'manual'))`;
+
 // A first message from someone with no open deal becomes a new lead (source: whatsapp), within the plan limit.
 // With automatic distribution on, the lead (and its conversation) goes straight to the next available person.
-async function ensureLead(q, tenantId, contact, convId) {
+// Not when the company opens deals by hand, and never for a number marked "not a customer".
+async function ensureLead(q, tenantId, contact, convId, mode) {
+  if (mode !== 'auto' || contact.wa_ignored) return;
   const open = await q(`SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = $1 AND s.kind = 'open' LIMIT 1`, [contact.id]);
   if (open.rowCount) return;
   const plan = (await q('SELECT p.max_leads FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id')).rows[0];
@@ -130,6 +140,7 @@ export async function processWebhook(payload) {
       const names = Object.fromEntries((value.contacts || []).map((c) => [c.wa_id, c.profile?.name]));
 
       await withTenant(conn.tenant_id, async (q) => {
+        const mode = (await q('SELECT wa_lead_mode FROM tenants')).rows[0]?.wa_lead_mode || 'auto';
         // Messages from customers.
         for (const m of value.messages || []) {
           const phone = normalizePhone(`+${m.from}`);
@@ -140,12 +151,22 @@ export async function processWebhook(payload) {
           const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'in', source: 'customer', waId: m.id, type: m.type, body, status: 'received', timestamp: m.timestamp, media: mediaOf(m) });
           if (!isNew) continue;
           if (mediaOf(m)) toDownload.push([conn.tenant_id, isNew]);
-          await q(`UPDATE conversations SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, unread = unread + 1 WHERE id = $1`,
-            [convId, (body || `[${m.type}]`).slice(0, 120)]);
-          await ensureLead(q, conn.tenant_id, contact, convId);
-          const conv = (await q('SELECT assigned_to FROM conversations WHERE id = $1', [convId])).rows[0];
+          // An ignored number is stored and nothing more: no unread count, no deal, nobody notified.
+          if (contact.wa_ignored) {
+            await q('UPDATE conversations SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, live = true WHERE id = $1', [convId, (body || `[${m.type}]`).slice(0, 120)]);
+            continue;
+          }
+          const before = (await q(`UPDATE conversations cv SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, unread = cv.unread + 1, live = true
+                                    FROM conversations old WHERE cv.id = $1 AND old.id = cv.id RETURNING old.unread`, [convId, (body || `[${m.type}]`).slice(0, 120)])).rows[0];
+          await ensureLead(q, conn.tenant_id, contact, convId, mode);
+          const conv = (await q(`SELECT cv.assigned_to, NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id) AS no_deal FROM conversations cv WHERE cv.id = $1`, [convId])).rows[0];
           if (conv.assigned_to) {
             await q(`INSERT INTO notifications (tenant_id, user_id, type, title) VALUES ($1,$2,'whatsapp_message',$3)`, [conn.tenant_id, conv.assigned_to, contact.name]);
+          } else if (mode === 'manual' && conv.no_deal && before?.unread === 0) {
+            // Nobody owns this chat yet: tell everyone who can open a deal from it - once, when it turns unread, not per message.
+            await q(`INSERT INTO notifications (tenant_id, user_id, type, title)
+                     SELECT $1, u.id, 'whatsapp_message', $2 FROM users u JOIN roles r ON r.id = u.role_id
+                      WHERE u.is_active AND (r.is_system OR r.permissions ? 'leads.create')`, [conn.tenant_id, contact.name]);
           }
         }
         // Messages the business sent from the WhatsApp Business mobile app (coexistence): show them, never re-send.

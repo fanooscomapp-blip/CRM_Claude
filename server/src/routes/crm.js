@@ -7,6 +7,7 @@ import { assertLeadSlot, tenantPlan } from '../lib/limits.js';
 import { findOrCreateContact, updateContact, normalizePhone, notify } from '../lib/contacts.js';
 import { sanitizeCustom } from '../lib/custom.js';
 import { pickOwner } from '../lib/distribution.js';
+import { CONV_VISIBLE } from '../lib/whatsapp.js';
 import { ensureCustomer, LOST_REASONS } from '../lib/customers.js';
 
 const router = Router();
@@ -568,8 +569,7 @@ router.get('/pulse', async (req, res) => {
             (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM intake_items) AS intake, -- updated_at also moves when a new message joins an existing item
             (SELECT COALESCE(max(last_message_at)::text, '') || ':' || COALESCE(sum(unread), 0) FROM conversations) AS inbox,
             -- unread messages in the conversations this person can see (their own and their team's, or all for a manager)
-            (SELECT COALESCE(sum(cv.unread), 0)::int FROM conversations cv
-              WHERE $1::uuid[] IS NULL OR cv.assigned_to = ANY($1) OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = ANY($1))) AS unread,
+            (SELECT COALESCE(sum(cv.unread), 0)::int FROM conversations cv WHERE ${CONV_VISIBLE}) AS unread,
             (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM leads) AS leads,
             -- reminders waiting to pop up for this person, and quotes waiting for their approval
             (SELECT count(*) || ':' || COALESCE(max(t.remind_at)::text, '') FROM tasks t WHERE ${DUE_NOW.replace('$1', '$2')}) AS due,
