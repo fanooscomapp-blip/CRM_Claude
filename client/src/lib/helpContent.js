@@ -26,7 +26,7 @@ const ar = [
       '[[nav.inbox]]: محادثات واتساب. [[nav.review]]: ما وصل من القنوات وينتظر التحويل لصفقة. [[nav.library]]: ملفات التسويق.',
       '[[nav.team]] و[[nav.settings]]: الموظفون والصلاحيات وإعدادات الشركة. تظهر لمن يملك الصلاحية فقط.' ] },
     { id: 'lang', title: 'تغيير اللغة وكلمة المرور', keys: 'انجليزي عربي باسورد كلمة سر نسيت', body: [
-      'أسفل القائمة الجانبية: زر اللغة، وزر [[acct.changePassword]].',
+      'دائرة حسابك أعلى الشاشة بجانب الجرس: تغيير اللغة، [[acct.changePassword]]، [[nav.help]]، و[[app.logout]]. على الموبايل تجدها تحت [[nav.more]].',
       'عند تغيير كلمة المرور تخرج كل أجهزتك الأخرى تلقائياً ويبقى الجهاز الحالي.',
       'نسيت كلمة المرور؟ في شاشة الدخول اضغط [[auth.forgot]] ويصلك رابط على بريدك.' ] },
   ] },
@@ -387,7 +387,7 @@ const en = [
       '[[nav.inbox]]: WhatsApp chats. [[nav.review]]: what arrived from the channels and waits to become a deal. [[nav.library]]: marketing files.',
       '[[nav.team]] and [[nav.settings]]: people, permissions and company settings, shown to those allowed.' ] },
     { id: 'lang', title: 'Language and password', keys: 'arabic english password forgot', body: [
-      'At the bottom of the side menu: the language link, and [[acct.changePassword]].',
+      'Your account circle at the top of the screen, beside the bell: language, [[acct.changePassword]], [[nav.help]] and [[app.logout]]. On a phone they are under [[nav.more]].',
       'Changing your password signs your other devices out; the one you are on stays signed in.',
       'Forgot it? On the sign-in screen choose [[auth.forgot]] and a link is emailed to you.' ] },
   ] },

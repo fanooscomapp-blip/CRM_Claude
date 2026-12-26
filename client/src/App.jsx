@@ -4,6 +4,7 @@ import { t, getLang, setLang, roleLabel, initials } from './lib/i18n.js';
 import Icon from './lib/icons.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import NotificationsBell from './pages/NotificationsBell.jsx';
+import AccountMenu from './pages/AccountMenu.jsx';
 import LegalPage from './pages/LegalPage.jsx';
 import LandingPage from './pages/LandingPage.jsx';
 import Logo from './lib/Logo.jsx';
@@ -173,7 +174,9 @@ export default function App() {
         {branding?.logo ? <div className="side-logo own"><img src={branding.logo} alt={user.tenant.name} /></div> : <div className="side-logo"><Logo size={26} onDark /></div>}
         <div className="brand">{user.platform ? t('plat.title') : user.tenant.name}</div>
         <nav>
-          {!user.platform && groups.map(([g, keys]) => {
+          {!user.platform && groups.map(([g, all]) => {
+            const keys = all.filter((k) => k !== 'help'); // help lives in the account menu of the top bar
+            if (!keys.length) return null;
             // A folded group still shows how much is waiting inside it; the group holding the open screen never folds.
             const folded = g && closed.includes(g) && !keys.includes(tab);
             const inside = keys.reduce((n, k) => n + countOf(k), 0);
@@ -193,28 +196,21 @@ export default function App() {
             );
           })}
         </nav>
-        <div className="side-foot">
-          <div className="me">
-            <span className="avatar">{initials(user.name)}</span>
-            <span className="me-text"><strong>{user.name}</strong><small>{user.platform ? user.email : roleLabel(user.role)}</small></span>
-          </div>
-          <div className="side-links">
-            {!user.platform && <button className="link" onClick={() => setChangingPassword(true)}>{t('acct.changePassword')}</button>}
-            {langButton}
-            <button className="link" onClick={logout}>{t('app.logout')}</button>
-          </div>
-          {branding?.logo && <p className="powered" dir="ltr">Powered by TalentLink CRM</p>}
-        </div>
+        {branding?.logo && <div className="side-foot"><p className="powered" dir="ltr">Powered by TalentLink CRM</p></div>}
       </aside>
       <div className="main">
         <header className="pagebar">
           <h1>{user.platform ? t('plat.title') : t(`nav.${tab}`)}</h1>
-          {!user.platform && tab !== 'help' && HELP_FOR[helpKeyFor(tab)] && (
-            <button type="button" className="help-here" onClick={() => setHelpFor(helpKeyFor(tab))} title={t('help.forScreen')} aria-label={t('help.forScreen')}>
-              <Icon name="help" /><span>{t('help.short')}</span>
-            </button>
-          )}
-          {!user.platform && <NotificationsBell goTo={setTab} />}
+          <div className="pagebar-end">
+            {!user.platform && tab !== 'help' && HELP_FOR[helpKeyFor(tab)] && (
+              <button type="button" className="help-here" onClick={() => setHelpFor(helpKeyFor(tab))} title={t('help.forScreen')} aria-label={t('help.forScreen')}>
+                <Icon name="help" /><span>{t('help.short')}</span>
+              </button>
+            )}
+            {!user.platform && <NotificationsBell goTo={setTab} />}
+            <AccountMenu user={user} onLang={toggleLang} onLogout={logout}
+              onChangePassword={user.platform ? undefined : () => setChangingPassword(true)} onHelp={user.platform ? undefined : () => setTab('help')} />
+          </div>
         </header>
         {trialDays !== null && <p className="trial-bar">{t('sub.trial')} {trialDays} {t('sub.days')}{can('settings.manage') && <button type="button" className="link" onClick={() => { setSettingsStart('subscription'); setTab('settings'); }}>{t('subs.see')}</button>}</p>}
         <main><Suspense fallback={<div className="center muted">{t('app.loading')}</div>}>{user.platform ? <PlatformPage /> : pages[tab]}</Suspense></main>

@@ -1148,3 +1148,22 @@ button.small { min-height:34px; padding:4px 12px; font-size:13px; }
 .wa-clean-row { display:flex; align-items:flex-end; gap:12px; flex-wrap:wrap; }
 .wa-clean-row label { margin:0; min-width:150px; }
 .wa-clean-count { flex:1; min-width:140px; padding-bottom:9px; font-weight:600; }
+
+/* Top bar: screen help, notifications and the account menu sit together at its end */
+.pagebar { gap:10px; }
+.pagebar-end { display:flex; align-items:center; gap:6px; margin-inline-start:auto; }
+.pagebar-end .help-here { margin-inline-start:0; }
+.acct { position:relative; }
+.acct-button { border:0; background:none; padding:4px; border-radius:50%; display:grid; min-height:0; }
+.acct-button:hover, .acct-button[aria-expanded=true] { background:var(--brand-soft); }
+.acct-button .avatar { width:34px; height:34px; font-size:13px; background:var(--saffron); color:var(--petrol); font-weight:700; }
+.acct-panel { position:absolute; inset-inline-end:0; top:46px; width:244px; max-width:calc(100vw - 28px); background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); padding:6px; z-index:40; display:flex; flex-direction:column; gap:2px; }
+.acct-who { display:flex; flex-direction:column; line-height:1.35; padding:8px 12px 10px; border-bottom:1px solid var(--line); margin-bottom:4px; min-width:0; }
+.acct-who strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .acct-who small { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.acct-panel > button { display:flex; align-items:center; gap:10px; min-height:42px; padding:0 12px; border:0; border-radius:8px; background:none; text-align:start; font-weight:400; color:var(--ink); }
+.acct-panel > button:hover { background:var(--canvas); }
+.acct-panel > button svg { flex:none; color:var(--muted); }
+.acct-panel hr { border:0; border-top:1px solid var(--line); margin:4px 6px; }
+.acct-panel .acct-out, .acct-panel .acct-out svg { color:var(--danger); }
+[dir=rtl] .acct-out svg { transform:scaleX(-1); }
+@media print { .pagebar-end { display:none !important; } }
