@@ -2821,3 +2821,29 @@ test('chats are shared: one person opening new messages clears the alert for eve
   const other = await signup('sh2');
   assert.equal((await api('GET', `/api/conversations/${c1}/messages`, { token: other })).status, 404);
 });
+
+test('handing a deal to someone else moves its WhatsApp chat with it', async () => {
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const phoneId = `88${Date.now()}`;
+  const raw = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId }, contacts: [{ wa_id: '201600000001', profile: { name: 'Mover' } }],
+    messages: [{ id: `wamid.mv.${phoneId}`, from: '201600000001', timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: 'hi' } }] } }] }] });
+  const admin = await signup('mv1');
+  await api('PUT', '/api/whatsapp/connection', { token: admin, body: { phone_number_id: phoneId, waba_id: '121212', access_token: 'good-token-000000000000000000' } });
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const mk = async (name) => { const email = `${name.toLowerCase()}-mv-${uniq}@example.com`; const u = await api('POST', '/api/users', { token: admin, body: { name, email, password, role_id: role } }); return { id: u.body.id, token: (await login(email)).body.token }; };
+  const aya = await mk('Aya'); const bilal = await mk('Bilal');
+  await api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } });
+  const convs = async (token) => (await api('GET', '/api/conversations', { token })).body;
+  const conv = (await convs(aya.token))[0].id;
+  const lead = (await api('POST', `/api/conversations/${conv}/lead`, { token: aya.token, body: {} })).body.lead_id;
+  assert.equal((await convs(aya.token)).length, 1); assert.equal((await convs(bilal.token)).length, 0);
+
+  // The manager gives the deal to Bilal: the chat is his now, and gone from Aya's list.
+  assert.equal((await api('PATCH', `/api/leads/${lead}`, { token: admin, body: { owner_id: bilal.id } })).status, 200);
+  assert.equal((await convs(bilal.token))[0].assigned_to, bilal.id);
+  assert.equal((await convs(aya.token)).length, 0);
+  assert.equal((await api('GET', `/api/conversations/${conv}/messages`, { token: aya.token })).status, 404);
+  // Left without an owner, the chat is nobody's; the manager still sees it.
+  await api('PATCH', `/api/leads/${lead}`, { token: admin, body: { owner_id: null } });
+  assert.equal((await convs(admin))[0].assigned_to, null); assert.equal((await convs(bilal.token)).length, 0);
+});

@@ -308,6 +308,10 @@ router.patch('/leads/:id', requirePermission('leads.edit'), async (req, res) => 
       if (ownerChanged) {
         const to = body.owner_id ? (await q('SELECT name FROM users WHERE id = $1', [body.owner_id])).rows[0] : null;
         await logActivity(q, req, id, 'owner_change', `${cur.owner_name || '—'} → ${to?.name || '—'}`);
+        // The chat goes with the deal: it leaves the previous owner's list and lands with the new one
+        // (or back with nobody, when the deal is left without an owner).
+        await q(`UPDATE conversations SET assigned_to = $2 WHERE contact_id = $1 AND (assigned_to IS NOT DISTINCT FROM $3 OR assigned_to IS NULL)`,
+          [cur.contact_id, body.owner_id || null, cur.owner_id]);
         if (body.owner_id && body.owner_id !== req.user.id) {
           await notify(q, req.user.tenant_id, body.owner_id, 'lead_assigned', body.name || cur.contact_name, { leadId: id });
         }
