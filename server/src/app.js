@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
 import jwt from 'jsonwebtoken';
 import { config } from './lib/config.js';
+import { realIp } from './lib/realip.js';
 import { requireAuth, requireAuthEvenExpired, requirePlatform } from './middleware/auth.js';
 import subscriptionRoutes from './routes/subscription.js';
 import authRoutes from './routes/auth.js';
@@ -33,6 +34,7 @@ import libraryRoutes, { publicLibrary } from './routes/library.js';
 export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
+  app.use(realIp); // behind Cloudflare, the visitor's own address (limits are counted by it)
   // Attachments are fetched with the user's token and shown from blob: URLs, so those must be allowed for media only.
   app.use(helmet({
     // Meta's Embedded Signup opens a popup that reports back to this page, which "same-origin" would block.

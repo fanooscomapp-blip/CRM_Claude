@@ -2871,5 +2871,13 @@ test('request ceiling: each signed-in person has their own share, visitors share
     // the blocked visitor does not block the signed-in person, and Meta's webhooks are outside the ceiling
     assert.equal((await hit('/api/pulse', b)).status, 200);
     for (let i = 0; i < 8; i++) assert.notEqual((await hit('/api/webhooks/meta', null, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 429);
+    // Behind Cloudflare: visitors arrive from Cloudflare's addresses and are told apart by the address it passes on...
+    const via = (cf, ip) => hit('/api/public/support', null, { headers: { 'x-forwarded-for': cf, 'cf-connecting-ip': ip } });
+    for (let i = 0; i < 3; i++) assert.equal((await via('172.64.1.1', '41.33.1.1')).status, 200);
+    assert.equal((await via('172.64.1.1', '41.33.1.1')).status, 429);
+    assert.equal((await via('172.64.1.1', '41.33.1.2')).status, 200);
+    // ...but that header from anywhere else is ignored: it is no way around the ceiling
+    for (let i = 0; i < 3; i++) await via('9.9.9.9', `41.33.2.${i}`);
+    assert.equal((await via('9.9.9.9', '41.33.2.77')).status, 429);
   } finally { tight.close(); }
 });
