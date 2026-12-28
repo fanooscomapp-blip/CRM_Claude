@@ -58,13 +58,48 @@ export function messageText(m) {
   }
 }
 
-// Find the contact by phone inside a tenant, or create it. `q` must be tenant-scoped.
-async function contactForPhone(q, tenantId, phone, name) {
-  const found = (await q('SELECT id, name, wa_ignored FROM contacts WHERE phone = $1', [phone])).rows[0];
-  if (found) return { ...found, created: false };
-  const row = (await q('INSERT INTO contacts (tenant_id, name, phone) VALUES ($1,$2,$3) RETURNING id, name, wa_ignored',
-    [tenantId, (name || '').trim().slice(0, 160) || phone, phone])).rows[0];
+// Who a WhatsApp message is from or to. A person is known by a phone number, by Meta's business-scoped
+// user ID (when they took a username and keep their number to themselves), or by both.
+const BSUID = /^[A-Z]{2}\.[A-Za-z0-9.]{1,140}$/;
+export function waIdentity({ phone, userId, username, name }) {
+  const p = phone ? normalizePhone(`+${String(phone).replace(/^\+/, '')}`) : null;
+  const u = typeof userId === 'string' && BSUID.test(userId) ? userId : null;
+  const handle = typeof username === 'string' ? username.replace(/^@/, '').trim().slice(0, 60) : '';
+  return { phone: p, userId: u, username: handle || null, name: (name || '').trim().slice(0, 160) || null };
+}
+
+// Find the contact inside a tenant, or create it. `q` must be tenant-scoped. The WhatsApp ID is the steadier
+// key, so it is tried first; a contact known only by phone gains its ID (and the other way round) the first
+// time a message carries both, so one person stays one contact.
+async function contactFor(q, tenantId, who) {
+  const { phone, userId, username, name } = who;
+  if (!phone && !userId) return null;
+  const cols = 'id, name, phone, wa_user_id, wa_username, wa_ignored';
+  const byId = userId ? (await q(`SELECT ${cols} FROM contacts WHERE wa_user_id = $1`, [userId])).rows[0] : null;
+  const byPhone = phone ? (await q(`SELECT ${cols} FROM contacts WHERE phone = $1`, [phone])).rows[0] : null;
+  const found = byId || byPhone;
+  if (found) {
+    const set = {};
+    if (userId && !found.wa_user_id && !byId) set.wa_user_id = userId;         // known by phone, now also by ID
+    if (phone && !found.phone && !byPhone) set.phone = phone;                    // the number became visible
+    if (username && found.wa_username !== username) set.wa_username = username;
+    // a placeholder name (the "@handle" or number we had to use) gives way to a real one
+    if (name && (found.name === found.phone || found.name === `@${found.wa_username}` || found.name === 'WhatsApp')) set.name = name;
+    const keys = Object.keys(set);
+    if (keys.length) await q(`UPDATE contacts SET ${keys.map((k, i) => `${k} = $${i + 2}`).join(', ')} WHERE id = $1`, [found.id, ...keys.map((k) => set[k])]);
+    return { ...found, ...set, created: false };
+  }
+  const row = (await q(`INSERT INTO contacts (tenant_id, name, phone, wa_user_id, wa_username) VALUES ($1,$2,$3,$4,$5) RETURNING ${cols}`,
+    [tenantId, name || (username ? `@${username}` : phone) || 'WhatsApp', phone, userId, username])).rows[0];
   return { ...row, created: true };
+}
+const contactForPhone = (q, tenantId, phone, name) => contactFor(q, tenantId, waIdentity({ phone, name }));
+
+// How to address a message to a contact: the phone when we have it, otherwise the WhatsApp ID.
+export function waRecipient(contact) {
+  if (contact.phone) return { to: contact.phone.replace(/^\+/, '') };
+  if (contact.wa_user_id) return { recipient: contact.wa_user_id };
+  return null;
 }
 
 async function conversationFor(q, tenantId, connectionId, contactId) {
@@ -137,15 +172,34 @@ export async function processWebhook(payload) {
       if (!phoneNumberId) continue;
       const conn = (await systemQuery('SELECT id, tenant_id FROM whatsapp_connections WHERE phone_number_id = $1', [String(phoneNumberId)])).rows[0];
       if (!conn) { console.warn(`meta webhook: phone_number_id ${phoneNumberId} is not connected to any company`); continue; }
-      const names = Object.fromEntries((value.contacts || []).map((c) => [c.wa_id, c.profile?.name]));
+      // The people in this delivery, findable by phone or by WhatsApp ID (either may be missing).
+      const people = new Map();
+      for (const c of value.contacts || []) {
+        const info = { phone: c.wa_id, userId: c.user_id, username: c.profile?.username, name: c.profile?.name };
+        if (c.wa_id) people.set(String(c.wa_id), info);
+        if (c.user_id) people.set(String(c.user_id), info);
+      }
+      const who = (phone, userId) => {
+        const known = people.get(String(phone || '')) || people.get(String(userId || '')) || {};
+        return waIdentity({ phone: phone || known.phone, userId: userId || known.userId, username: known.username, name: known.name });
+      };
 
       await withTenant(conn.tenant_id, async (q) => {
         const mode = (await q('SELECT wa_lead_mode FROM tenants')).rows[0]?.wa_lead_mode || 'auto';
         // Messages from customers.
         for (const m of value.messages || []) {
-          const phone = normalizePhone(`+${m.from}`);
-          if (!phone || m.type === 'reaction') continue;
-          const contact = await contactForPhone(q, conn.tenant_id, phone, names[m.from]);
+          // The person got a new WhatsApp ID (they changed their number): keep them the same contact.
+          if (m.type === 'system' && m.system?.type === 'user_changed_user_id') {
+            const next = waIdentity({ userId: m.system.user_id }).userId;
+            const prev = waIdentity({ userId: m.from_user_id }).userId || waIdentity({ userId: (String(m.system.body || '').match(/from (\S+) to /) || [])[1] }).userId;
+            if (next && prev && next !== prev) {
+              await q(`UPDATE contacts SET wa_user_id = $2 WHERE wa_user_id = $1 AND NOT EXISTS (SELECT 1 FROM contacts WHERE wa_user_id = $2)`, [prev, next]);
+            }
+            continue;
+          }
+          if (m.type === 'reaction') continue;
+          const contact = await contactFor(q, conn.tenant_id, who(m.from, m.from_user_id));
+          if (!contact) continue;
           const convId = await conversationFor(q, conn.tenant_id, conn.id, contact.id);
           const body = messageText(m);
           const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'in', source: 'customer', waId: m.id, type: m.type, body, status: 'received', timestamp: m.timestamp, media: mediaOf(m) });
@@ -171,9 +225,8 @@ export async function processWebhook(payload) {
         }
         // Messages the business sent from the WhatsApp Business mobile app (coexistence): show them, never re-send.
         for (const m of value.message_echoes || []) {
-          const phone = normalizePhone(`+${m.to}`);
-          if (!phone) continue;
-          const contact = await contactForPhone(q, conn.tenant_id, phone, null);
+          const contact = await contactFor(q, conn.tenant_id, who(m.to, m.to_user_id));
+          if (!contact) continue;
           const convId = await conversationFor(q, conn.tenant_id, conn.id, contact.id);
           const body = messageText(m);
           const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'out', source: 'app', waId: m.id, type: m.type, body, status: 'sent', timestamp: m.timestamp, media: mediaOf(m) });
@@ -200,13 +253,14 @@ export async function processWebhook(payload) {
             continue;
           }
           for (const th of h.threads || []) {
-            const customer = String(th.context?.wa_id || th.id || '').replace(/^\+/, '');
-            const phone = normalizePhone(`+${customer}`);
-            if (!phone) continue;
-            const contact = await contactForPhone(q, conn.tenant_id, phone, null);
+            const threadId = String(th.id || '');
+            const customer = String(th.context?.wa_id || (BSUID.test(threadId) ? '' : threadId)).replace(/^\+/, '');
+            const customerId = th.context?.user_id || (BSUID.test(threadId) ? threadId : null);
+            const contact = await contactFor(q, conn.tenant_id, waIdentity({ phone: customer, userId: customerId, username: th.context?.username }));
+            if (!contact) continue;
             const convId = await conversationFor(q, conn.tenant_id, conn.id, contact.id);
             for (const m of th.messages || []) {
-              const inbound = String(m.from || '').replace(/^\+/, '') === customer;
+              const inbound = (customer && String(m.from || '').replace(/^\+/, '') === customer) || (customerId && m.from_user_id === customerId);
               await storeMessage(q, conn.tenant_id, convId, { direction: inbound ? 'in' : 'out', source: inbound ? 'customer' : 'app', waId: m.id,
                 type: m.type === 'media_placeholder' ? 'media' : m.type, body: messageText(m), status: m.history_context?.status || (inbound ? 'received' : 'sent'), timestamp: m.timestamp });
             }

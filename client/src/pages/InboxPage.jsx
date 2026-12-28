@@ -76,7 +76,7 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
       {!embedded && (
       <header className="thread-head">
         <span className="avatar">{initials(conv.contact_name)}</span>
-        <div className="thread-who"><strong>{conv.contact_name}</strong><small className="muted num" dir="ltr">{conv.phone}</small></div>
+        <div className="thread-who"><strong>{conv.contact_name}</strong><small className="muted num" dir="ltr">{conv.phone || (conv.wa_username ? `@${conv.wa_username}` : t('wa.hiddenNumber'))}</small></div>
         {data?.deals.map((d) => <span key={d.id} className={`badge stage-${d.stage_kind}`}>{d.title} · {d.stage_name}</span>)}
         <div className="spacer" />
         {data?.can_open_deal && can('leads.create') && <button type="button" className="primary small" onClick={() => setOpening(true)}>{t('wa.openDeal')}</button>}
@@ -190,7 +190,7 @@ function OpenDealModal({ conv, can, users, onClose, onDone }) {
       <form className="card modal small" onSubmit={save}>
         <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{t('wa.openDealTitle')}</h2>
-        <p className="muted"><strong>{conv.contact_name}</strong> · <span className="num" dir="ltr">{conv.phone}</span></p>
+        <p className="muted"><strong>{conv.contact_name}</strong> · <span className="num" dir="ltr">{conv.phone || (conv.wa_username ? `@${conv.wa_username}` : t('wa.hiddenNumber'))}</span></p>
         <label>{t('wa.dealName')}<input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} maxLength={160} autoFocus /></label>
         {pipelines.length > 1 && (
           <label>{t('rv.pipeline')}

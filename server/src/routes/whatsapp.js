@@ -4,7 +4,7 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { systemQuery } from '../db/index.js';
 import { requirePermission } from '../middleware/auth.js';
 import { encrypt, decrypt } from '../lib/crypto.js';
-import { graph, conversationFor, getMeta, CONV_VISIBLE } from '../lib/whatsapp.js';
+import { graph, conversationFor, getMeta, CONV_VISIBLE, waRecipient } from '../lib/whatsapp.js';
 import crypto from 'node:crypto';
 import { tenantPlan, assertLeadSlot } from '../lib/limits.js';
 import { insertLead } from './crm.js';
@@ -266,10 +266,10 @@ router.get('/conversations', async (req, res) => {
   const view = z.enum(['all', 'nodeal', 'ignored']).default('all').parse(req.query.view);
   const { rows } = await req.db((q) => q(
     `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.last_message_at, cv.last_inbound_at, cv.last_preview, cv.unread, cv.ai_rating,
-            c.name AS contact_name, c.phone, c.wa_ignored AS ignored, cv.live, u.name AS assignee_name,
+            c.name AS contact_name, c.phone, c.wa_username, c.wa_ignored AS ignored, cv.live, u.name AS assignee_name,
             EXISTS (SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind = 'open') AS has_deal
        FROM conversations cv JOIN contacts c ON c.id = cv.contact_id LEFT JOIN users u ON u.id = cv.assigned_to
-      WHERE ${VISIBLE} AND ($2::text IS NULL OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%')
+      WHERE ${VISIBLE} AND ($2::text IS NULL OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%' OR c.wa_username ILIKE '%' || ltrim($2, '@') || '%')
         AND c.wa_ignored = ($3 = 'ignored')
         AND ($3 <> 'nodeal' OR (cv.live AND NOT EXISTS (SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind = 'open')))
       ORDER BY cv.last_message_at DESC NULLS LAST LIMIT 300`, [scope(req), search || null, view]));
@@ -283,7 +283,7 @@ router.get('/conversations/by-contact/:contactId', async (req, res) => {
   const out = await req.db(async (q) => ({
     connected: Boolean(await connection(q)),
     conversation: (await q(
-      `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.unread, cv.last_message_at, c.name AS contact_name, c.phone
+      `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.unread, cv.last_message_at, c.name AS contact_name, c.phone, c.wa_username
          FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
         WHERE cv.contact_id = $2 AND ${VISIBLE} ORDER BY cv.last_message_at DESC NULLS LAST LIMIT 1`, [scope(req), contactId])).rows[0] || null,
   }));
@@ -304,7 +304,7 @@ router.post('/conversations', async (req, res) => {
 
 const visibleConversation = async (q, req, id) => {
   const row = (await q(
-    `SELECT cv.id, cv.last_inbound_at, cv.contact_id, cv.assigned_to, cv.ai_rating, cv.ai_summary, cv.ai_next_step, cv.ai_evaluated_at, c.phone, c.name AS contact_name, c.wa_ignored FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
+    `SELECT cv.id, cv.last_inbound_at, cv.contact_id, cv.assigned_to, cv.ai_rating, cv.ai_summary, cv.ai_next_step, cv.ai_evaluated_at, c.phone, c.wa_user_id, c.wa_username, c.name AS contact_name, c.wa_ignored FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
       WHERE cv.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
   if (!row) throw notFound();
   return row;
@@ -455,14 +455,14 @@ router.post('/conversations/:id/messages', requirePermission('leads.edit'), asyn
   }).refine((v) => Boolean(v.text) !== Boolean(v.template), 'Send either text or a template').parse(req.body);
 
   const { conn, cv } = await req.db(async (q) => ({ conn: await requireConnection(q), cv: await visibleConversation(q, req, id) }));
-  if (!cv.phone) throw new HttpError(400, 'This contact has no phone number');
+  const address = waRecipient(cv); // the phone, or the WhatsApp ID of someone who keeps their number hidden
+  if (!address) throw new HttpError(400, 'This contact has no phone number');
   const windowOpen = Boolean(cv.last_inbound_at) && Date.now() - new Date(cv.last_inbound_at).getTime() < 24 * 3600e3;
   if (b.text && !windowOpen) throw new HttpError(400, 'Outside the 24-hour window: send a template');
 
-  const to = cv.phone.replace(/^\+/, '');
   const payload = b.text
-    ? { messaging_product: 'whatsapp', to, type: 'text', text: { body: b.text } }
-    : { messaging_product: 'whatsapp', to, type: 'template', template: {
+    ? { messaging_product: 'whatsapp', ...address, type: 'text', text: { body: b.text } }
+    : { messaging_product: 'whatsapp', ...address, type: 'template', template: {
       name: b.template.name, language: { code: b.template.language },
       ...(b.template.params.length ? { components: [{ type: 'body', parameters: b.template.params.map((p) => ({ type: 'text', text: p })) }] } : {}) } };
   const out = await graph(`${conn.phone_number_id}/messages`, { token: conn.token, method: 'POST', body: payload });

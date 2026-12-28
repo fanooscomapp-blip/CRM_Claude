@@ -2702,3 +2702,79 @@ test('sign-up asks for a mobile number and the platform sees it; the public page
   assert.equal((await api('PUT', '/api/platform/settings/support', { token, body: { whatsapp: '', pixel: '999999999999' } })).status, 403);
   await api('PUT', '/api/platform/settings/support', { token: platformToken, body: { whatsapp: before.whatsapp, pixel: '' } });
 });
+
+test('whatsapp usernames: a person whose number is hidden still reaches the chat screen, can be answered, and stays one contact', async () => {
+  const { systemQuery } = await import('../src/db/index.js');
+  const { waIdentity, waRecipient } = await import('../src/lib/whatsapp.js');
+  assert.deepEqual(waIdentity({ phone: '201001112223', userId: 'EG.13491208655302741918', username: '@sara.a', name: ' Sara ' }),
+    { phone: '+201001112223', userId: 'EG.13491208655302741918', username: 'sara.a', name: 'Sara' });
+  assert.equal(waIdentity({ userId: 'not an id; drop table' }).userId, null);
+  assert.deepEqual(waRecipient({ phone: '+201001112223', wa_user_id: 'EG.1' }), { to: '201001112223' });
+  assert.deepEqual(waRecipient({ phone: null, wa_user_id: 'EG.13491208655302741918' }), { recipient: 'EG.13491208655302741918' });
+  assert.equal(waRecipient({ phone: null, wa_user_id: null }), null);
+
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const phoneId = `66${Date.now()}`;
+  let n = 0;
+  const hook = (value) => { const raw = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId }, ...value } }] }] });
+    return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  const msg = (extra, text = 'hi') => ({ id: `wamid.u.${phoneId}.${++n}`, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text }, ...extra });
+  const admin = await signup('un1');
+  const tenantId = await tenantIdOf('un1');
+  await api('PUT', '/api/whatsapp/connection', { token: admin, body: { phone_number_id: phoneId, waba_id: '888888', access_token: 'good-token-000000000000000000' } });
+  const convs = async (q) => (await api('GET', `/api/conversations${q ? `?q=${encodeURIComponent(q)}` : ''}`, { token: admin })).body;
+  const contactsOf = async () => (await systemQuery('SELECT name, phone, wa_user_id, wa_username FROM contacts WHERE tenant_id = $1 ORDER BY created_at', [tenantId])).rows;
+  const ID = 'EG.13491208655302741918';
+
+  // Exactly what Meta sends for someone with a username and a hidden number: no wa_id, no "from".
+  assert.equal((await hook({ contacts: [{ profile: { name: 'Sara Adel', username: 'sara.adel' }, user_id: ID }], messages: [msg({ from_user_id: ID }, 'do you have a demo?')] })).status, 200);
+  let list = await convs();
+  assert.equal(list.length, 1, 'the chat is there');
+  assert.equal(list[0].contact_name, 'Sara Adel'); assert.equal(list[0].phone, null); assert.equal(list[0].wa_username, 'sara.adel'); assert.equal(list[0].unread, 1);
+  assert.equal((await convs('@sara')).length, 1, 'found by username');
+  assert.deepEqual(await contactsOf(), [{ name: 'Sara Adel', phone: null, wa_user_id: ID, wa_username: 'sara.adel' }]);
+
+  // A second message lands in the same chat, not a new contact.
+  await hook({ contacts: [{ profile: { name: 'Sara Adel', username: 'sara.adel' }, user_id: ID }], messages: [msg({ from_user_id: ID }, 'for a clinic')] });
+  assert.equal((await contactsOf()).length, 1); assert.equal((await convs())[0].unread, 2);
+
+  // Answering goes to the WhatsApp ID ("recipient"), since there is no number to send to.
+  const r = await api('POST', `/api/conversations/${list[0].id}/messages`, { token: admin, body: { text: 'Yes, when suits you?' } });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  const sentBody = graphCalls.at(-1).body; const outId = `wamid.out.${graphCalls.length}`;
+  assert.equal(sentBody.recipient, ID); assert.equal('to' in sentBody, false); assert.equal(sentBody.text.body, 'Yes, when suits you?');
+  // the delivery receipt for it carries no phone either
+  await hook({ statuses: [{ id: outId, status: 'delivered', recipient_user_id: ID, timestamp: '1' }] });
+  assert.equal((await api('GET', `/api/conversations/${list[0].id}/messages`, { token: admin })).body.messages.at(-1).status, 'delivered');
+
+  // Later the number becomes visible (they wrote within 30 days): same contact, now with its phone.
+  await hook({ contacts: [{ profile: { name: 'Sara Adel', username: 'sara.adel' }, wa_id: '201007778889', user_id: ID }], messages: [msg({ from: '201007778889', from_user_id: ID }, 'my number is visible now')] });
+  assert.deepEqual(await contactsOf(), [{ name: 'Sara Adel', phone: '+201007778889', wa_user_id: ID, wa_username: 'sara.adel' }]);
+  assert.equal((await convs()).length, 1);
+
+  // The usual case - phone and ID together - and a contact first known by phone only gains its ID.
+  await hook({ contacts: [{ profile: { name: 'Omar' }, wa_id: '201005550001' }], messages: [msg({ from: '201005550001' })] });
+  await hook({ contacts: [{ profile: { name: 'Omar' }, wa_id: '201005550001', user_id: 'EG.777' }], messages: [msg({ from: '201005550001', from_user_id: 'EG.777' })] });
+  let all = await contactsOf();
+  assert.equal(all.length, 2); assert.deepEqual(all[1], { name: 'Omar', phone: '+201005550001', wa_user_id: 'EG.777', wa_username: null });
+
+  // No name and no number: the handle stands in as the name; a later real name replaces it.
+  await hook({ contacts: [{ profile: { username: 'quiet_one' }, user_id: 'SA.555' }], messages: [msg({ from_user_id: 'SA.555' })] });
+  assert.equal((await contactsOf())[2].name, '@quiet_one');
+  await hook({ contacts: [{ profile: { name: 'Khalid', username: 'quiet_one' }, user_id: 'SA.555' }], messages: [msg({ from_user_id: 'SA.555' })] });
+  assert.equal((await contactsOf())[2].name, 'Khalid');
+
+  // The person changes their number: Meta gives a new ID; they stay the same contact.
+  await hook({ messages: [{ id: `wamid.sys.${phoneId}`, timestamp: '1', type: 'system', from_user_id: 'SA.555', system: { type: 'user_changed_user_id', body: 'User Khalid changed from SA.555 to SA.999.', user_id: 'SA.999' } }] });
+  all = await contactsOf();
+  assert.equal(all.length, 3); assert.equal(all[2].wa_user_id, 'SA.999');
+
+  // A reply typed in the phone app to someone with a hidden number shows in the same chat.
+  await hook({ message_echoes: [msg({ to_user_id: ID, from: '201287373224' }, 'sent from the phone')] });
+  const thread = (await api('GET', `/api/conversations/${list[0].id}/messages`, { token: admin })).body.messages;
+  assert.ok(thread.some((m) => m.body === 'sent from the phone' && m.direction === 'out'));
+
+  // A delivery with neither a phone nor an ID is ignored, not stored under a made-up contact.
+  await hook({ messages: [msg({})] });
+  assert.equal((await contactsOf()).length, 3);
+});
