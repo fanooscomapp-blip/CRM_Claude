@@ -8,6 +8,7 @@ process.env.META_APP_SECRET = 'meta-secret';
 process.env.META_WEBHOOK_VERIFY_TOKEN = 'verify-me';
 process.env.SMTP_HOST = 'test';
 process.env.REGISTER_RATE_LIMIT = '100000';
+process.env.USER_RATE_LIMIT = '100000'; process.env.PUBLIC_RATE_LIMIT = '100000'; // the suite is one very busy client
 process.env.AUTH_RATE_LIMIT = '100000'; // the suite signs in far more often than a real client
 process.env.ENCRYPTION_KEY = 'ab'.repeat(32);
 process.env.PUBLIC_URL = 'https://crm.test';
@@ -2846,4 +2847,29 @@ test('handing a deal to someone else moves its WhatsApp chat with it', async () 
   // Left without an owner, the chat is nobody's; the manager still sees it.
   await api('PATCH', `/api/leads/${lead}`, { token: admin, body: { owner_id: null } });
   assert.equal((await convs(admin))[0].assigned_to, null); assert.equal((await convs(bilal.token)).length, 0);
+});
+
+test('request ceiling: each signed-in person has their own share, visitors share one by address, Meta is never limited', async () => {
+  const a = await signup('rl1'); const b = await signup('rl2');
+  const keep = [process.env.USER_RATE_LIMIT, process.env.PUBLIC_RATE_LIMIT];
+  process.env.USER_RATE_LIMIT = '5'; process.env.PUBLIC_RATE_LIMIT = '3';
+  const tight = createApp().listen(0);
+  [process.env.USER_RATE_LIMIT, process.env.PUBLIC_RATE_LIMIT] = keep;
+  const at = `http://127.0.0.1:${tight.address().port}`;
+  const hit = (path, token, opts = {}) => fetch(at + path, { ...opts, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(opts.headers || {}) } });
+  try {
+    for (let i = 0; i < 5; i++) assert.equal((await hit('/api/pulse', a)).status, 200);
+    const over = await hit('/api/pulse', a);
+    assert.equal(over.status, 429);
+    assert.equal((await over.json()).error, 'Too many requests. Try again in a minute.');
+    // someone else on the same address is not affected
+    assert.equal((await hit('/api/pulse', b)).status, 200);
+    // a made-up token is not a way around it: it is counted as a visitor, by address
+    for (let i = 0; i < 3; i++) assert.equal((await hit('/api/public/support', `fake.${i}.token`)).status, 200);
+    assert.equal((await hit('/api/public/support', 'fake.9.token')).status, 429);
+    assert.equal((await hit('/api/public/support')).status, 429);
+    // the blocked visitor does not block the signed-in person, and Meta's webhooks are outside the ceiling
+    assert.equal((await hit('/api/pulse', b)).status, 200);
+    for (let i = 0; i < 8; i++) assert.notEqual((await hit('/api/webhooks/meta', null, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 429);
+  } finally { tight.close(); }
 });

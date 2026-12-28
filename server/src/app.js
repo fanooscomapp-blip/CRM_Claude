@@ -8,6 +8,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { ZodError } from 'zod';
+import jwt from 'jsonwebtoken';
 import { config } from './lib/config.js';
 import { requireAuth, requireAuthEvenExpired, requirePlatform } from './middleware/auth.js';
 import subscriptionRoutes from './routes/subscription.js';
@@ -53,6 +54,27 @@ export function createApp() {
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use('/api', companyLog); // notes sign-ups of integrations, new users and payment steps in each company's log
   app.use('/api/webhooks', webhookRoutes);
+  // One ceiling for everything else under /api, so a script cannot slow the site down for everyone. A signed-in person is
+  // counted by their own account (people who share an office address do not eat into each other's share); anyone else
+  // by address, and tighter. Meta's webhooks sit above this line and are never limited; /api/v1 has a limit of its own.
+  const who = (req) => {
+    if (req.rlKey !== undefined) return req.rlKey;
+    const h = req.headers.authorization || '';
+    let sub = null;
+    if (h.startsWith('Bearer ')) { try { sub = jwt.verify(h.slice(7), config.jwtSecret).sub || null; } catch { /* not ours: counted by address */ } }
+    req.rlKey = sub;
+    return sub;
+  };
+  const perUser = Number(process.env.USER_RATE_LIMIT || 300);
+  const perVisitor = Number(process.env.PUBLIC_RATE_LIMIT || 60);
+  app.use('/api', rateLimit({
+    windowMs: 60 * 1000, standardHeaders: true, legacyHeaders: false,
+    limit: (req) => (who(req) ? perUser : perVisitor),
+    keyGenerator: (req) => (who(req) ? `u:${who(req)}` : `ip:${req.ip}`),
+    skip: (req) => req.path.startsWith('/v1/') || req.path === '/v1',
+    validate: { keyGeneratorIpFallback: false },
+    message: { error: 'Too many requests. Try again in a minute.' },
+  }));
   // Creating companies and asking for confirmation emails are the two things a script would hammer: a few per hour per address.
   const hourly = (limit) => rateLimit({ windowMs: 60 * 60 * 1000, limit, standardHeaders: true, legacyHeaders: false, message: { error: 'Too many attempts. Try again later.' } });
   app.use('/api/auth/register', hourly(Number(process.env.REGISTER_RATE_LIMIT || 5)));
