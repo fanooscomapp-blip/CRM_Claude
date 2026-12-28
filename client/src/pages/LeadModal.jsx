@@ -98,19 +98,20 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
   // closes it - unless something typed in the form is not saved yet: then it stays and says so.
   const first = useRef(JSON.stringify([form, custom]));
   const dirty = editable && JSON.stringify([form, custom]) !== first.current;
+  const root = useRef(null);
   const [unsaved, setUnsaved] = useState(false);
   const inner = sendingMat || quoteEditing || taskEditing; // a window opened from the card takes Esc and clicks first
   const leave = () => { if (dirty) setUnsaved(true); else onClose(); };
   useEffect(() => {
     if (isNew) return undefined;
-    const esc = (e) => { if (e.key === 'Escape' && !inner && !document.querySelector('.overlay .overlay, .overlay ~ .overlay')) leave(); };
+    const esc = (e) => { if (e.key === 'Escape' && !inner && root.current && !root.current.querySelector('.overlay')) leave(); }; // only the window on top answers Esc
     document.addEventListener('keydown', esc);
     return () => document.removeEventListener('keydown', esc);
   });
   const stageNow = stages.find((s) => s.id === lead.stage_id);
 
   return (
-    <div className={isNew ? 'overlay' : 'overlay drawer-back'} onMouseDown={(e) => { if (!isNew && e.target === e.currentTarget) leave(); }}>
+    <div className={isNew ? 'overlay' : 'overlay drawer-back'} ref={root} onMouseDown={(e) => { if (!isNew && e.target === e.currentTarget) leave(); }}>
       <div className={`card modal ${isNew ? '' : 'large lead-drawer'}`} onClick={(e) => e.stopPropagation()}>
         <button type="button" className={isNew ? 'modal-x' : 'modal-x phone-only'} onClick={onClose} aria-label={t('common.close')}>✕</button>
         {!isNew && (

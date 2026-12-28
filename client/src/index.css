@@ -1207,6 +1207,13 @@ textarea.item-text { display:block; width:100%; min-height:44px; resize:none; ov
   .lead-drawer .lead-chat .window-note { padding:5px 10px; font-size:12.5px; line-height:1.5; }
   .lead-drawer .lead-chat .composer.template > p.muted { margin:0; font-size:12.5px; } .lead-drawer .lead-chat .composer.template > .link { align-self:flex-start; font-size:12.5px; }
 }
+@media (min-width:861px) {
+  /* a customer's account has more on its data side (people, legal details), so that side is wider */
+  .modal.cust-drawer { width:max(64vw, min(980px, 100vw)); }
+  .cust-drawer .lead-layout { grid-template-columns:minmax(340px, 42%) minmax(0, 1fr); }
+  .cust-drawer .cust-sub .badge { display:none; } .cust-drawer .cust-sub { margin:0 0 10px; }
+  .cust-drawer .lead-side > .timeline { flex:1 1 auto; min-height:200px; max-height:none; }
+}
 @keyframes drawer-in { from { transform:translateX(var(--drawer-from, 28px)); opacity:.6; } }
 @media (prefers-reduced-motion:reduce) { .modal.lead-drawer { animation:none; } }
 

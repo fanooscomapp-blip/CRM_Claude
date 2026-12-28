@@ -72,7 +72,8 @@ export function CustomerModal({ id, pipelines, users, user, can, openChat, onClo
   const [picking, setPicking] = useState(false); // choosing which person the new deal is for
   const [side, setSide] = useState('contracts');
   const [error, setError] = useState('');
-  const load = useCallback(() => api(`/customers/${id}`).then((c) => { setCu(c); setNotes(c.notes || ''); setOwnerId(c.owner_id || ''); setBase({ name: c.name || '', website: c.website || '', address: c.legal_address || c.address || '' }); setLegal({ cr_number: c.cr_number || '', tax_number: c.tax_number || '', signatory: c.signatory || '', liaison_name: c.liaison_name || '', liaison_phone: c.liaison_phone || '', liaison_email: c.liaison_email || '' }); }).catch((e) => setError(e.message)), [id]);
+  const [fresh, setFresh] = useState(0); // counts loads: what the form held right after the last one is what counts as saved
+  const load = useCallback(() => api(`/customers/${id}`).then((c) => { setCu(c); setNotes(c.notes || ''); setOwnerId(c.owner_id || ''); setBase({ name: c.name || '', website: c.website || '', address: c.legal_address || c.address || '' }); setLegal({ cr_number: c.cr_number || '', tax_number: c.tax_number || '', signatory: c.signatory || '', liaison_name: c.liaison_name || '', liaison_phone: c.liaison_phone || '', liaison_email: c.liaison_email || '' }); setFresh((n) => n + 1); }).catch((e) => setError(e.message)), [id]);
   useEffect(() => { load(); }, [load]);
 
   const save = async (e) => {
@@ -101,17 +102,37 @@ export function CustomerModal({ id, pipelines, users, user, can, openChat, onClo
   const pickLiaison = (pid) => { const p = cu.contacts.find((x) => x.id === pid); if (p) setLegal({ ...legal, liaison_name: p.name || '', liaison_phone: p.phone || '', liaison_email: p.email || '' }); };
   const newDeal = (who) => { setPicking(false); setDealEditing({ contact_id: who.id, name: who.name }); };
 
+  // The account opens as a panel from the side, like a deal. A click outside it or Esc closes it - unless something
+  // typed in the form is not saved yet: then it stays and says so.
+  const root = useRef(null);
+  const saved = useRef({ at: -1, text: '' });
+  const now = JSON.stringify([notes, legal, ownerId, base]);
+  if (saved.current.at !== fresh) saved.current = { at: fresh, text: now };
+  const dirty = can('leads.edit') && (now !== saved.current.text || Boolean(person));
+  const [unsaved, setUnsaved] = useState(false);
+  const leave = () => { if (dirty) setUnsaved(true); else onClose(); };
+  useEffect(() => {
+    const esc = (e) => { if (e.key === 'Escape' && root.current && !root.current.querySelector('.overlay')) leave(); };
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  });
+
   if (!cu) return <div className="overlay"><div className="card modal small">{error ? <div className="error">{error}</div> : <p className="muted">{t('app.loading')}</p>}<div className="actions"><button type="button" onClick={onClose}>{t('common.close')}</button></div></div></div>;
   const of = (kind) => cu.deals.filter((d) => d.stage_kind === kind);
   const sum = (list) => list.reduce((n, d) => n + Number(d.value), 0);
   const editable = can('leads.edit');
   return (
-    <div className="overlay">
-      <div className="card modal large" onClick={(e) => e.stopPropagation()}>
-        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
+    <div className="overlay drawer-back" ref={root} onMouseDown={(e) => { if (e.target === e.currentTarget) leave(); }}>
+      <div className="card modal large lead-drawer cust-drawer" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="modal-x phone-only" onClick={onClose} aria-label={t('common.close')}>✕</button>
+        <header className="drawer-head">
+          <h2>{cu.name}</h2>
+          <span className={`badge cust-${cu.kind}`}>{t(`cust.kind.${cu.kind}`)}</span>
+          <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
+        </header>
         <div className="lead-layout">
           <form onSubmit={save}>
-            <h2>{cu.name}</h2>
+            <h2 className="phone-only">{cu.name}</h2>
             <p className="muted cust-sub"><span className={`badge cust-${cu.kind}`}>{t(`cust.kind.${cu.kind}`)}</span> {t('cust.since')} {dateOnly(cu.created_at)}</p>
             <ul className="stat-row cust-stats">
               <li><b>{money(sum(of('won')))}</b><span>{t('cust.wonValue')}</span></li>
@@ -190,8 +211,9 @@ export function CustomerModal({ id, pipelines, users, user, can, openChat, onClo
             </fieldset>
             {error && <div className="error">{error}</div>}
             <div className="actions">
+              {unsaved && dirty && <div className="unsaved-note" role="alert">{t('lead.unsaved')}</div>}
               {editable && <button className="primary">{t('common.save')}</button>}
-              <button type="button" onClick={onClose}>{t('common.close')}</button>
+              <button type="button" className={unsaved && dirty ? 'drawer-close show' : 'drawer-close'} onClick={onClose}>{unsaved && dirty ? t('lead.discard') : t('common.close')}</button>
               <div className="spacer" />
               {can('leads.delete') && <button type="button" className="danger" onClick={remove}>{t('cust.remove')}</button>}
             </div>
