@@ -97,7 +97,8 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
       {opening && <OpenDealModal conv={conv} can={can} users={users} onClose={() => setOpening(false)} onDone={async () => { setOpening(false); await load(); onChanged(); }} />}
 
       <div className="bubbles">
-        {data?.messages.map((m) => {
+        {timeline(data).map((m) => {
+          if (m.opened_at) return <div key={m.id} className="open-sep">{t('wa.openedBy').replace('{name}', m.user_name || '—')} · <span dir="ltr">{timeOnly(m.opened_at)}</span></div>;
           const day = dayKey(m.created_at);
           const showDay = day !== lastDay; lastDay = day;
           return (
@@ -169,6 +170,18 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
 
 // Open a deal for the person in this chat: it belongs to whoever opens it (a manager may give it to someone
 // on the team) and starts in the stage they choose - the first one unless they pick another.
+// The messages with, between them, who first opened each batch of new ones and when.
+function timeline(data) {
+  if (!data) return [];
+  const opens = [...(data.opens || [])];
+  const out = [];
+  for (const m of data.messages) {
+    while (opens.length && new Date(opens[0].opened_at) < new Date(m.created_at)) out.push(opens.shift());
+    out.push(m);
+  }
+  return out.concat(opens);
+}
+
 function OpenDealModal({ conv, can, users, onClose, onDone }) {
   const [f, setF] = useState({ name: conv.contact_name || '', pipeline_id: '', stage_id: '', owner_id: '' });
   const [pipelines, setPipelines] = useState([]);

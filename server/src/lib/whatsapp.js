@@ -215,12 +215,12 @@ export async function processWebhook(payload) {
           await ensureLead(q, conn.tenant_id, contact, convId, mode);
           const conv = (await q(`SELECT cv.assigned_to, NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id) AS no_deal FROM conversations cv WHERE cv.id = $1`, [convId])).rows[0];
           if (conv.assigned_to) {
-            await q(`INSERT INTO notifications (tenant_id, user_id, type, title) VALUES ($1,$2,'whatsapp_message',$3)`, [conn.tenant_id, conv.assigned_to, contact.name]);
+            await q(`INSERT INTO notifications (tenant_id, user_id, type, title, conversation_id) VALUES ($1,$2,'whatsapp_message',$3,$4)`, [conn.tenant_id, conv.assigned_to, contact.name, convId]);
           } else if (mode === 'manual' && conv.no_deal && before?.unread === 0) {
             // Nobody owns this chat yet: tell everyone who can open a deal from it - once, when it turns unread, not per message.
-            await q(`INSERT INTO notifications (tenant_id, user_id, type, title)
-                     SELECT $1, u.id, 'whatsapp_message', $2 FROM users u JOIN roles r ON r.id = u.role_id
-                      WHERE u.is_active AND (r.is_system OR r.permissions ? 'leads.create')`, [conn.tenant_id, contact.name]);
+            await q(`INSERT INTO notifications (tenant_id, user_id, type, title, conversation_id)
+                     SELECT $1, u.id, 'whatsapp_message', $2, $3 FROM users u JOIN roles r ON r.id = u.role_id
+                      WHERE u.is_active AND (r.is_system OR r.permissions ? 'leads.create')`, [conn.tenant_id, contact.name, convId]);
           }
         }
         // Messages the business sent from the WhatsApp Business mobile app (coexistence): show them, never re-send.

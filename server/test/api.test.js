@@ -2778,3 +2778,46 @@ test('whatsapp usernames: a person whose number is hidden still reaches the chat
   await hook({ messages: [msg({})] });
   assert.equal((await contactsOf()).length, 3);
 });
+
+test('chats are shared: one person opening new messages clears the alert for everyone, and the chat records who opened first', async () => {
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const phoneId = `77${Date.now()}`;
+  let n = 0;
+  const inbound = (from, text = 'hi') => { const raw = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId },
+    contacts: [{ wa_id: from, profile: { name: `S${from.slice(-2)}` } }], messages: [{ id: `wamid.s.${phoneId}.${++n}`, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
+    return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  const admin = await signup('sh1');
+  await api('PUT', '/api/whatsapp/connection', { token: admin, body: { phone_number_id: phoneId, waba_id: '999999', access_token: 'good-token-000000000000000000' } });
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const mk = async (name) => { const email = `${name.toLowerCase()}-sh-${uniq}@example.com`; await api('POST', '/api/users', { token: admin, body: { name, email, password, role_id: role } }); return (await login(email)).body.token; };
+  const aya = await mk('Aya'); const bilal = await mk('Bilal');
+  const bell = async (token) => (await api('GET', '/api/notifications', { token })).body.unread;
+  const thread = async (token, id) => (await api('GET', `/api/conversations/${id}/messages`, { token })).body;
+
+  await inbound('201400000001'); await inbound('201400000001', 'second'); await inbound('201400000002');
+  for (const tkn of [admin, aya, bilal]) assert.equal(await bell(tkn), 2, 'one alert per chat for each person');
+  const list = (await api('GET', '/api/conversations', { token: aya })).body;
+  const c1 = list.find((c) => c.contact_name === 'S01').id; const c2 = list.find((c) => c.contact_name === 'S02').id;
+
+  // Aya opens the first chat: its alert is gone for all three; the other chat's stays.
+  let t1 = await thread(aya, c1);
+  for (const tkn of [admin, aya, bilal]) assert.equal(await bell(tkn), 1);
+  assert.equal((await api('GET', '/api/pulse', { token: bilal })).body.unread, 1);
+  // The chat says who opened the two waiting messages, and when.
+  t1 = await thread(bilal, c1);
+  assert.equal(t1.opens.length, 1, 'Bilal looking afterwards is not a second "first open"');
+  assert.equal(t1.opens[0].user_name, 'Aya'); assert.equal(t1.opens[0].unread, 2); assert.ok(t1.opens[0].opened_at);
+
+  // A new message comes in; this time Bilal is first.
+  await inbound('201400000001', 'third');
+  assert.equal(await bell(aya), 2);
+  t1 = await thread(bilal, c1);
+  assert.deepEqual(t1.opens.map((o) => [o.user_name, o.unread]), [['Aya', 2], ['Bilal', 1]]);
+  for (const tkn of [admin, aya, bilal]) assert.equal(await bell(tkn), 1);
+
+  // Other alerts a person has are untouched, and another company sees nothing of this.
+  await thread(admin, c2);
+  for (const tkn of [admin, aya, bilal]) assert.equal(await bell(tkn), 0);
+  const other = await signup('sh2');
+  assert.equal((await api('GET', `/api/conversations/${c1}/messages`, { token: other })).status, 404);
+});

@@ -318,7 +318,14 @@ router.get('/conversations/:id/messages', async (req, res) => {
       `SELECT m.id, m.direction, m.source, m.type, m.body, m.status, m.error, m.created_at, u.name AS sent_by_name,
               (m.media_id IS NOT NULL) AS has_media, m.media_mime, m.media_name
          FROM messages m LEFT JOIN users u ON u.id = m.sent_by WHERE m.conversation_id = $1 ORDER BY m.created_at DESC LIMIT 300`, [id])).rows.reverse();
-    await q('UPDATE conversations SET unread = 0 WHERE id = $1 AND unread > 0', [id]);
+    // Opening the chat settles it for the whole team: the unread count goes, everyone's alert for this chat
+    // is marked read, and whoever opened the waiting messages first is written down with the time.
+    const waiting = (await q('UPDATE conversations cv SET unread = 0 FROM conversations old WHERE cv.id = $1 AND old.id = cv.id AND old.unread > 0 RETURNING old.unread', [id])).rows[0];
+    if (waiting) await q('INSERT INTO conversation_opens (tenant_id, conversation_id, user_id, unread) VALUES ($1,$2,$3,$4)', [req.user.tenant_id, id, req.user.id, waiting.unread]);
+    await q('UPDATE notifications SET read_at = now() WHERE conversation_id = $1 AND read_at IS NULL', [id]);
+    const opens = (await q(
+      `SELECT o.id, o.opened_at, o.unread, u.name AS user_name FROM conversation_opens o LEFT JOIN users u ON u.id = o.user_id
+        WHERE o.conversation_id = $1 ORDER BY o.opened_at DESC LIMIT 100`, [id])).rows.reverse();
     const deals = (await q(
       `SELECT l.id, l.name AS title, s.name AS stage_name, s.kind AS stage_kind FROM leads l JOIN stages s ON s.id = l.stage_id
         WHERE l.contact_id = $1 AND ($2::uuid[] IS NULL OR l.owner_id = ANY($2)) ORDER BY l.updated_at DESC LIMIT 5`, [cv.contact_id, scope(req)])).rows;
@@ -328,7 +335,7 @@ router.get('/conversations/:id/messages', async (req, res) => {
     // A deal can be opened from the chat when this person has no open one - whoever owns it, seen or not.
     const hasOpen = (await q(`SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = $1 AND s.kind = 'open' LIMIT 1`, [cv.contact_id])).rowCount > 0;
     return { messages, window_open: windowOpen, window_ends_at: cv.last_inbound_at ? new Date(new Date(cv.last_inbound_at).getTime() + 24 * 3600e3) : null, deals,
-      ignored: cv.wa_ignored, can_open_deal: !hasOpen && !cv.wa_ignored,
+      ignored: cv.wa_ignored, can_open_deal: !hasOpen && !cv.wa_ignored, opens,
       ai: { on: aiCfg.allowed && aiCfg.enabled && Boolean(aiCfg.key_enc), rating: cv.ai_rating, summary: cv.ai_summary, next_step: cv.ai_next_step, evaluated_at: cv.ai_evaluated_at } };
   });
   res.json(data);
