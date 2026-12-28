@@ -88,7 +88,8 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
   const [view, setView] = useState('follow'); // which tab of the card's side is open
   const [accCounts, setAccCounts] = useState({ contracts: 0, contracts_pending: 0, files: 0 });
   const loadChat = () => (lead?.contact_id ? api(`/conversations/by-contact/${lead.contact_id}`).then((r) => { setChat(r); return r; }).catch(() => setChat({ connected: false, conversation: null })) : Promise.resolve(null));
-  useEffect(() => { if (!isNew && lead.phone) loadChat().then((r) => { if (r?.conversation && (lead.source === 'whatsapp' || r.conversation.unread > 0)) setView('chat'); }); }, [lead?.id]);
+  // also for a contact with no number: someone who writes on WhatsApp with their number hidden still has a chat
+  useEffect(() => { if (!isNew) loadChat().then((r) => { if (r?.conversation && (lead.source === 'whatsapp' || r.conversation.unread > 0)) setView('chat'); }); }, [lead?.id]);
   const startChat = () => api('/conversations', { method: 'POST', body: { contact_id: lead.contact_id } }).then(loadChat).catch((err) => setError(err.message));
 
   const toggleTask = (task) => api(`/tasks/${task.id}`, { method: 'PATCH', body: { done: !task.done_at } }).then(loadSide).catch((err) => setError(err.message));
@@ -188,7 +189,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
               <div className="seg lead-tabs side-tabs" role="tablist">
                 {[
                   ['follow', t('lead.tab.follow'), tasks.filter((x) => !x.done_at).length, tasks.some((x) => !x.done_at && new Date(x.due_at) < Date.now())],
-                  lead.phone && ['chat', t('lead.chat'), chat?.conversation?.unread || 0, (chat?.conversation?.unread || 0) > 0],
+                  (lead.phone || chat?.conversation) && ['chat', t('lead.chat'), chat?.conversation?.unread || 0, (chat?.conversation?.unread || 0) > 0],
                   ['quotes', t('lead.tab.quotes'), quotes.length, quotes.some((x) => x.approval === 'pending')],
                   ['contracts', t('da.contracts'), accCounts.contracts, accCounts.contracts_pending > 0],
                   ['files', t('cust.tab.files'), accCounts.files, false],
