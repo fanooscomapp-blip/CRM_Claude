@@ -573,7 +573,7 @@ router.get('/pulse', async (req, res) => {
             (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM intake_items) AS intake, -- updated_at also moves when a new message joins an existing item
             (SELECT COALESCE(max(last_message_at)::text, '') || ':' || COALESCE(sum(unread), 0) FROM conversations) AS inbox,
             -- unread messages in the conversations this person can see (their own and their team's, or all for a manager)
-            (SELECT COALESCE(sum(cv.unread), 0)::int FROM conversations cv WHERE ${CONV_VISIBLE}) AS unread,
+            (SELECT COALESCE(sum(cv.unread), 0)::int FROM conversations cv WHERE ${CONV_VISIBLE} AND NOT EXISTS (SELECT 1 FROM contacts ic WHERE ic.id = cv.contact_id AND ic.wa_ignored)) AS unread,
             (SELECT count(*) || ':' || COALESCE(max(updated_at)::text, '') FROM leads) AS leads,
             -- reminders waiting to pop up for this person, and quotes waiting for their approval
             (SELECT count(*) || ':' || COALESCE(max(t.remind_at)::text, '') FROM tasks t WHERE ${DUE_NOW.replace('$1', '$2')}) AS due,

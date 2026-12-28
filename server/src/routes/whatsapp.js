@@ -276,6 +276,14 @@ router.get('/conversations', async (req, res) => {
   res.json(rows);
 });
 
+// How many "not a customer" chats have written again since they were last opened: the number on that tab.
+router.get('/conversations/counts', async (req, res) => {
+  const r = (await req.db((q) => q(
+    `SELECT count(*)::int AS ignored_new FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
+      WHERE ${VISIBLE} AND c.wa_ignored AND cv.unread > 0`, [scope(req)]))).rows[0];
+  res.json(r);
+});
+
 // Open (or start) the conversation with a contact, e.g. from the contact or deal screen.
 // The WhatsApp conversation of one contact, if there is one: lets a deal card show its chat without leaving the card.
 router.get('/conversations/by-contact/:contactId', async (req, res) => {

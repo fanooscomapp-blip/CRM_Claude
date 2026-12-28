@@ -261,7 +261,11 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
 
-  const load = useCallback(() => api(`/conversations?view=${view}${search ? `&q=${encodeURIComponent(search)}` : ''}`).then(setConvs).catch((e) => setError(e.message)), [search, view]);
+  const [counts, setCounts] = useState({ ignored_new: 0 });
+  const load = useCallback(() => {
+    api('/conversations/counts').then(setCounts).catch(() => {});
+    return api(`/conversations?view=${view}${search ? `&q=${encodeURIComponent(search)}` : ''}`).then(setConvs).catch((e) => setError(e.message));
+  }, [search, view]);
   useEffect(() => { api('/whatsapp/connection').then(setStatus).catch((e) => setError(e.message)); api('/users').then(setUsers).catch(() => {}); }, []);
   useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); return () => clearTimeout(timer); }, [load, search]);
   useOnPulse('inbox', load); // the list reloads when a message arrives, not on a timer
@@ -286,7 +290,7 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
           <button onClick={() => setStarting(true)}>{t('wa.new')}</button>
         </div>
         <div className="conv-views" role="tablist" aria-label={t('nav.inbox')}>
-          {['all', 'nodeal', 'ignored'].map((v) => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{t(`wa.view.${v}`)}</button>)}
+          {['all', 'nodeal', 'ignored'].map((v) => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{t(`wa.view.${v}`)}{v === 'ignored' && counts.ignored_new > 0 && <span className="unread" title={t('wa.ignoredNew')}>{counts.ignored_new}</span>}</button>)}
         </div>
         {error && <div className="error">{error}</div>}
         {convs.length === 0 && <p className="muted pad">{view === 'all' && !search ? t('wa.empty') : t('wa.emptyView')}</p>}

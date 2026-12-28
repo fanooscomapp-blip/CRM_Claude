@@ -205,9 +205,10 @@ export async function processWebhook(payload) {
           const isNew = await storeMessage(q, conn.tenant_id, convId, { direction: 'in', source: 'customer', waId: m.id, type: m.type, body, status: 'received', timestamp: m.timestamp, media: mediaOf(m) });
           if (!isNew) continue;
           if (mediaOf(m)) toDownload.push([conn.tenant_id, isNew]);
-          // An ignored number is stored and nothing more: no unread count, no deal, nobody notified.
+          // An ignored number makes no deal and tells nobody. Its new messages are still counted on the chat itself, so the
+          // "not a customer" list shows that it wrote again - the menu's count and the bell leave it out.
           if (contact.wa_ignored) {
-            await q('UPDATE conversations SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, live = true WHERE id = $1', [convId, (body || `[${m.type}]`).slice(0, 120)]);
+            await q('UPDATE conversations SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, unread = unread + 1, live = true WHERE id = $1', [convId, (body || `[${m.type}]`).slice(0, 120)]);
             continue;
           }
           const before = (await q(`UPDATE conversations cv SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, unread = cv.unread + 1, live = true

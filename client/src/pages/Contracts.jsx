@@ -69,8 +69,8 @@ function ContractModal({ customerId, contract, deals, can, onClose, onSaved }) {
     try { await api(`/contracts/${contract.id}`, { method: 'DELETE' }); onSaved(); } catch (err) { setError(err.message); }
   };
   return (
-    <div className="overlay top">
-      <form className="card modal" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+    <div className="overlay top drawer-back">
+      <form className="card modal side-panel" onClick={(e) => e.stopPropagation()} onSubmit={save}>
         <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{isNew ? t('ctr.new') : contract.title}</h2>
         {deals.length > 0 && (

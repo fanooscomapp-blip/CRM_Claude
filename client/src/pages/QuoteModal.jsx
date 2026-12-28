@@ -105,8 +105,8 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
   };
 
   return (
-    <div className="overlay top">
-      <form className="card modal quote-modal" onClick={(e) => e.stopPropagation()} onSubmit={save}>
+    <div className="overlay top drawer-back">
+      <form className="card modal quote-modal side-panel wide-panel" onClick={(e) => e.stopPropagation()} onSubmit={save}>
         <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
         <h2>{t('q.title')} {isNew ? '' : quoteNo(q.seq, template, { ref: q.ref })} {!isNew && <span className="muted">· {q.contact_name}</span>}</h2>
         {!isNew && ap !== 'not_needed' && (

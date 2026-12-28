@@ -1195,8 +1195,8 @@ textarea.item-text { display:block; width:100%; min-height:44px; resize:none; ov
   .lead-drawer .lead-layout > form > fieldset { flex:none; }
   .lead-drawer .lead-layout > form .row { gap:8px; } .lead-drawer .lead-layout > form label { margin-bottom:10px; }
   .lead-drawer .lead-layout > form > .actions { position:sticky; bottom:0; margin:auto -18px 0; padding:10px 18px 12px; background:var(--canvas); border-top:1px solid var(--line); flex-wrap:wrap; }
-  .lead-drawer .actions .primary { flex:1 1 100%; } .lead-drawer .actions .spacer { display:none; } .lead-drawer .actions .danger { margin-inline-start:auto; }
-  .lead-drawer .actions .drawer-close { display:none; } .lead-drawer .actions .drawer-close.show { display:inline-flex; }
+  .lead-layout > form > .actions .primary { flex:1 1 100%; } .lead-layout > form > .actions .spacer { display:none; } .lead-layout > form > .actions .danger { margin-inline-start:auto; }
+  .lead-layout > form > .actions .drawer-close { display:none; } .lead-layout > form > .actions .drawer-close.show { display:inline-flex; }
   .lead-drawer .lead-side { display:flex; flex-direction:column; min-height:0; overflow:auto; padding:14px 18px 16px; border-inline-start:1px solid var(--line); }
   .lead-drawer .lead-side > * { flex:none; }
   .lead-drawer .lead-side .side-tabs { margin-inline-end:0; max-width:none; }
@@ -1209,3 +1209,22 @@ textarea.item-text { display:block; width:100%; min-height:44px; resize:none; ov
 }
 @keyframes drawer-in { from { transform:translateX(var(--drawer-from, 28px)); opacity:.6; } }
 @media (prefers-reduced-motion:reduce) { .modal.lead-drawer { animation:none; } }
+
+.conv-views button { display:inline-flex; align-items:center; gap:6px; } .conv-views .unread { min-width:18px; height:18px; font-size:11px; }
+
+/* ---- Quote and contract forms: the same panel from the side, title and buttons always in reach ---- */
+@media (min-width:861px) {
+  .modal.side-panel { width:max(50vw, min(680px, 100vw)); max-width:none; max-height:none; height:100dvh; border:0; border-radius:0; overflow:auto; padding-top:0; padding-bottom:0;
+    box-shadow:0 0 44px rgba(14,58,69,.28); animation:drawer-in .18s ease-out; --drawer-from:28px; }
+  .modal.side-panel { display:flex; flex-direction:column; } .modal.side-panel > * { flex:none; min-width:0; }
+  .modal.side-panel.wide-panel { width:max(66vw, min(1040px, 100vw)); }
+  [dir=rtl] .modal.side-panel { --drawer-from:-28px; }
+  /* opened over a deal card: no second dark layer, the card under it stays as it was */
+  .overlay .overlay.drawer-back { background:rgba(14,58,69,.12); }
+  .side-panel > .actions::before { content:''; position:absolute; inset-inline:0; top:-15px; height:14px; pointer-events:none; }
+  .side-panel > .modal-x { position:sticky; top:9px; inset:auto; inset-block-start:9px; z-index:4; display:block; width:38px; height:38px; margin:0 0 -47px auto; border:1px solid var(--line); background:var(--surface); font-size:15px; }
+  [dir=rtl] .side-panel > .modal-x { margin:0 auto -47px 0; }
+  .side-panel > h2:first-of-type { position:sticky; top:0; z-index:3; background:var(--surface); margin:0 -20px 14px; padding:15px 20px; padding-inline-end:68px; border-bottom:1px solid var(--line); font-size:19px; }
+  .side-panel > .actions { position:sticky; bottom:0; z-index:3; background:var(--surface); margin:auto -20px 0; padding:10px 20px 12px; border-top:1px solid var(--line); flex-wrap:wrap; }
+}
+@media (prefers-reduced-motion:reduce) { .modal.side-panel { animation:none; } }

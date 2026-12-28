@@ -2618,7 +2618,15 @@ test('whatsapp by hand: chats wait in the chat screen, the team opens the deals,
   const ayaBells = await bells(aya.token); const ayaUnread = await unread(aya.token);
   await inbound('201300000003', 'invoice attached');
   assert.equal(await bells(aya.token), ayaBells); assert.equal(await unread(aya.token), ayaUnread);
-  assert.equal((await api('GET', `/api/conversations/${conv3}/messages`, { token: aya.token })).body.messages.length, 2, 'its messages are still kept');
+  // ...but the "not a customer" tab shows that it wrote again, and the chat carries the number until someone opens it
+  const ignoredNew = async (token) => (await api('GET', '/api/conversations/counts', { token })).body.ignored_new;
+  assert.equal(await ignoredNew(aya.token), 1);
+  assert.equal((await convs(aya.token, 'ignored'))[0].unread, 1);
+  await inbound('201300000003', 'second reminder');
+  assert.equal(await ignoredNew(aya.token), 1, 'chats are counted, not messages'); assert.equal((await convs(aya.token, 'ignored'))[0].unread, 2);
+  assert.equal(await bells(aya.token), ayaBells); assert.equal(await unread(aya.token), ayaUnread);
+  assert.equal((await api('GET', `/api/conversations/${conv3}/messages`, { token: aya.token })).body.messages.length, 3, 'its messages are still kept');
+  assert.equal(await ignoredNew(aya.token), 0, 'opening it clears the number');
   assert.equal((await api('GET', `/api/conversations/${conv3}/messages`, { token: aya.token })).body.can_open_deal, false);
 
   // Old chats imported from the phone app are not handed to the whole team.
