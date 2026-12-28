@@ -212,7 +212,7 @@ const quoteSchema = z.object({
   tax_rate: z.coerce.number().min(0).max(100).optional(),
   notes: text(2000),
   items: z.array(z.object({
-    product_id: uuid.nullish(), description: z.string().trim().min(1).max(500),
+    product_id: uuid.nullish(), description: z.string().trim().min(1).max(2000),
     quantity: z.coerce.number().positive().max(1e9), unit_price: z.coerce.number().min(0).max(1e11),
     discount_pct: z.coerce.number().min(0).max(100).default(0), discount_amount: z.coerce.number().min(0).max(1e11).nullish(),
     billing: BILLING.default('recurring'), unit: text(40), // one-time fee or yearly subscription; the unit is free text (user, branch, month...)

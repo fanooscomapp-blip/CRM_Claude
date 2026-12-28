@@ -21,7 +21,7 @@ function ItemsTable({ q, totals, rows, T, o, lang }) {
         {rows.map((i, n) => {
           const it = q.items[i];
           return (
-            <tr key={i}>{o.cols.num && <td>{n + 1}</td>}<td>{it.description}</td>
+            <tr key={i}>{o.cols.num && <td>{n + 1}</td>}<td className="qd-item-desc">{it.description}</td>
               {o.cols.qty && <td>{num(it.quantity)}{it.unit && !/^[\d.,\s]+$/.test(it.unit) ? ` ${it.unit}` : ''}</td>}
               {o.cols.price && <td>{money2(it.unit_price)}{it.billing !== 'one_time' && per}</td>}
               {anyDisc && <td>{discOf(it)}</td>}{o.cols.total && <td>{money2(totals.lines[i])}{it.billing !== 'one_time' && per}</td>}</tr>

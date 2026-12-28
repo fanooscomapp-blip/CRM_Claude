@@ -259,7 +259,6 @@ export default function App() {
         </div>
       )}
       {!user.platform && <Reminders goTo={goTo} />}
-      {!user.platform && <SupportButton who={user.tenant?.name} />}
       <Suspense fallback={null}>{helpFor && <HelpPanel screen={helpFor} title={helpFor.startsWith('settings.') ? t(`set.tab.${helpFor.slice(9)}`) : t(`nav.${tab}`)} onClose={() => setHelpFor(null)} onAll={() => { setHelpFor(null); setTab('help'); }} />}</Suspense>
       <Suspense fallback={null}>{changingPassword && <ChangePasswordModal onClose={() => setChangingPassword(false)} />}</Suspense>
     </div>

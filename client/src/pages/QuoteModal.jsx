@@ -12,6 +12,8 @@ const STATUSES = ['draft', 'sent', 'accepted', 'rejected'];
 const num = (v) => Number(v) || 0;
 // A unit is a word; a bare number in that box is a slip and is not kept.
 const unitWord = (u) => { const v = (u || '').trim(); return v && !/^[\d.,\s]+$/.test(v) ? v : null; };
+// A description box that is as tall as its text, so a long explanation stays readable while it is typed.
+const grow = (el) => { if (el) { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; } };
 const blank = () => ({ product_id: '', description: '', quantity: 1, unit: '', unit_price: 0, discount_pct: 0, billing: 'recurring' });
 
 export default function QuoteModal({ quote, can, onClose, onSaved }) {
@@ -143,7 +145,7 @@ export default function QuoteModal({ quote, can, onClose, onSaved }) {
                           {products.map((p) => <option key={p.id} value={p.id}>{nameOf(p, q.lang)}</option>)}
                         </select>
                       )}
-                      <input value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} placeholder={t('q.item')} required aria-label={t('q.item')} />
+                      <textarea className="item-text" rows={1} maxLength={2000} value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} ref={grow} onInput={(e) => grow(e.target)} placeholder={t('q.item')} required aria-label={t('q.item')} />
                     </td>
                     <td><select value={it.billing || 'recurring'} onChange={(e) => setItem(i, { billing: e.target.value })} aria-label={t('q.billing')}><option value="recurring">{t('q.recurring')}</option><option value="one_time">{t('q.one_time')}</option></select></td>
                     <td><input type="number" min="0.01" step="0.01" dir="ltr" value={it.quantity} onChange={(e) => setItem(i, { quantity: e.target.value })} aria-label={t('q.qty')} /></td>

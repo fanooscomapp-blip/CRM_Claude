@@ -1160,9 +1160,9 @@ button.small { min-height:34px; padding:4px 12px; font-size:13px; }
 .acct-panel { position:absolute; inset-inline-end:0; top:46px; width:244px; max-width:calc(100vw - 28px); background:var(--surface); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); padding:6px; z-index:40; display:flex; flex-direction:column; gap:2px; }
 .acct-who { display:flex; flex-direction:column; line-height:1.35; padding:8px 12px 10px; border-bottom:1px solid var(--line); margin-bottom:4px; min-width:0; }
 .acct-who strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .acct-who small { color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.acct-panel > button { display:flex; align-items:center; gap:10px; min-height:42px; padding:0 12px; border:0; border-radius:8px; background:none; text-align:start; font-weight:400; color:var(--ink); }
-.acct-panel > button:hover { background:var(--canvas); }
-.acct-panel > button svg { flex:none; color:var(--muted); }
+.acct-panel > button, .acct-panel > a { display:flex; align-items:center; gap:10px; min-height:42px; padding:0 12px; border:0; border-radius:8px; background:none; text-align:start; font-weight:400; color:var(--ink); }
+.acct-panel > button:hover, .acct-panel > a:hover { background:var(--canvas); }
+.acct-panel > button svg, .acct-panel > a svg { flex:none; color:var(--muted); }
 .acct-panel hr { border:0; border-top:1px solid var(--line); margin:4px 6px; }
 .acct-panel .acct-out, .acct-panel .acct-out svg { color:var(--danger); }
 [dir=rtl] .acct-out svg { transform:scaleX(-1); }
@@ -1171,3 +1171,8 @@ button.small { min-height:34px; padding:4px 12px; font-size:13px; }
 /* Chat: who first opened a batch of new messages */
 .open-sep { align-self:center; font-size:11.5px; color:var(--muted); margin:2px 0 6px; display:flex; gap:4px; align-items:center; }
 .open-sep::before, .open-sep::after { content:""; width:22px; height:1px; background:var(--line); }
+
+.acct-panel > a { text-decoration:none; }
+/* Quote editor: an item's description grows with its text; the printed quote keeps its line breaks */
+textarea.item-text { display:block; width:100%; min-height:44px; resize:none; overflow:hidden; line-height:1.5; }
+.qd-item-desc { white-space:pre-wrap; overflow-wrap:anywhere; }
