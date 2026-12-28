@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Thread } from './InboxPage.jsx';
 import { api } from '../lib/api.js';
 import { t, dateTime, SOURCES, sourceLabel, money2 } from '../lib/i18n.js';
@@ -94,13 +94,36 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
 
   const toggleTask = (task) => api(`/tasks/${task.id}`, { method: 'PATCH', body: { done: !task.done_at } }).then(loadSide).catch((err) => setError(err.message));
 
+  // An existing deal opens as a panel from the side, the screen behind it still in view. A click outside it or Esc
+  // closes it - unless something typed in the form is not saved yet: then it stays and says so.
+  const first = useRef(JSON.stringify([form, custom]));
+  const dirty = editable && JSON.stringify([form, custom]) !== first.current;
+  const [unsaved, setUnsaved] = useState(false);
+  const inner = sendingMat || quoteEditing || taskEditing; // a window opened from the card takes Esc and clicks first
+  const leave = () => { if (dirty) setUnsaved(true); else onClose(); };
+  useEffect(() => {
+    if (isNew) return undefined;
+    const esc = (e) => { if (e.key === 'Escape' && !inner && !document.querySelector('.overlay .overlay, .overlay ~ .overlay')) leave(); };
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
+  });
+  const stageNow = stages.find((s) => s.id === lead.stage_id);
+
   return (
-    <div className="overlay">
-      <div className={`card modal ${isNew ? '' : 'large'}`} onClick={(e) => e.stopPropagation()}>
-        <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
+    <div className={isNew ? 'overlay' : 'overlay drawer-back'} onMouseDown={(e) => { if (!isNew && e.target === e.currentTarget) leave(); }}>
+      <div className={`card modal ${isNew ? '' : 'large lead-drawer'}`} onClick={(e) => e.stopPropagation()}>
+        <button type="button" className={isNew ? 'modal-x' : 'modal-x phone-only'} onClick={onClose} aria-label={t('common.close')}>✕</button>
+        {!isNew && (
+          <header className="drawer-head">
+            <h2>{lead.name}</h2>
+            {stageNow && <span className={`badge stage-${stageNow.kind}`}>{stageNow.name}</span>}
+            {lead.phone && <span className="muted num" dir="ltr">{lead.phone}</span>}
+            <button type="button" className="modal-x" onClick={onClose} aria-label={t('common.close')}>✕</button>
+          </header>
+        )}
         <div className={isNew ? '' : 'lead-layout'}>
           <form onSubmit={save}>
-            <h2>{isNew ? t('lead.new') : lead.name}</h2>
+            <h2 className={isNew ? '' : 'phone-only'}>{isNew ? t('lead.new') : lead.name}</h2>
             <fieldset disabled={!editable}>
               <div className="form-section">{t('lead.contact')}</div>
               <label>{t('lead.name')}<input value={form.name} onChange={set('name')} required disabled={Boolean(fixedContact)} /></label>
@@ -170,8 +193,9 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
             {!isNew && lead.stage_kind === 'won' && <p className="closed-note won">{t('cust.wonNote')}{lead.closed_at ? ` · ${dateTime(lead.closed_at)}` : ''}</p>}
             {error && <div className="error">{error}</div>}
             <div className="actions">
+              {unsaved && dirty && <div className="unsaved-note" role="alert">{t('lead.unsaved')}</div>}
               {editable && <button className="primary">{t('common.save')}</button>}
-              <button type="button" onClick={onClose}>{t('common.close')}</button>
+              <button type="button" className={isNew ? '' : unsaved && dirty ? 'drawer-close show' : 'drawer-close'} onClick={onClose}>{unsaved && dirty ? t('lead.discard') : t('common.close')}</button>
               {!isNew && lead.phone && openChat && <button type="button" className="wa-button" onClick={() => openChat(lead.contact_id).catch((err) => setError(err.message))}>{t('wa.openChat')}</button>}
               <div className="spacer" />
               {!isNew && can('leads.delete') && <button type="button" className="danger" onClick={remove}>{t('common.delete')}</button>}

@@ -1176,3 +1176,36 @@ button.small { min-height:34px; padding:4px 12px; font-size:13px; }
 /* Quote editor: an item's description grows with its text; the printed quote keeps its line breaks */
 textarea.item-text { display:block; width:100%; min-height:44px; resize:none; overflow:hidden; line-height:1.5; }
 .qd-item-desc { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+/* ---- Deal card: a panel from the side, as tall as the screen (phones keep the full-screen card) ---- */
+.drawer-head { display:none; }
+.unsaved-note { flex:1 1 100%; background:var(--saffron-soft); color:#8A5800; border-radius:8px; padding:8px 12px; margin:0; font-size:13px; }
+@media (min-width:861px) {
+  .lead-drawer .phone-only { display:none; }
+  .overlay.drawer-back { padding:0; place-items:stretch end; background:rgba(14,58,69,.30); }
+  .modal.lead-drawer { width:max(60vw, min(900px, 100vw)); max-width:none; max-height:none; height:100dvh; padding:0; border:0; border-radius:0; overflow:hidden;
+    display:flex; flex-direction:column; box-shadow:0 0 44px rgba(14,58,69,.28); animation:drawer-in .18s ease-out; --drawer-from:28px; }
+  [dir=rtl] .modal.lead-drawer { --drawer-from:-28px; }
+  .drawer-head { display:flex; align-items:center; gap:10px; flex:none; padding:12px 20px; border-bottom:1px solid var(--line); min-width:0; }
+  .drawer-head h2 { margin:0; font-size:19px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .drawer-head .badge, .drawer-head .num { flex:none; font-size:13px; }
+  .drawer-head .modal-x { position:static; flex:none; margin-inline-start:auto; width:38px; height:38px; border:1px solid var(--line); font-size:15px; }
+  .lead-drawer .lead-layout { flex:1; min-height:0; grid-template-columns:minmax(270px, 34%) minmax(0, 1fr); gap:0; }
+  .lead-drawer .lead-layout > form { display:flex; flex-direction:column; min-height:0; overflow:auto; padding:14px 18px 0; background:var(--canvas); }
+  .lead-drawer .lead-layout > form > fieldset { flex:none; }
+  .lead-drawer .lead-layout > form .row { gap:8px; } .lead-drawer .lead-layout > form label { margin-bottom:10px; }
+  .lead-drawer .lead-layout > form > .actions { position:sticky; bottom:0; margin:auto -18px 0; padding:10px 18px 12px; background:var(--canvas); border-top:1px solid var(--line); flex-wrap:wrap; }
+  .lead-drawer .actions .primary { flex:1 1 100%; } .lead-drawer .actions .spacer { display:none; } .lead-drawer .actions .danger { margin-inline-start:auto; }
+  .lead-drawer .actions .drawer-close { display:none; } .lead-drawer .actions .drawer-close.show { display:inline-flex; }
+  .lead-drawer .lead-side { display:flex; flex-direction:column; min-height:0; overflow:auto; padding:14px 18px 16px; border-inline-start:1px solid var(--line); }
+  .lead-drawer .lead-side > * { flex:none; }
+  .lead-drawer .lead-side .side-tabs { margin-inline-end:0; max-width:none; }
+  .lead-drawer .lead-side > .lead-chat { flex:1 1 auto; min-height:300px; display:flex; flex-direction:column; }
+  .lead-drawer .lead-chat .thread { flex:1; height:auto; min-height:0; }
+  /* what sits under the messages stays small, so the messages get the height */
+  .lead-drawer .lead-chat .composer { padding:8px 12px; } .lead-drawer .lead-chat .composer.template { gap:6px; }
+  .lead-drawer .lead-chat .window-note { padding:5px 10px; font-size:12.5px; line-height:1.5; }
+  .lead-drawer .lead-chat .composer.template > p.muted { margin:0; font-size:12.5px; } .lead-drawer .lead-chat .composer.template > .link { align-self:flex-start; font-size:12.5px; }
+}
+@keyframes drawer-in { from { transform:translateX(var(--drawer-from, 28px)); opacity:.6; } }
+@media (prefers-reduced-motion:reduce) { .modal.lead-drawer { animation:none; } }
