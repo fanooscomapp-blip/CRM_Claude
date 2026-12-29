@@ -5,7 +5,7 @@ import LeadModal from './LeadModal.jsx';
 import ImportModal from './ImportModal.jsx';
 import { LOST_REASONS } from './LostDialog.jsx';
 
-export default function LeadsPage({ user, can, openChat, initial }) {
+export default function LeadsPage({ user, can, openChat, initial, onFilter }) {
   const [pipelines, setPipelines] = useState([]);
   const [users, setUsers] = useState([]);
   const [leads, setLeads] = useState([]);
@@ -14,6 +14,7 @@ export default function LeadsPage({ user, can, openChat, initial }) {
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
   const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
+  useEffect(() => { onFilter?.({ q: filters.q, owner_id: filters.owner_id }); }, [filters.q, filters.owner_id, onFilter]); // carried over when the view is switched
 
   const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString();
   const load = useCallback(async () => {

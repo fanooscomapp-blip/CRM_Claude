@@ -1235,3 +1235,23 @@ textarea.item-text { display:block; width:100%; min-height:44px; resize:none; ov
   .side-panel > .actions { position:sticky; bottom:0; z-index:3; background:var(--surface); margin:auto -20px 0; padding:10px 20px 12px; border-top:1px solid var(--line); flex-wrap:wrap; }
 }
 @media (prefers-reduced-motion:reduce) { .modal.side-panel { animation:none; } }
+
+/* ---- Deals: the two-icon switch between the board and the list, beside the title ---- */
+.pagebar .view-switch { display:inline-flex; margin-inline-start:12px; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--surface); flex:none; }
+.view-switch button { width:40px; height:36px; border:0; border-radius:0; background:none; color:var(--muted); display:grid; place-items:center; padding:0; }
+.view-switch button + button { border-inline-start:1px solid var(--line); }
+.view-switch button.active { background:var(--brand); color:#fff; }
+.view-switch button:not(.active):hover { background:var(--line-soft); color:var(--ink); }
+.pagebar { justify-content:flex-start; }
+
+/* ---- Pipeline board: as tall as the screen; each stage scrolls its own cards; drag an empty part to move sideways ---- */
+@media (min-width:861px) {
+  main:has(> .board.fit) { padding-bottom:10px; }
+  .board.fit { height:var(--board-h, 70vh); min-height:0; padding-bottom:4px; overflow-y:hidden; cursor:grab; scrollbar-width:thin; }
+  .board.fit.panning { cursor:grabbing; user-select:none; }
+  .board.fit .column { min-height:0; cursor:default; }
+  .board.fit .stage-head, .board.fit .stage-sub { flex:none; }
+  .board.fit .cards { min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; cursor:grab; }
+  .board.fit.panning .cards { cursor:grabbing; }
+  .board.fit .cards > * { flex:none; } .board.fit .deal { cursor:pointer; }
+}

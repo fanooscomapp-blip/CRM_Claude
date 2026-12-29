@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken, setToken } from './lib/api.js';
 import { t, getLang, setLang, roleLabel, initials } from './lib/i18n.js';
 import Icon from './lib/icons.jsx';
@@ -38,13 +38,18 @@ const ContractsPage = lazy(() => import('./pages/ContractsPage.jsx'));
 // The side menu, in groups that fold. The first group has no heading: it is the home screen alone.
 const NAV_GROUPS = [
   [null, ['dashboard']],
-  ['sales', ['pipeline', 'leads', 'quotes', 'tasks']],
+  ['sales', ['pipeline', 'quotes', 'tasks']],
   ['clients', ['customers', 'contacts', 'contracts']],
   ['comms', ['inbox', 'review', 'library']],
   ['admin', ['team', 'settings']],
   [null, ['help']],
 ];
-const TABS = NAV_GROUPS.flatMap(([, keys]) => keys);
+const TABS = [...NAV_GROUPS.flatMap(([, keys]) => keys), 'leads'];
+// The deals have one menu item and two views: the board (pipeline) and the list (leads). Two icons beside the title
+// switch between them, and the menu opens whichever was used last.
+const DEALS_VIEW_KEY = 'crm_deals_view';
+const dealsView = () => { try { return localStorage.getItem(DEALS_VIEW_KEY) === 'leads' ? 'leads' : 'pipeline'; } catch { return 'pipeline'; } };
+const menuKey = (tab) => (tab === 'leads' ? 'pipeline' : tab); // the menu item a screen belongs to
 const NAV_CLOSED_KEY = 'crm_nav_closed';
 const navClosed = () => { try { const v = JSON.parse(localStorage.getItem(NAV_CLOSED_KEY)); return Array.isArray(v) ? v : ['admin']; } catch { return ['admin']; } };
 const MOBILE_TABS = ['dashboard', 'pipeline', 'inbox', 'tasks']; // the phone's bottom bar; everything else sits under "More"
@@ -58,11 +63,21 @@ export default function App() {
   // The open page lives in the address (#inbox), so a refresh stays where it was and the back button works.
   const fromHash = () => { const k = window.location.hash.slice(1); return TABS.includes(k) ? k : null; };
   const [helpFor, setHelpFor] = useState(null); // the screen whose help panel is open
-  const [tab, setTabState] = useState(hasSignupReturn ? 'settings' : fromHash() || 'pipeline'); // returning from Meta's WhatsApp sign-in lands on settings
+  const [tab, setTabState] = useState(hasSignupReturn ? 'settings' : fromHash() || dealsView()); // returning from Meta's WhatsApp sign-in lands on settings
   const setTab = (k) => { setTabState(k); if (window.location.hash !== `#${k}`) window.history.pushState(null, '', `#${k}`); };
   useEffect(() => { const back = () => { const k = fromHash(); if (k) setTabState(k); }; window.addEventListener('popstate', back); return () => window.removeEventListener('popstate', back); }, []);
   const [leadsFilter, setLeadsFilter] = useState(null); // set when the dashboard opens the leads list on one source, stage or owner
   const goTo = (k, filter) => { setLeadsFilter(filter || null); setTab(k); };
+  const openMenu = (k) => goTo(k === 'pipeline' ? dealsView() : k); // the deals open on the view used last
+  // Switching view keeps what was being searched: each view reports its search and owner filter here.
+  const dealsFilter = useRef({});
+  const noteFilter = useCallback((f) => { dealsFilter.current = f; }, []);
+  const switchView = (k) => {
+    try { localStorage.setItem(DEALS_VIEW_KEY, k); } catch { /* private mode: the choice lasts for this visit */ }
+    const f = dealsFilter.current || {};
+    const keep = Object.fromEntries(Object.entries({ q: f.q, owner_id: k === 'pipeline' && f.owner_id === 'none' ? '' : f.owner_id }).filter(([, v]) => v));
+    goTo(k, Object.keys(keep).length ? keep : null);
+  };
   const [lang, setLangState] = useState(getLang());
   const [changingPassword, setChangingPassword] = useState(false);
   const [resetToken, setResetToken] = useState(resetTokenFromUrl());
@@ -154,10 +169,10 @@ export default function App() {
   const countOf = (k) => ({ review: waiting, quotes: approvals, contracts: contractApprovals, inbox: unread }[k] || 0);
   const pages = {
     dashboard: <DashboardPage user={user} can={can} goTo={goTo} />,
-    pipeline: <PipelinePage user={user} can={can} openChat={openChat} goTo={goTo} />,
+    pipeline: <PipelinePage key={`b${JSON.stringify(leadsFilter)}`} initial={leadsFilter} onFilter={noteFilter} user={user} can={can} openChat={openChat} goTo={goTo} />,
     inbox: <InboxPage user={user} can={can} goTo={setTab} openId={chatId} onOpened={() => setChatId(null)} />,
     review: <IntakePage can={can} onChanged={refreshWaiting} />,
-    leads: <LeadsPage key={JSON.stringify(leadsFilter)} initial={leadsFilter} user={user} can={can} openChat={openChat} />,
+    leads: <LeadsPage key={JSON.stringify(leadsFilter)} initial={leadsFilter} onFilter={noteFilter} user={user} can={can} openChat={openChat} />,
     customers: <CustomersPage user={user} can={can} openChat={openChat} />,
     contacts: <ContactsPage user={user} can={can} openChat={openChat} />,
     quotes: <QuotesPage user={user} can={can} />,
@@ -178,7 +193,7 @@ export default function App() {
             const keys = all.filter((k) => k !== 'help'); // help lives in the account menu of the top bar
             if (!keys.length) return null;
             // A folded group still shows how much is waiting inside it; the group holding the open screen never folds.
-            const folded = g && closed.includes(g) && !keys.includes(tab);
+            const folded = g && closed.includes(g) && !keys.includes(menuKey(tab));
             const inside = keys.reduce((n, k) => n + countOf(k), 0);
             return (
               <div key={g || keys[0]} className="nav-group">
@@ -188,7 +203,7 @@ export default function App() {
                   </button>
                 )}
                 {!folded && keys.map((k) => (
-                  <button key={k} className={tab === k ? 'nav-item active' : 'nav-item'} onClick={() => goTo(k)}>
+                  <button key={k} className={menuKey(tab) === k ? 'nav-item active' : 'nav-item'} onClick={() => openMenu(k)}>
                     <Icon name={k} /><span>{t(`nav.${k}`)}</span>{countOf(k) > 0 && <span className="nav-count">{countOf(k)}</span>}
                   </button>
                 ))}
@@ -200,7 +215,16 @@ export default function App() {
       </aside>
       <div className="main">
         <header className="pagebar">
-          <h1>{user.platform ? t('plat.title') : t(`nav.${tab}`)}</h1>
+          <h1>{user.platform ? t('plat.title') : t(`nav.${menuKey(tab)}`)}</h1>
+          {!user.platform && menuKey(tab) === 'pipeline' && (
+            <div className="view-switch" role="group" aria-label={t('view.switch')}>
+              {[['pipeline', 'view.board'], ['leads', 'view.list']].map(([k, label]) => (
+                <button key={k} type="button" className={tab === k ? 'active' : ''} aria-pressed={tab === k} aria-label={t(label)} title={t(label)} onClick={() => { if (tab !== k) switchView(k); }}>
+                  <Icon name={k} size={18} />
+                </button>
+              ))}
+            </div>
+          )}
           <div className="pagebar-end">
             {!user.platform && tab !== 'help' && HELP_FOR[helpKeyFor(tab)] && (
               <button type="button" className="help-here" onClick={() => setHelpFor(helpKeyFor(tab))} title={t('help.forScreen')} aria-label={t('help.forScreen')}>
@@ -219,12 +243,12 @@ export default function App() {
       {!user.platform && (
         <nav className="mbar" aria-label={t('nav.more')}>
           {MOBILE_TABS.map((k) => (
-            <button key={k} type="button" className={tab === k && !moreOpen ? 'active' : ''} onClick={() => { setMoreOpen(false); goTo(k); }}>
+            <button key={k} type="button" className={menuKey(tab) === k && !moreOpen ? 'active' : ''} onClick={() => { setMoreOpen(false); openMenu(k); }}>
               <span className="mbar-icon"><Icon name={k} />{k === 'inbox' && unread > 0 && <span className="nav-count">{unread > 99 ? '99+' : unread}</span>}</span>
               <span>{t(`nav.m.${k}`)}</span>
             </button>
           ))}
-          <button type="button" className={moreOpen || !MOBILE_TABS.includes(tab) ? 'active' : ''} onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen}>
+          <button type="button" className={moreOpen || !MOBILE_TABS.includes(menuKey(tab)) ? 'active' : ''} onClick={() => setMoreOpen(!moreOpen)} aria-expanded={moreOpen}>
             <span className="mbar-icon"><Icon name="menu" />{waiting + approvals + contractApprovals > 0 && <span className="nav-count">{waiting + approvals + contractApprovals}</span>}</span>
             <span>{t('nav.more')}</span>
           </button>

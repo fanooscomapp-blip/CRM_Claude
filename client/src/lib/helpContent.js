@@ -20,7 +20,7 @@ const ar = [
       'العميل: حساب يُفتح تلقائياً عند كسب أول صفقة، وفيه العقود والمستحقات والمستندات وكل صفقاته السابقة والجديدة.' ] },
     { id: 'screens', title: 'شاشات النظام باختصار', keys: 'قائمة شاشات منيو', body: [
       '[[nav.dashboard]]: أرقام الشهر، المهام المتأخرة، أداء الموظفين ومصادر العملاء.',
-      '[[nav.pipeline]]: الصفقات كبطاقات تُسحب بين المراحل. [[nav.leads]]: نفس الصفقات كجدول مع فلاتر وتصدير.',
+      '[[nav.pipeline]]: الصفقات كبطاقات تُسحب بين المراحل. الأيقونتان بجانب العنوان تبدّلان بين الأعمدة و[[view.list]]: نفس الصفقات كجدول مع فلاتر وتصدير.',
       '[[nav.quotes]]: كل العروض، ومعها تبويب [[q.products]]. [[nav.tasks]]: المهام كقائمة أو تقويم.',
       '[[nav.customers]] و[[nav.contacts]] و[[nav.contracts]]: حسابات العملاء، الأشخاص والشركات، والعقود مع مستحقاتها.',
       '[[nav.inbox]]: محادثات واتساب. [[nav.review]]: ما وصل من القنوات وينتظر التحويل لصفقة. [[nav.library]]: ملفات التسويق.',
@@ -33,7 +33,7 @@ const ar = [
 
   { group: 'العملاء المحتملون والبايبلاين', topics: [
     { id: 'add-lead', title: 'إضافة عميل محتمل', keys: 'ليد جديد اضافة صفقة', body: [
-      ['من [[nav.pipeline]] أو [[nav.leads]] اضغط [[pipe.addLead]].',
+      ['من [[nav.pipeline]] اضغط [[pipe.addLead]].',
         'اكتب [[lead.name]] و[[lead.phone]]، ثم [[lead.company]] و[[lead.value]] و[[lead.source]] إن وُجدت.',
         'اختر [[lead.stage]] و[[lead.owner]] واحفظ.'],
       'إذا كان رقم الهاتف مسجلاً من قبل تُضاف الصفقة لنفس جهة الاتصال بدل تكرارها، ويظهر لك تنبيه بذلك.',
@@ -59,10 +59,10 @@ const ar = [
       'الخسارة: أفلتها في مكان "خسرنا الصفقة" واختر [[lost.reason]]. الأسباب تظهر في [[nav.dashboard]] لتعرف لماذا تخسر.',
       'الصفقة الخاسرة لا تُحذف: افتحها من فلتر [[leads.st.lost]] واضغط [[lost.reopen]].' ] },
     { id: 'filter', title: 'البحث والفلترة والتصدير', keys: 'بحث فلتر تصدير اكسل', body: [
-      'في [[nav.leads]]: ابحث بالاسم أو الهاتف أو الشركة، وفلتر حسب المرحلة والموظف والمصدر والحالة (مفتوحة / مكسوبة / خاسرة).',
+      'في [[nav.pipeline]] اختر [[view.list]] (الأيقونة بجانب العنوان): ابحث بالاسم أو الهاتف أو الشركة، وفلتر حسب المرحلة والموظف والمصدر والحالة (مفتوحة / مكسوبة / خاسرة).',
       '[[leads.export]] ينزّل القائمة كما هي بعد الفلترة.' ] },
     { id: 'import', title: 'استيراد العملاء من Excel', keys: 'اكسل csv استيراد ملف', body: [
-      ['في [[nav.leads]] اضغط [[imp.button]].',
+      ['في [[nav.pipeline]] اختر [[view.list]] ثم اضغط [[imp.button]].',
         'اضغط [[imp.template]] واملأ الملف بنفس الأعمدة.',
         'احفظه من Excel بصيغة CSV UTF-8 ثم ارفعه.',
         'طابق كل عمود في ملفك بالحقل المناسب، وراجع المعاينة.',
@@ -381,7 +381,7 @@ const en = [
       'A customer is the account opened when the first deal is won. It holds contracts, payments due, documents and every deal, past and new.' ] },
     { id: 'screens', title: 'The screens in brief', keys: 'menu screens navigation', body: [
       '[[nav.dashboard]]: this month\'s numbers, late tasks, team performance and lead sources.',
-      '[[nav.pipeline]]: deals as cards dragged between stages. [[nav.leads]]: the same deals as a table with filters and export.',
+      '[[nav.pipeline]]: deals as cards dragged between stages. The two icons beside the title switch between the board and the [[view.list]]: the same deals as a table with filters and export.',
       '[[nav.quotes]]: every quote, plus the [[q.products]] tab. [[nav.tasks]]: tasks as a list or a calendar.',
       '[[nav.customers]], [[nav.contacts]] and [[nav.contracts]]: customer accounts, people and companies, and contracts with their payments due.',
       '[[nav.inbox]]: WhatsApp chats. [[nav.review]]: what arrived from the channels and waits to become a deal. [[nav.library]]: marketing files.',
@@ -394,7 +394,7 @@ const en = [
 
   { group: 'Leads and the pipeline', topics: [
     { id: 'add-lead', title: 'Add a lead', keys: 'new lead add deal', body: [
-      ['From [[nav.pipeline]] or [[nav.leads]] choose [[pipe.addLead]].',
+      ['From [[nav.pipeline]] choose [[pipe.addLead]].',
         'Enter [[lead.name]] and [[lead.phone]], then [[lead.company]], [[lead.value]] and [[lead.source]] if you have them.',
         'Choose [[lead.stage]] and [[lead.owner]], and save.'],
       'A phone number that already exists adds the deal to the same contact instead of duplicating it, and you are told so.',
@@ -420,10 +420,10 @@ const en = [
       'Losing: drop it on the "lost" area and choose the [[lost.reason]]. Reasons are charted on the [[nav.dashboard]].',
       'A lost deal is not deleted: find it with the [[leads.st.lost]] filter and choose [[lost.reopen]].' ] },
     { id: 'filter', title: 'Search, filters and export', keys: 'search filter export excel', body: [
-      'In [[nav.leads]]: search by name, phone or company, and filter by stage, owner, source and state (open / won / lost).',
+      'In [[nav.pipeline]] choose the [[view.list]] (the icon beside the title): search by name, phone or company, and filter by stage, owner, source and state (open / won / lost).',
       '[[leads.export]] downloads the list as it is filtered.' ] },
     { id: 'import', title: 'Import leads from Excel', keys: 'excel csv import file', body: [
-      ['In [[nav.leads]] choose [[imp.button]].',
+      ['In [[nav.pipeline]] choose the [[view.list]], then [[imp.button]].',
         'Choose [[imp.template]] and fill the file with the same columns.',
         'Save it from Excel as CSV UTF-8, then upload it.',
         'Match each column of your file to the right field and check the preview.',

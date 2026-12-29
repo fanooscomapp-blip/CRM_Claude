@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api } from '../lib/api.js';
 import { t, money, dateTime, sourceLabel, initials } from '../lib/i18n.js';
 import Icon from '../lib/icons.jsx';
@@ -11,13 +11,14 @@ const STAGE_HUES = ['#56708F', '#3D7F96', '#2B8C8C', '#3A9477', '#6B9645', '#A08
 const stageColor = (stage, openIndex) => (stage.kind === 'won' ? '#1E7A46' : stage.kind === 'lost' ? '#B3372B' : STAGE_HUES[openIndex % STAGE_HUES.length]);
 const daysIn = (v) => Math.max(0, Math.floor((Date.now() - new Date(v).getTime()) / 86400000));
 
-export default function PipelinePage({ user, can, openChat, goTo }) {
+export default function PipelinePage({ user, can, openChat, goTo, initial, onFilter }) {
   const [pipelines, setPipelines] = useState([]);
   const [pipelineId, setPipelineId] = useState(null);
   const [leads, setLeads] = useState([]);
   const [users, setUsers] = useState([]);
-  const [search, setSearch] = useState('');
-  const [owner, setOwner] = useState('');
+  const [search, setSearch] = useState(initial?.q || ''); // the list view hands over what was being searched
+  const [owner, setOwner] = useState(initial?.owner_id || '');
+  useEffect(() => { onFilter?.({ q: search, owner_id: owner }); }, [search, owner, onFilter]);
   const [editing, setEditing] = useState(null); // lead object, or { stage_id } for a new one
   const [managing, setManaging] = useState(false);
   const [dragId, setDragId] = useState(null);
@@ -51,6 +52,37 @@ export default function PipelinePage({ user, can, openChat, goTo }) {
     if (!lead || lead.stage_id === stageId) return;
     // Losing a deal asks why first; everything else moves at once.
     if (stages.find((x) => x.id === stageId)?.kind === 'lost') setLosing({ lead, stageId }); else send(lead, stageId);
+  };
+
+  // The board is exactly as tall as the room left on the screen: each stage scrolls its own cards, and the sideways
+  // scrollbar stays at the bottom of the screen instead of under the longest stage. (Phones keep the flowing page.)
+  const board = useRef(null);
+  const fit = useCallback(() => {
+    const el = board.current;
+    if (el) el.style.setProperty('--board-h', `${Math.max(320, Math.floor(window.innerHeight - el.getBoundingClientRect().top - 10))}px`);
+  }, []);
+  useLayoutEffect(fit); // after every render: the toolbar may have wrapped, a notice may have appeared
+  useEffect(() => {
+    window.addEventListener('resize', fit);
+    const seen = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
+    if (seen && board.current?.parentElement) seen.observe(board.current.parentElement);
+    return () => { window.removeEventListener('resize', fit); seen?.disconnect(); };
+  }, [fit]);
+  // Dragging any empty part of the board moves it sideways. A card, a button or a mostly up-and-down movement
+  // (a stage's own scrollbar) is left alone.
+  const pan = (e) => {
+    if (e.button !== 0 || e.target.closest('.deal, button, a, input, select')) return;
+    const el = board.current; const x0 = e.clientX; const y0 = e.clientY; let last = x0; let on = false;
+    const move = (m) => {
+      if (!on) {
+        const dx = Math.abs(m.clientX - x0);
+        if (dx < 6 || dx < Math.abs(m.clientY - y0)) return;
+        on = true; el.classList.add('panning');
+      }
+      el.scrollLeft -= m.clientX - last; last = m.clientX; m.preventDefault();
+    };
+    const up = () => { el.classList.remove('panning'); window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); };
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', up);
   };
 
   const kindOf = Object.fromEntries(stages.map((s) => [s.id, s.kind]));
@@ -90,7 +122,7 @@ export default function PipelinePage({ user, can, openChat, goTo }) {
       </div>
       {error && <div className="error">{error}</div>}
 
-      <div className="board">
+      <div className="board fit" ref={board} onMouseDown={pan}>
         {stages.filter((x) => x.kind === 'open').map((stage) => {
           openIndex += 1;
           const color = stageColor(stage, openIndex);
