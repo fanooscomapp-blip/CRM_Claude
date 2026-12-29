@@ -638,6 +638,15 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   assert.equal((await api('GET', `/api/conversations/${id}/messages`, { token })).body.messages.at(-1).body, 'Hello Mona');
   assert.equal((await api('POST', '/api/whatsapp/templates', { token, body: { name: 'offer_1', language: 'ar', category: 'MARKETING', body: 'عرض خاص' } })).status, 201);
   assert.equal((await api('POST', '/api/whatsapp/templates', { token, body: { name: 'Bad Name', language: 'ar', category: 'MARKETING', body: 'x' } })).status, 400);
+  // variables: Meta wants a sample value for each, and they are numbered from 1 without gaps
+  const withVars = { name: 'follow_up', language: 'ar', category: 'UTILITY', body: 'أهلاً {{1}}، عرض السعر رقم {{2}} جاهز.' };
+  assert.equal((await api('POST', '/api/whatsapp/templates', { token, body: withVars })).status, 400, 'no samples');
+  assert.equal((await api('POST', '/api/whatsapp/templates', { token, body: { ...withVars, examples: ['أحمد', ''] } })).status, 400, 'an empty sample');
+  assert.equal((await api('POST', '/api/whatsapp/templates', { token, body: { ...withVars, body: 'أهلاً {{2}}', examples: ['x', 'y'] } })).status, 400, 'starts at 2');
+  const tplFrom = graphCalls.length;
+  assert.equal((await api('POST', '/api/whatsapp/templates', { token, body: { ...withVars, examples: ['أحمد', 'Q-102', 'extra'] } })).status, 201);
+  const tplCall = graphCalls.slice(tplFrom).find((c) => c.url.includes('/message_templates') && c.method === 'POST');
+  assert.deepEqual(tplCall.body.components, [{ type: 'BODY', text: withVars.body, example: { body_text: [['أحمد', 'Q-102']] } }]);
   // Meta's own error reaches the user
   graphFail = 'Recipient phone number not in allowed list';
   const failed = await api('POST', `/api/conversations/${id}/messages`, { token, body: { template: { name: 'hello_world', language: 'en_US' } } });

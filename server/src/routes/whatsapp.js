@@ -252,10 +252,16 @@ router.post('/whatsapp/templates', requirePermission('integrations.manage'), asy
     language: z.string().trim().regex(/^[a-z]{2}(_[A-Z]{2})?$/),
     category: z.enum(['MARKETING', 'UTILITY']),
     body: z.string().trim().min(1).max(1024),
+    examples: z.array(z.string().trim().max(200)).max(20).default([]), // a sample value for {{1}}, {{2}}...: Meta asks for one each
   }).parse(req.body);
+  // Variables are numbered from 1 with none skipped, and Meta refuses a template whose variables have no sample values.
+  const used = [...new Set([...b.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1])))].sort((x, y) => x - y);
+  if (used.some((n, i) => n !== i + 1)) throw new HttpError(400, 'Number the variables in order: {{1}}, {{2}}, {{3}}');
+  const samples = b.examples.slice(0, used.length);
+  if (used.length && (samples.length < used.length || samples.some((v) => !v))) throw new HttpError(400, 'Give an example for each variable');
   const c = await req.db(requireConnection);
   const out = await graph(`${c.waba_id}/message_templates`, { token: c.token, method: 'POST',
-    body: { name: b.name, language: b.language, category: b.category, components: [{ type: 'BODY', text: b.body }] } });
+    body: { name: b.name, language: b.language, category: b.category, components: [{ type: 'BODY', text: b.body, ...(used.length ? { example: { body_text: [samples] } } : {}) }] } });
   res.status(201).json({ id: out.id, status: out.status });
 });
 

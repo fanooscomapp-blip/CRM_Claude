@@ -68,6 +68,7 @@ function WhatsAppCard({ can }) {
   const [f, setF] = useState({ phone_number_id: '', waba_id: '', access_token: '' });
   const [templates, setTemplates] = useState([]);
   const [tpl, setTpl] = useState({ name: '', language: 'ar', category: 'UTILITY', body: '' });
+  const tplVars = new Set([...(tpl.body || '').matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1])).size; // each variable needs a sample value for Meta's review
   const [msg, setMsg] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const setT = (k) => (e) => setTpl({ ...tpl, [k]: e.target.value });
@@ -161,13 +162,24 @@ function WhatsAppCard({ can }) {
                 </table>
               )}
               {manage && (
-                <form className="spaced-top" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/whatsapp/templates', { method: 'POST', body: tpl }); setTpl({ ...tpl, name: '', body: '' }); }, t('was.tplSent')); }}>
+                <form className="spaced-top" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/whatsapp/templates', { method: 'POST', body: { ...tpl, examples: (tpl.examples || []).slice(0, tplVars) } }); setTpl({ ...tpl, name: '', body: '', examples: [] }); }, t('was.tplSent')); }}>
                   <div className="row">
                     <label>{t('was.tplName')}<input dir="ltr" value={tpl.name} onChange={setT('name')} pattern="[a-z0-9_]+" required /></label>
                     <label className="narrow-field">{t('was.tplLang')}<input dir="ltr" value={tpl.language} onChange={setT('language')} required /></label>
                     <label>{t('was.tplCategory')}<select value={tpl.category} onChange={setT('category')}><option>UTILITY</option><option>MARKETING</option></select></label>
                   </div>
                   <label>{t('was.tplBody')}<textarea rows="3" value={tpl.body} onChange={setT('body')} required /></label>
+                  {tplVars > 0 && (
+                    <>
+                      <p className="muted cust-hint">{t('was.tplExamples')}</p>
+                      <div className="row">
+                        {Array.from({ length: tplVars }, (_, i) => (
+                          <label key={i}><span dir="ltr">{`{{${i + 1}}}`}</span><input value={tpl.examples?.[i] || ''} maxLength={200} required
+                            onChange={(e) => { const ex = [...(tpl.examples || [])]; ex[i] = e.target.value; setTpl({ ...tpl, examples: ex }); }} /></label>
+                        ))}
+                      </div>
+                    </>
+                  )}
                   <div className="actions"><button>{t('was.tplCreate')}</button></div>
                 </form>
               )}
