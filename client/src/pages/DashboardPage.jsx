@@ -3,6 +3,7 @@ import { api } from '../lib/api.js';
 import { t, money, sourceLabel, getLang } from '../lib/i18n.js';
 import { MyTasks } from './Reminders.jsx';
 import { useOnPulse } from '../lib/pulse.js';
+import { PERIODS, periodRange, tzOffset } from '../lib/period.js';
 
 // Sources keep one colour each wherever they appear; anything outside these six is folded into "Other".
 const SOURCE_COLOR = { whatsapp: '#257de0', facebook: '#f47230', instagram: '#00b894', email: '#f2a600', manual: '#ee7fac', website: '#008a17' };
@@ -25,11 +26,13 @@ function useWidth() {
 // New leads per day: one thin line, a faint fill, and the exact figure under the pointer.
 function Trend({ data }) {
   const [ref, w] = useWidth();
-  const [at, setAt] = useState(null);
+  const [atRaw, setAt] = useState(null);
+  const at = atRaw !== null && atRaw < data.length ? atRaw : null; // the period can shrink under the pointer
+  const last = data.length - 1;
   const H = 190; const L = 30; const R = 10; const T = 12; const B = 24;
   const max = Math.max(4, ...data.map((d) => d.count));
   const top = Math.ceil(max / 4) * 4;
-  const x = (i) => L + (i * (w - L - R)) / (data.length - 1);
+  const x = (i) => (last > 0 ? L + (i * (w - L - R)) / last : L + (w - L - R) / 2); // a single day sits in the middle
   const y = (v) => T + (1 - v / top) * (H - T - B);
   const rtl = getLang() === 'ar';
   const px = (i) => (rtl ? w - x(i) : x(i)); // time runs with the reading direction
@@ -38,9 +41,10 @@ function Trend({ data }) {
   const pick = (e) => {
     const box = e.currentTarget.getBoundingClientRect();
     const pos = e.clientX - box.left; const along = rtl ? w - pos : pos;
-    setAt(Math.max(0, Math.min(data.length - 1, Math.round(((along - L) / (w - L - R)) * (data.length - 1)))));
+    setAt(Math.max(0, Math.min(last, Math.round(((along - L) / (w - L - R)) * last))));
   };
-  const ticks = [0, 7, 14, 21, 29];
+  // Up to five dates under the line, spread evenly over however many days the period has.
+  const ticks = [...new Set([0, 1, 2, 3, 4].map((k) => Math.round((k * last) / 4)))].filter((i) => i >= 0 && i <= last);
   return (
     <div className="viz-trend" ref={ref}>
       {w > 0 && (
@@ -51,9 +55,9 @@ function Trend({ data }) {
               <text x={rtl ? w - 4 : 4} y={y(v) + 4} className="viz-tick" textAnchor="start">{v}</text>
             </g>
           ))}
-          {ticks.map((i) => <text key={i} x={px(i)} y={H - 6} className="viz-tick" textAnchor={i === 0 ? 'start' : i === 29 ? 'end' : 'middle'}>{dayLabel(data[i].day)}</text>)}
-          <path d={area} className="viz-area" />
-          <path d={line} className="viz-line" />
+          {ticks.map((i) => <text key={i} x={px(i)} y={H - 6} className="viz-tick" textAnchor={last === 0 ? 'middle' : i === 0 ? 'start' : i === last ? 'end' : 'middle'}>{dayLabel(data[i].day)}</text>)}
+          {last > 0 && <path d={area} className="viz-area" />}
+          {last > 0 ? <path d={line} className="viz-line" /> : <circle cx={px(0)} cy={y(data[0].count)} r="5" className="viz-dot" />}
           {at !== null && (
             <g>
               <line x1={px(at)} x2={px(at)} y1={T} y2={y(0)} className="viz-cross" />
@@ -112,30 +116,66 @@ function Sources({ data, onPick }) {
   );
 }
 
-export default function DashboardPage({ goTo }) {
+const PERIOD_KEY = 'crm_dash_period';
+const savedPeriod = () => { try { const k = localStorage.getItem(PERIOD_KEY); return PERIODS.includes(k) && k !== 'custom' ? k : 'month'; } catch { return 'month'; } };
+
+export default function DashboardPage({ goTo, user }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
+  // What the figures cover: a period, and for someone who sees more than their own deals, one employee.
+  const [kind, setKind] = useState(savedPeriod);
+  const [custom, setCustom] = useState({ from: '', to: '' });
+  const [owner, setOwner] = useState('');
+  const [people, setPeople] = useState([]);
+  const pickPeriod = (k) => { setKind(k); try { localStorage.setItem(PERIOD_KEY, k); } catch { /* private mode */ } };
+  const range = periodRange(kind, custom);
+  const teamView = user && user.scope !== 'own';
+  useEffect(() => { if (teamView) api('/users').then((u) => setPeople(u.filter((x) => x.assignable))).catch(() => {}); }, [teamView]);
   // The browser's own offset goes along, so "today" on the dashboard is the person's day, not the server's.
-  const tz = (() => { const m = -new Date().getTimezoneOffset(); const p = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0'); return `${m < 0 ? '-' : '+'}${p(m / 60)}:${p(m % 60)}`; })();
-  const load = () => api(`/dashboard?tz=${encodeURIComponent(tz)}`).then(setD).catch((e) => setError(e.message));
-  useEffect(() => { load(); }, []);
+  const query = new URLSearchParams(Object.entries({ tz: tzOffset(), from: range.from, to: range.to, owner_id: owner }).filter(([, v]) => v)).toString();
+  const load = () => api(`/dashboard?${query}`).then((r) => { setD(r); setError(''); }).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, [query]);
   useOnPulse('leads', load); // the figures follow new leads and moved deals by themselves
-  if (error) return <div className="error">{error}</div>;
+  if (error && !d) return <div className="error">{error}</div>;
   if (!d) return <div className="muted">{t('app.loading')}</div>;
 
+  // A click on a figure opens the list on exactly the deals it counts: same period, same employee.
+  const who = owner ? { owner_id: owner } : {};
+  const only = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v));
+  const added = only({ created_from: range.from, created_to: range.to });
+  const closedIn = only({ closed_from: range.from, closed_to: range.to });
+  const list = (f) => goTo('leads', only(f));
   const maxStage = Math.max(...d.byStage.map((s) => s.count), 0);
   const closed = d.outcome.won + d.outcome.lost;
   const all = closed + d.outcome.open;
   const winRate = closed ? Math.round((d.outcome.won / closed) * 100) : null;
   const total30 = d.trend.reduce((n, x) => n + x.count, 0);
   const kpis = [
-    ['dash.newLeads', num(d.month.new_leads), () => goTo('leads')],
-    ['dash.won', num(d.month.won), () => goTo('pipeline')],
-    ['dash.wonValue', money(d.month.won_value), () => goTo('pipeline')],
-    ['dash.lost', num(d.month.lost), () => goTo('pipeline')],
+    ['dash.newLeads', num(d.month.new_leads), () => list({ ...added, ...who })],
+    ['dash.won', num(d.month.won), () => list({ status: 'won', ...closedIn, ...who })],
+    ['dash.wonValue', money(d.month.won_value), () => list({ status: 'won', ...closedIn, ...who })],
+    ['dash.lost', num(d.month.lost), () => list({ status: 'lost', ...closedIn, ...who })],
   ];
   return (
     <div className="page wide dash">
+      <div className="dash-filters">
+        <div className="seg" role="group" aria-label={t('per.label')}>
+          {PERIODS.map((k) => <button key={k} type="button" className={kind === k ? 'active' : ''} aria-pressed={kind === k} onClick={() => pickPeriod(k)}>{t(`per.${k}`)}</button>)}
+        </div>
+        {kind === 'custom' && (
+          <span className="dash-dates">
+            <label>{t('per.from')}<input type="date" value={custom.from} max={custom.to || undefined} onChange={(e) => setCustom({ ...custom, from: e.target.value })} /></label>
+            <label>{t('per.to')}<input type="date" value={custom.to} min={custom.from || undefined} onChange={(e) => setCustom({ ...custom, to: e.target.value })} /></label>
+          </span>
+        )}
+        {teamView && people.length > 0 && (
+          <select className="filter" value={owner} onChange={(e) => setOwner(e.target.value)} aria-label={t('per.owner')}>
+            <option value="">{t('per.allOwners')}</option>
+            {people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        )}
+      </div>
+      {error && <div className="error">{error}</div>}
       <div className="kpis">
         {kpis.map(([k, v, go]) => <button key={k} type="button" className="card kpi clickable" onClick={go}><div className="muted">{t(k)}</div><div className="kpi-value">{v}</div></button>)}
         <button type="button" className={`card kpi clickable ${d.tasks.overdue ? 'alert' : ''}`} onClick={() => goTo('tasks')}>
@@ -162,7 +202,7 @@ export default function DashboardPage({ goTo }) {
             </div>
           )}
           <ul className="viz-keys">
-            {[['won', d.outcome.won, '✓'], ['open', d.outcome.open, '•'], ['lost', d.outcome.lost, '✕']].map(([k, n, mark]) => <li key={k}><span className={`viz-mark ${k}`}>{mark}</span>{t(`dash.o.${k}`)}<b>{num(n)}</b></li>)}
+            {[['won', d.outcome.won, '✓'], ['open', d.outcome.open, '•'], ['lost', d.outcome.lost, '✕']].map(([k, n, mark]) => <li key={k}><span className={`viz-mark ${k}`}>{mark}</span>{t(k === 'open' ? 'per.openNow' : `dash.o.${k}`)}<b>{num(n)}</b></li>)}
           </ul>
         </section>
       </div>
@@ -171,7 +211,7 @@ export default function DashboardPage({ goTo }) {
         <section className="card">
           <h2>{t('dash.byStage')}</h2>
           {d.byStage.map((s) => (
-            <button key={s.id} type="button" className="bar-row pick" onClick={() => goTo('leads', { stage_id: s.id })} title={t('dash.openList')}>
+            <button key={s.id} type="button" className="bar-row pick" onClick={() => list({ stage_id: s.id, ...who })} title={t('dash.openList')}>
               <span className="bar-label">{s.name}</span>
               <div className="bar"><div style={{ width: `${maxStage && s.count ? Math.max(2, (s.count / maxStage) * 100) : 0}%` }} /></div>
               <span className="bar-num">{num(s.count)} · {money(s.value)}</span>
@@ -180,7 +220,7 @@ export default function DashboardPage({ goTo }) {
         </section>
         <section className="card">
           <h2>{t('dash.bySource')}</h2>
-          <Sources data={d.bySource} onPick={(source) => goTo('leads', { source })} />
+          <Sources data={d.bySource} onPick={(source) => list({ source, ...added, ...who })} />
         </section>
       </div>
 
@@ -188,7 +228,7 @@ export default function DashboardPage({ goTo }) {
         <section className="card">
           <h2>{t('dash.lostWhy')}</h2>
           {d.lostReasons.map((r) => (
-            <button key={r.code} type="button" className="bar-row pick lost" onClick={() => goTo('leads', { status: 'lost', lost_reason_code: r.code })} title={t('dash.openList')}>
+            <button key={r.code} type="button" className="bar-row pick lost" onClick={() => list({ status: 'lost', lost_reason_code: r.code, ...closedIn, ...who })} title={t('dash.openList')}>
               <span className="bar-label">{t(`lost.r.${r.code}`)}</span>
               <div className="bar"><div style={{ width: `${Math.max(2, (r.count / d.lostReasons[0].count) * 100)}%` }} /></div>
               <span className="bar-num">{num(r.count)}</span>
@@ -203,7 +243,7 @@ export default function DashboardPage({ goTo }) {
           <table className="pickable">
             <thead><tr><th>{t('team.name')}</th><th>{t('dash.count')}</th><th>{t('dash.wonCol')}</th><th>{t('dash.value')}</th></tr></thead>
             <tbody>{d.byOwner.map((o) => (
-              <tr key={o.id || 'none'} tabIndex={0} role="link" onClick={() => goTo('leads', { owner_id: o.id || 'none' })} onKeyDown={(e) => { if (e.key === 'Enter') goTo('leads', { owner_id: o.id || 'none' }); }}>
+              <tr key={o.id || 'none'} tabIndex={0} role="link" onClick={() => list({ owner_id: o.id || 'none', ...added })} onKeyDown={(e) => { if (e.key === 'Enter') list({ owner_id: o.id || 'none', ...added }); }}>
                 <td>{o.name || t('pipe.unassigned')}</td><td>{num(o.count)}</td><td>{num(o.won)}</td><td>{money(o.won_value)}</td>
               </tr>
             ))}</tbody>

@@ -4,6 +4,7 @@ import SubscriptionPanel from './SubscriptionPanel.jsx';
 import { THEMES, applyTheme, logoOf } from '../lib/theme.js';
 import ApiCard from './ApiCard.jsx';
 import { api } from '../lib/api.js';
+import { setWeekStart } from '../lib/period.js';
 import { t, SOURCES, sourceLabel, getLang } from '../lib/i18n.js';
 import { startSignup, startWhatsAppSignup, signupRedirectUri, takeSignupReturn } from '../lib/facebook.js';
 import { signupReturnKind } from '../lib/facebook.js';
@@ -601,7 +602,7 @@ function CompanyCard() {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const save = async (e) => {
     e.preventDefault();
-    try { setF(await api('/settings/company', { method: 'PUT', body: f })); setMsg({ ok: true, text: t('smtp.saved') }); }
+    try { const saved = await api('/settings/company', { method: 'PUT', body: f }); setWeekStart(saved.week_start); setF(saved); setMsg({ ok: true, text: t('smtp.saved') }); }
     catch (err) { setMsg({ ok: false, text: err.message }); }
   };
   return (
@@ -639,6 +640,12 @@ function CompanyCard() {
         </div>
         <label>{t('co.terms')}<textarea rows="3" value={f.quote_terms} onChange={set('quote_terms')} /></label>
         <label>{t('co.termsEn')}<textarea rows="3" dir="ltr" value={f.quote_terms_en || ''} onChange={set('quote_terms_en')} /></label>
+        <label className="week-start">{t('co.weekStart')}
+          <select value={f.week_start ?? 0} onChange={(e) => setF({ ...f, week_start: Number(e.target.value) })}>
+            {[6, 0, 1].map((d) => <option key={d} value={d}>{t(`wd.${d}`)}</option>)}
+          </select>
+          <small className="muted">{t('co.weekStartHelp')}</small>
+        </label>
         <div className="actions"><button className="primary">{t('common.save')}</button></div>
       </form>
       {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}

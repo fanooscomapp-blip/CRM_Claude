@@ -1255,3 +1255,15 @@ textarea.item-text { display:block; width:100%; min-height:44px; resize:none; ov
   .board.fit.panning .cards { cursor:grabbing; }
   .board.fit .cards > * { flex:none; } .board.fit .deal { cursor:pointer; }
 }
+
+/* ---- Dashboard: the period and employee the figures cover; the list's period chip ---- */
+.dash-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; }
+.dash-filters .seg { max-width:100%; overflow-x:auto; } .dash-filters .seg button { flex:0 0 auto; }
+.dash-dates { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.dash-dates label { display:inline-flex; align-items:center; gap:6px; margin:0; font-size:13px; color:var(--muted); } .dash-dates input { width:auto; }
+.dash-filters .filter { width:auto; min-width:170px; }
+.period-chip { display:inline-flex; align-items:center; gap:6px; padding:5px 6px 5px 12px; border-radius:999px; background:var(--brand-soft); color:var(--brand); font-size:13px; font-weight:600; white-space:nowrap; }
+[dir=rtl] .period-chip { padding:5px 12px 5px 6px; }
+.period-chip button { width:22px; height:22px; padding:0; border:0; border-radius:50%; background:none; color:inherit; font-size:11px; display:grid; place-items:center; }
+.period-chip button:hover { background:rgba(0,0,0,.08); }
+.week-start select { max-width:220px; }

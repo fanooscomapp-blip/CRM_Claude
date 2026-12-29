@@ -5,6 +5,7 @@ import { requirePermission } from '../middleware/auth.js';
 import sanitizeHtml from 'sanitize-html';
 import { getRule, topDiscount, managersOf, approvalState, decidesFor } from '../lib/approvals.js';
 import { notify } from '../lib/contacts.js';
+import { systemQuery } from '../db/index.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -19,7 +20,7 @@ export const getCompany = async (q) => ({ ...COMPANY_DEFAULT, ...((await q("SELE
 
 router.get('/settings/company', async (req, res) => {
   const c = await req.db(getCompany);
-  res.json({ ...c, name: c.name || req.user.tenant_name });
+  res.json({ ...c, name: c.name || req.user.tenant_name, week_start: req.user.week_start ?? 0 });
 });
 
 router.put('/settings/company', requirePermission('settings.manage'), async (req, res) => {
@@ -36,10 +37,13 @@ router.put('/settings/company', requirePermission('settings.manage'), async (req
     // The person clients deal with on the company's side (a contract's contact table); empty falls back to the company's phone and email.
     contact_name: z.string().trim().max(160).default(''), contact_phone: z.string().trim().max(40).default(''), contact_email: z.string().trim().max(200).default(''),
   }).parse(req.body);
+  // The day the week starts on is the company's too, but it lives on the company itself, not in the quote details.
+  const weekStart = z.coerce.number().int().refine((n) => [0, 1, 6].includes(n)).optional().catch(undefined).parse(req.body?.week_start);
+  if (weekStart !== undefined && weekStart !== req.user.week_start) await systemQuery('UPDATE tenants SET week_start = $2 WHERE id = $1', [req.user.tenant_id, weekStart]);
   await req.db((q) => q(
     `INSERT INTO tenant_settings (tenant_id, key, value) VALUES ($1, 'company', $2)
      ON CONFLICT (tenant_id, key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`, [req.user.tenant_id, JSON.stringify(b)]));
-  res.json(b);
+  res.json({ ...b, week_start: weekStart ?? req.user.week_start ?? 0 });
 });
 
 const short = (max) => z.string().trim().max(max).default('');

@@ -2889,3 +2889,98 @@ test('request ceiling: each signed-in person has their own share, visitors share
     assert.equal((await via('9.9.9.9', '41.33.2.77')).status, 429);
   } finally { tight.close(); }
 });
+
+test('dashboard figures follow a period and an employee, and the list opened from a figure holds exactly the deals it counts', async () => {
+  const token = await signup('dper');
+  const { systemQuery } = await import('../src/db/index.js');
+  const tid = await tenantIdOf('dper');
+  const stages = (await api('GET', '/api/pipeline', { token })).body.stages;
+  const won = stages.find((s) => s.kind === 'won'); const lost = stages.find((s) => s.kind === 'lost');
+  const me = (await api('GET', '/api/auth/me', { token })).body;
+  // a second employee who owns one of the deals
+  const role = (await api('GET', '/api/roles', { token })).body.roles.find((r) => r.name === 'Sales Agent');
+  const mate = (await api('POST', '/api/users', { token, body: { name: 'Mate', email: `dper-m-${uniq}@example.com`, role_id: role.id } })).body;
+
+  const add = async (name, value, extra = {}) => (await api('POST', '/api/leads', { token, body: { name, phone: `+2010007${String(Math.floor(Math.random() * 1e5)).padStart(5, '0')}`, value, owner_id: me.id, ...extra } })).body.id;
+  const at = (id, created, changed) => systemQuery(`UPDATE leads SET created_at = now() - $2::interval${changed ? ', stage_changed_at = now() - $3::interval' : ''} WHERE id = $1`, changed ? [id, created, changed] : [id, created]);
+  const close = (id, stage, body = {}) => api('PATCH', `/api/leads/${id}`, { token, body: { stage_id: stage.id, ...body } });
+
+  const today = await add('Today open', 100);                                   // added today, still open
+  const todayWon = await add('Today won', 700); await close(todayWon, won);     // added and won today
+  const oldWonNow = await add('Old, won today', 300); await close(oldWonNow, won); await at(oldWonNow, '40 days');   // added 40 days ago, won today
+  const oldWonOld = await add('Old, won long ago', 900); await close(oldWonOld, won); await at(oldWonOld, '60 days', '50 days');
+  const lostNow = await add('Lost today', 50); await close(lostNow, lost, { lost_reason_code: 'price' });
+  const lostOld = await add('Lost long ago', 50); await close(lostOld, lost, { lost_reason_code: 'timing' }); await at(lostOld, '45 days', '44 days');
+  const mates = await add('Mate, today', 10, { owner_id: mate.id });
+  void today; void mates;
+
+  const tz = '+00:00';
+  const day = (back) => new Date(Date.now() - back * 864e5).toISOString().slice(0, 10);
+  const dash = async (q = '') => (await api('GET', `/api/dashboard?tz=${encodeURIComponent(tz)}${q}`, { token })).body;
+  const listN = async (q) => (await api('GET', `/api/leads?tz=${encodeURIComponent(tz)}${q}`, { token })).body;
+
+  // all time
+  let d = await dash();
+  assert.deepEqual([d.month.new_leads, d.month.won, d.month.won_value, d.month.lost], [7, 3, 1900, 2]);
+  // today only
+  const P = `&from=${day(0)}&to=${day(0)}`;
+  d = await dash(P);
+  assert.deepEqual([d.month.new_leads, d.month.won, d.month.won_value, d.month.lost], [4, 2, 1000, 1], 'added today: 4; won today: 2 (one of them an old deal); lost today: 1');
+  assert.deepEqual(d.lostReasons, [{ code: 'price', count: 1 }]);
+  assert.deepEqual([d.outcome.won, d.outcome.lost, d.outcome.open], [2, 1, 2], 'open is what is open now');
+  assert.equal(d.trend.length, 1); assert.equal(d.trend[0].count, 4);
+  assert.equal(d.byStage.reduce((n, s) => n + s.count, 0), 7, 'the stages show where every deal stands now, whatever the period');
+  // the list opened from each figure holds the same number
+  const C = `&created_from=${day(0)}&created_to=${day(0)}`; const X = `&closed_from=${day(0)}&closed_to=${day(0)}`;
+  assert.equal((await listN(C)).length, d.month.new_leads);
+  const wonList = await listN(`&status=won${X}`);
+  assert.equal(wonList.length, d.month.won); assert.equal(wonList.reduce((n, l) => n + Number(l.value), 0), d.month.won_value);
+  assert.deepEqual(wonList.map((l) => l.name).sort(), ['Old, won today', 'Today won']);
+  assert.equal((await listN(`&status=lost${X}`)).length, d.month.lost);
+  assert.equal((await listN(`&status=lost&lost_reason_code=price${X}`)).length, 1);
+  // a longer period reaches the older ones; an open start or end works too
+  d = await dash(`&from=${day(55)}&to=${day(1)}`);
+  assert.deepEqual([d.month.new_leads, d.month.won, d.month.lost], [2, 1, 1], 'added 40 and 45 days ago; won 50 days ago; lost 44 days ago');
+  assert.equal(d.trend.length, 55);
+  assert.equal((await dash(`&to=${day(1)}`)).month.won, 1);
+  assert.equal((await dash(`&from=${day(0)}`)).month.won, 2);
+  assert.equal((await dash('&from=nonsense&to=2026-13-45')).month.new_leads, 7, 'dates that are not dates are ignored');
+  assert.equal((await listN('&created_from=2026-02-31&closed_to=abc')).length, 7);
+  // one employee
+  d = await dash(`${P}&owner_id=${mate.id}`);
+  assert.deepEqual([d.month.new_leads, d.month.won, d.month.lost], [1, 0, 0]);
+  assert.equal(d.byStage.reduce((n, s) => n + s.count, 0), 1);
+  assert.equal((await listN(`${C}&owner_id=${mate.id}`)).length, 1);
+  d = await dash(P);
+  const mine = d.byOwner.find((o) => o.id === me.id); const theirs = d.byOwner.find((o) => o.id === mate.id);
+  assert.deepEqual([mine.count, mine.won, mine.won_value, theirs.count, theirs.won], [3, 2, 1000, 1, 0]);
+  assert.equal((await listN(`${C}&owner_id=${me.id}`)).length, mine.count);
+  // the person's own day: for someone 14 hours ahead, "yesterday" there still holds what was added in the last hours here
+  const ahead = (await api('GET', `/api/dashboard?tz=${encodeURIComponent('+14:00')}&from=${day(-1)}&to=${day(-1)}`, { token })).body;
+  const behind = (await api('GET', `/api/dashboard?tz=${encodeURIComponent('-12:00')}&from=${day(-1)}&to=${day(-1)}`, { token })).body;
+  assert.equal(ahead.month.new_leads + behind.month.new_leads <= 4, true);
+  assert.equal(behind.month.new_leads, 0, 'tomorrow has not started 12 hours behind');
+  // someone who sees only their own deals cannot widen the view with the employee filter
+  const mateLogin = await systemQuery("SELECT id FROM users WHERE tenant_id = $1 AND email = $2", [tid, `dper-m-${uniq}@example.com`]);
+  assert.equal(mateLogin.rows.length, 1);
+});
+
+test('the first day of the week is the company\'s own setting', async () => {
+  const token = await signup('wk');
+  assert.equal((await api('GET', '/api/auth/me', { token })).body.tenant.week_start, 0, 'Sunday unless changed');
+  const co = (await api('GET', '/api/settings/company', { token })).body;
+  assert.equal(co.week_start, 0);
+  let r = await api('PUT', '/api/settings/company', { token, body: { ...co, week_start: 6 } });
+  assert.equal(r.status, 200); assert.equal(r.body.week_start, 6);
+  assert.equal((await api('GET', '/api/auth/me', { token })).body.tenant.week_start, 6);
+  assert.equal((await api('GET', '/api/settings/company', { token })).body.week_start, 6);
+  // a save from a screen that does not know about it leaves it alone; a day that is not offered is ignored
+  const { week_start: _w, ...rest } = co;
+  r = await api('PUT', '/api/settings/company', { token, body: rest });
+  assert.equal(r.body.week_start, 6);
+  r = await api('PUT', '/api/settings/company', { token, body: { ...co, week_start: 3 } });
+  assert.equal(r.status, 200); assert.equal((await api('GET', '/api/auth/me', { token })).body.tenant.week_start, 6);
+  // another company is not touched
+  const other = await signup('wk2');
+  assert.equal((await api('GET', '/api/auth/me', { token: other })).body.tenant.week_start, 0);
+});

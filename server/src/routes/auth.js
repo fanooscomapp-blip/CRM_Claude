@@ -20,7 +20,7 @@ const router = Router();
 
 const publicUser = (u) => ({
   id: u.id, name: u.name, email: u.email, role: u.role_name, permissions: u.permissions,
-  tenant: { id: u.tenant_id, name: u.tenant_name },
+  tenant: { id: u.tenant_id, name: u.tenant_name, week_start: u.week_start ?? 0 },
   plan: u.plan?.name ? u.plan : null,
   scope: u.scope,
   subscription: { trial_ends_at: u.trial_ends_at, paid_until: u.paid_until },

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, download } from '../lib/api.js';
-import { t, money, dateOnly, dateTime, SOURCES, sourceLabel } from '../lib/i18n.js';
+import { t, money, dateOnly, dateTime, SOURCES, sourceLabel, getLang } from '../lib/i18n.js';
 import LeadModal from './LeadModal.jsx';
 import ImportModal from './ImportModal.jsx';
 import { LOST_REASONS } from './LostDialog.jsx';
+import { tzOffset, dayText } from '../lib/period.js';
 
 export default function LeadsPage({ user, can, openChat, initial, onFilter }) {
   const [pipelines, setPipelines] = useState([]);
@@ -16,7 +17,10 @@ export default function LeadsPage({ user, can, openChat, initial, onFilter }) {
   const set = (k) => (e) => setFilters({ ...filters, [k]: e.target.value });
   useEffect(() => { onFilter?.({ q: filters.q, owner_id: filters.owner_id }); }, [filters.q, filters.owner_id, onFilter]); // carried over when the view is switched
 
-  const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString();
+  // A period comes from the dashboard: deals added in it, or deals closed in it. It shows as a chip that can be removed.
+  const period = filters.closed_from || filters.closed_to ? 'closed' : filters.created_from || filters.created_to ? 'created' : null;
+  const noPeriod = { created_from: '', created_to: '', closed_from: '', closed_to: '' };
+  const query = new URLSearchParams([...Object.entries(filters).filter(([, v]) => v), ...(period ? [['tz', tzOffset()]] : [])]).toString();
   const load = useCallback(async () => {
     try {
       const [p, u, l] = await Promise.all([api('/pipelines'), api('/users'), api('/leads' + (query ? `?${query}` : ''))]);
@@ -31,7 +35,7 @@ export default function LeadsPage({ user, can, openChat, initial, onFilter }) {
         <div className="seg" role="tablist">
           {['', 'open', 'won', 'lost'].map((k) => (
             <button key={k} type="button" role="tab" aria-selected={filters.status === k} className={filters.status === k ? 'active' : ''}
-              onClick={() => setFilters({ ...filters, status: k, stage_id: '', lost_reason_code: '' })}>{t(`leads.st.${k || 'all'}`)}</button>
+              onClick={() => setFilters({ ...filters, status: k, stage_id: '', lost_reason_code: '', ...(period === 'closed' ? noPeriod : {}) })}>{t(`leads.st.${k || 'all'}`)}</button>
           ))}
         </div>
         <input className="search" placeholder={t('pipe.search')} value={filters.q} onChange={set('q')} />
@@ -56,6 +60,12 @@ export default function LeadsPage({ user, can, openChat, initial, onFilter }) {
           <option value="">{t('leads.allSources')}</option>
           {SOURCES.map((s) => <option key={s} value={s}>{sourceLabel(s)}</option>)}
         </select>
+        {period && (
+          <span className="period-chip">
+            {t(period === 'closed' ? 'per.closed' : 'per.added')}: <bdi dir="ltr">{dayText(filters[`${period}_from`], getLang()) || '…'} – {dayText(filters[`${period}_to`], getLang()) || '…'}</bdi>
+            <button type="button" aria-label={t('per.clear')} title={t('per.clear')} onClick={() => setFilters({ ...filters, ...noPeriod })}>✕</button>
+          </span>
+        )}
         <div className="spacer" />
         <span className="muted">{leads.length} {t('leads.count')}</span>
         <button onClick={() => download('/leads/export.csv' + (query ? `?${query}` : ''), 'leads.csv').catch((e) => setError(e.message))}>{t('leads.export')}</button>

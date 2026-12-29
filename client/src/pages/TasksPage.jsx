@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../lib/api.js';
+import { getWeekStart } from '../lib/period.js';
 import { t, dateTime, timeOnly, dayKey, locale, toLocalInput } from '../lib/i18n.js';
 import TaskModal from './TaskModal.jsx';
 
@@ -16,7 +17,7 @@ export default function TasksPage({ user, can }) {
   const [error, setError] = useState('');
 
   // Calendar loads the visible 6-week grid; the list loads everything open plus recent done.
-  const gridStart = new Date(month); gridStart.setDate(1 - ((month.getDay() + 1) % 7)); // weeks start on Saturday
+  const gridStart = new Date(month); gridStart.setDate(1 - ((month.getDay() - getWeekStart() + 7) % 7)); // weeks start on the day the company chose
   const gridEnd = new Date(gridStart); gridEnd.setDate(gridStart.getDate() + 42);
 
   const load = useCallback(async () => {

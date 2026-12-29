@@ -30,7 +30,7 @@ export async function requireAuth(req, _res, next) {
   const user = await withTenant(claims.tid, async (q) => {
     const { rows } = await q(
       `SELECT u.id, u.tenant_id, u.name, u.email, u.is_active, u.sessions_valid_from, r.id AS role_id, r.name AS role_name, r.permissions, r.is_system, r.scope AS role_scope,
-              t.name AS tenant_name, t.status AS tenant_status, t.trial_ends_at, t.paid_until,
+              t.name AS tenant_name, t.status AS tenant_status, t.trial_ends_at, t.paid_until, t.week_start,
               (t.paid_until IS NOT NULL OR t.trial_ends_at IS NOT NULL) AND COALESCE(t.paid_until >= CURRENT_DATE, false) = false
                 AND COALESCE(t.trial_ends_at > now(), false) = false AS subscription_expired
          FROM users u JOIN roles r ON r.id = u.role_id JOIN tenants t ON t.id = u.tenant_id

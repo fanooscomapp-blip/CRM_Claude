@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken, setToken } from './lib/api.js';
+import { setWeekStart } from './lib/period.js';
 import { t, getLang, setLang, roleLabel, initials } from './lib/i18n.js';
 import Icon from './lib/icons.jsx';
 import AuthPage from './pages/AuthPage.jsx';
@@ -110,7 +111,7 @@ export default function App() {
   const [settingsStart, setSettingsStart] = useState('integrations'); // which settings tab opens (the trial bar opens the subscription)
   const [expired, setExpired] = useState(false);   // the company's trial or paid period ended
   const [entry, setEntry] = useState(null);         // visitor left the public page for sign-in or sign-up: { start, plan, country }
-  const loadMe = () => api('/auth/me').then((u) => { setExpired(false); setUser(u); }).catch((err) => { if (err.status === 402) setExpired(true); else setToken(null); }).finally(() => setLoading(false));
+  const loadMe = () => api('/auth/me').then((u) => { setExpired(false); setWeekStart(u.tenant?.week_start); setUser(u); }).catch((err) => { if (err.status === 402) setExpired(true); else setToken(null); }).finally(() => setLoading(false));
   // The link in the "confirm your email" message: confirm, sign in, and drop the code from the address bar.
   const [verifyToken] = useState(() => new URLSearchParams(window.location.search).get('verify'));
   useEffect(() => { if (getToken() && !resetToken && !verifyToken) loadMe(); }, []);

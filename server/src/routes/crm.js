@@ -9,6 +9,7 @@ import { sanitizeCustom } from '../lib/custom.js';
 import { pickOwner } from '../lib/distribution.js';
 import { CONV_VISIBLE } from '../lib/whatsapp.js';
 import { ensureCustomer, LOST_REASONS } from '../lib/customers.js';
+import { moments, todayAt, isDay, addDays, tzOffset } from '../lib/period.js';
 
 const router = Router();
 const uuid = z.string().uuid();
@@ -111,12 +112,18 @@ const leadFilters = z.object({
   pipeline_id: uuid.optional(),
   status: z.enum(['open', 'won', 'lost']).optional(),
   lost_reason_code: z.enum(LOST_REASONS).optional(),
+  // Periods, as calendar days in the person's own time: when the deal was added, and when it last changed stage
+  // (for a won or lost deal, the day it was closed).
+  created_from: z.string().optional(), created_to: z.string().optional(),
+  closed_from: z.string().optional(), closed_to: z.string().optional(), tz: z.string().optional(),
 });
 
 const listLeads = (req, limit) => {
   const f = leadFilters.parse(req.query);
   // A restricted user is always pinned to their own leads, whatever owner filter they send.
   const owner = f.owner_id && f.owner_id !== 'none' ? f.owner_id : null; // a filter inside what the user may see
+  const [c1, c2] = moments(f.created_from, f.created_to, f.tz);
+  const [x1, x2] = moments(f.closed_from, f.closed_to, f.tz);
   return req.db((q) => q(
     `SELECT ${LEAD_COLS} FROM ${LEAD_FROM}
       WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1))
@@ -129,9 +136,11 @@ const listLeads = (req, limit) => {
         AND ($7::uuid IS NULL OR s.pipeline_id = $7)
         AND ($8::uuid IS NULL OR l.owner_id = $8)
         AND ($9::text IS NULL OR s.kind = $9)
-        AND ($10::text IS NULL OR l.lost_reason_code = $10)
+        AND ($10::text IS NULL OR COALESCE(l.lost_reason_code, 'other') = $10) -- a loss with no reason counts as "other", as on the dashboard
+        AND ($11::timestamptz IS NULL OR l.created_at >= $11) AND ($12::timestamptz IS NULL OR l.created_at < $12)
+        AND ($13::timestamptz IS NULL OR l.stage_changed_at >= $13) AND ($14::timestamptz IS NULL OR l.stage_changed_at < $14)
       ORDER BY l.updated_at DESC LIMIT ${Number(limit)}`,
-    [scope(req), !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null, f.contact_id || null, f.pipeline_id || null, owner, f.status || null, f.lost_reason_code || null]));
+    [scope(req), !scope(req) && f.owner_id === 'none', f.q || null, f.stage_id || null, f.source || null, f.contact_id || null, f.pipeline_id || null, owner, f.status || null, f.lost_reason_code || null, c1, c2, x1, x2]));
 };
 
 router.get('/leads', async (req, res) => res.json((await listLeads(req, 1000)).rows));
@@ -509,27 +518,40 @@ router.post('/notifications/read', async (req, res) => {
 router.get('/dashboard', async (req, res) => {
   const me = scope(req);
   const pipelineId = uuid.optional().parse(req.query.pipeline_id) || null;
+  // The figures follow a period (calendar days in the person's own time; open-ended means all time) and, for someone
+  // who sees more than their own deals, one employee. Tasks stay personal and about now.
+  const tz = tzOffset.parse(req.query.tz);
+  const from = isDay(req.query.from) ? req.query.from : null;
+  const to = isDay(req.query.to) ? req.query.to : null;
+  const [start, end] = moments(from, to, tz);
+  const own = uuid.optional().catch(undefined).parse(req.query.owner_id) || null;
+  const WHO = '($1::uuid[] IS NULL OR l.owner_id = ANY($1)) AND ($2::uuid IS NULL OR l.owner_id = $2)';
+  const ADDED = '($3::timestamptz IS NULL OR l.created_at >= $3) AND ($4::timestamptz IS NULL OR l.created_at < $4)';
+  const CLOSED = '($3::timestamptz IS NULL OR l.stage_changed_at >= $3) AND ($4::timestamptz IS NULL OR l.stage_changed_at < $4)';
+  const P = [me, own, start, end];
   const data = await req.db(async (q) => {
+    // Where the deals stand now: not a matter of period.
     const byStage = (await q(
       `SELECT s.id, s.name, s.kind, count(l.id)::int AS count, COALESCE(sum(l.value), 0)::float AS value
-         FROM stages s JOIN pipelines p ON p.id = s.pipeline_id AND (($2::uuid IS NULL AND p.is_default) OR p.id = $2)
-         LEFT JOIN leads l ON l.stage_id = s.id AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))
-        GROUP BY s.id ORDER BY s.position`, [me, pipelineId])).rows;
+         FROM stages s JOIN pipelines p ON p.id = s.pipeline_id AND (($3::uuid IS NULL AND p.is_default) OR p.id = $3)
+         LEFT JOIN leads l ON l.stage_id = s.id AND ${WHO}
+        GROUP BY s.id ORDER BY s.position`, [me, own, pipelineId])).rows;
+    // Per employee: deals added in the period, and deals won in it.
     const byOwner = (await q(
-      `SELECT u.id, COALESCE(u.name, '') AS name, count(*)::int AS count,
-              count(*) FILTER (WHERE s.kind = 'won')::int AS won,
-              COALESCE(sum(l.value) FILTER (WHERE s.kind = 'won'), 0)::float AS won_value
+      `SELECT u.id, COALESCE(u.name, '') AS name, count(*) FILTER (WHERE ${ADDED})::int AS count,
+              count(*) FILTER (WHERE s.kind = 'won' AND ${CLOSED})::int AS won,
+              COALESCE(sum(l.value) FILTER (WHERE s.kind = 'won' AND ${CLOSED}), 0)::float AS won_value
          FROM leads l JOIN stages s ON s.id = l.stage_id LEFT JOIN users u ON u.id = l.owner_id
-        WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY u.id, u.name ORDER BY count DESC LIMIT 20`, [me])).rows;
+        WHERE ${WHO} AND ((${ADDED}) OR (s.kind = 'won' AND ${CLOSED})) GROUP BY u.id, u.name ORDER BY count DESC, won DESC LIMIT 20`, P)).rows;
     const bySource = (await q(
       `SELECT l.source AS name, count(*)::int AS count FROM leads l
-        WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY l.source ORDER BY count DESC LIMIT 10`, [me])).rows;
+        WHERE ${WHO} AND ${ADDED} GROUP BY l.source ORDER BY count DESC LIMIT 10`, P)).rows;
     const month = (await q(
-      `SELECT count(*) FILTER (WHERE l.created_at >= date_trunc('month', now()))::int AS new_leads,
-              count(*) FILTER (WHERE s.kind = 'won' AND l.stage_changed_at >= date_trunc('month', now()))::int AS won,
-              COALESCE(sum(l.value) FILTER (WHERE s.kind = 'won' AND l.stage_changed_at >= date_trunc('month', now())), 0)::float AS won_value,
-              count(*) FILTER (WHERE s.kind = 'lost' AND l.stage_changed_at >= date_trunc('month', now()))::int AS lost
-         FROM leads l JOIN stages s ON s.id = l.stage_id WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1))`, [me])).rows[0];
+      `SELECT count(*) FILTER (WHERE ${ADDED})::int AS new_leads,
+              count(*) FILTER (WHERE s.kind = 'won' AND ${CLOSED})::int AS won,
+              COALESCE(sum(l.value) FILTER (WHERE s.kind = 'won' AND ${CLOSED}), 0)::float AS won_value,
+              count(*) FILTER (WHERE s.kind = 'lost' AND ${CLOSED})::int AS lost
+         FROM leads l JOIN stages s ON s.id = l.stage_id WHERE ${WHO}`, P)).rows[0];
     // "My" tasks for everyone: the dashboard is personal on this point.
     const tasks = (await q(
       `SELECT count(*) FILTER (WHERE due_at < now())::int AS overdue,
@@ -546,20 +568,25 @@ router.get('/dashboard', async (req, res) => {
       team: req.scopeIds === null || (req.scopeIds && req.scopeIds.length > 1)
         ? await taskList('t.assigned_to <> $1 AND ($2::uuid[] IS NULL OR t.assigned_to = ANY($2)) AND t.due_at < now()', [req.user.id, req.scopeIds ?? null]) : [],
     };
-    // New leads per day for the last 30 days, days without leads included.
+    // New leads per day across the period, days without leads included. All time, or a very long period, shows its
+    // last stretch: a year at most, and the last 30 days when no period is chosen.
+    const lastDay = to || todayAt(tz);
+    let firstDay = from || addDays(lastDay, -29);
+    if (firstDay > lastDay) firstDay = lastDay;
+    if (addDays(firstDay, 365) < lastDay) firstDay = addDays(lastDay, -365);
     const trend = (await q(
       `SELECT to_char(d, 'YYYY-MM-DD') AS day, count(l.id)::int AS count
-         FROM generate_series(current_date - 29, current_date, interval '1 day') d
-         LEFT JOIN leads l ON l.created_at >= d AND l.created_at < d + interval '1 day' AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1))
-        GROUP BY d ORDER BY d`, [me])).rows;
-    // Where every deal stands today: still open, won or lost.
+         FROM generate_series($3::date::timestamp, $4::date::timestamp, interval '1 day') d
+         LEFT JOIN leads l ON l.created_at >= (d AT TIME ZONE $5::interval) AND l.created_at < ((d + interval '1 day') AT TIME ZONE $5::interval) AND ${WHO}
+        GROUP BY d ORDER BY d`, [me, own, firstDay, lastDay, tz])).rows;
+    // Deals closed in the period, won or lost, beside what is open now.
     const outcome = { open: 0, won: 0, lost: 0 };
     for (const r of (await q(
       `SELECT s.kind, count(*)::int AS n FROM leads l JOIN stages s ON s.id = l.stage_id
-        WHERE ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY s.kind`, [me])).rows) outcome[r.kind] = r.n;
+        WHERE ${WHO} AND (s.kind = 'open' OR (${CLOSED})) GROUP BY s.kind`, P)).rows) outcome[r.kind] = r.n;
     const lostReasons = (await q(
       `SELECT COALESCE(l.lost_reason_code, 'other') AS code, count(*)::int AS count FROM leads l JOIN stages s ON s.id = l.stage_id
-        WHERE s.kind = 'lost' AND ($1::uuid[] IS NULL OR l.owner_id = ANY($1)) GROUP BY 1 ORDER BY count DESC`, [me])).rows;
+        WHERE s.kind = 'lost' AND ${WHO} AND ${CLOSED} GROUP BY 1 ORDER BY count DESC`, P)).rows;
     return { byStage, byOwner, bySource, month, tasks, myTasks, trend, outcome, lostReasons };
   });
   res.json(data);
