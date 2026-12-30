@@ -1,6 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { api, getToken, setToken } from './lib/api.js';
 import { setWeekStart } from './lib/period.js';
+import { startChat } from './lib/wa.js';
+import NumberPick from './pages/NumberPick.jsx';
 import { t, getLang, setLang, roleLabel, initials } from './lib/i18n.js';
 import Icon from './lib/icons.jsx';
 import AuthPage from './pages/AuthPage.jsx';
@@ -106,7 +108,7 @@ export default function App() {
     return () => window.removeEventListener('branding', onChange);
   }, [user?.id, user?.platform]);
   // Open (or start) the WhatsApp conversation with a contact from anywhere in the app.
-  const openChat = async (contactId) => { const r = await api('/conversations', { method: 'POST', body: { contact_id: contactId } }); setChatId(r.id); setTab('inbox'); };
+  const openChat = async (contactId) => { const id = await startChat(contactId); if (id) { setChatId(id); setTab('inbox'); } }; // with several numbers and no chat yet, it asks which one
 
   const [settingsStart, setSettingsStart] = useState('integrations'); // which settings tab opens (the trial bar opens the subscription)
   const [expired, setExpired] = useState(false);   // the company's trial or paid period ended
@@ -239,6 +241,7 @@ export default function App() {
         </header>
         {trialDays !== null && <p className="trial-bar">{t('sub.trial')} {trialDays} {t('sub.days')}{can('settings.manage') && <button type="button" className="link" onClick={() => { setSettingsStart('subscription'); setTab('settings'); }}>{t('subs.see')}</button>}</p>}
         <main><Suspense fallback={<div className="center muted">{t('app.loading')}</div>}>{user.platform ? <PlatformPage /> : pages[tab]}</Suspense></main>
+        {!user.platform && <NumberPick />}
       </div>
       {/* Phones: the side menu becomes a bar at the bottom with the four everyday screens, and a sheet for the rest. */}
       {!user.platform && (

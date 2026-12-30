@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Thread } from './InboxPage.jsx';
+import { startChat as startWaChat } from '../lib/wa.js';
 import { api } from '../lib/api.js';
 import { t, dateTime, SOURCES, sourceLabel, money2 } from '../lib/i18n.js';
 import TaskModal from './TaskModal.jsx';
@@ -90,7 +91,7 @@ export default function LeadModal({ lead, pipelines, pipelineId, users, user, ca
   const loadChat = () => (lead?.contact_id ? api(`/conversations/by-contact/${lead.contact_id}`).then((r) => { setChat(r); return r; }).catch(() => setChat({ connected: false, conversation: null })) : Promise.resolve(null));
   // also for a contact with no number: someone who writes on WhatsApp with their number hidden still has a chat
   useEffect(() => { if (!isNew) loadChat().then((r) => { if (r?.conversation && (lead.source === 'whatsapp' || r.conversation.unread > 0)) setView('chat'); }); }, [lead?.id]);
-  const startChat = () => api('/conversations', { method: 'POST', body: { contact_id: lead.contact_id } }).then(loadChat).catch((err) => setError(err.message));
+  const startChat = () => startWaChat(lead.contact_id).then((id) => id && loadChat()).catch((err) => setError(err.message)); // with several numbers it asks which one first
 
   const toggleTask = (task) => api(`/tasks/${task.id}`, { method: 'PATCH', body: { done: !task.done_at } }).then(loadSide).catch((err) => setError(err.message));
 

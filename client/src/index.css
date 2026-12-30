@@ -1267,3 +1267,15 @@ textarea.item-text { display:block; width:100%; min-height:44px; resize:none; ov
 .period-chip button { width:22px; height:22px; padding:0; border:0; border-radius:50%; background:none; color:inherit; font-size:11px; display:grid; place-items:center; }
 .period-chip button:hover { background:rgba(0,0,0,.08); }
 .week-start select { max-width:220px; }
+
+/* ---- Several WhatsApp numbers: one block per number in settings; the number on each chat ---- */
+.wa-number { border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin:0 0 12px; }
+.wa-number > .ok-note { margin-top:0; } .wa-number > .actions { margin-top:8px; }
+.wa-number-form { margin-top:8px; } .wa-number-form > label { max-width:340px; }
+.wa-who { border:0; padding:0; margin:6px 0 0; } .wa-who legend { font-size:13px; font-weight:600; color:var(--muted); padding:0; margin-bottom:4px; }
+.wa-who > .check { display:inline-flex; margin-inline-end:18px; }
+.wa-tpl-number { display:flex; align-items:center; gap:8px; max-width:420px; } .wa-tpl-number select { width:auto; flex:1; }
+.conv-number { display:inline-block; max-width:100%; padding:1px 7px; border-radius:999px; background:var(--line-soft); color:var(--muted); font-size:11px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
+.conv-list .conv-filter-number { display:block; width:calc(100% - 24px); margin:0 12px 10px; }
+.conv .conv-number { align-self:flex-start; margin-top:3px; }
+.number-pick { display:flex; flex-direction:column; gap:8px; } .number-pick button { text-align:start; }

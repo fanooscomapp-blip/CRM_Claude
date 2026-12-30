@@ -73,14 +73,22 @@ function WhatsAppCard({ can }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const setT = (k) => (e) => setTpl({ ...tpl, [k]: e.target.value });
 
+  // A company can run several numbers. Templates belong to a number's WhatsApp account, so they are shown per number.
+  const [tplNumber, setTplNumber] = useState('');
+  const [people, setPeople] = useState([]);
   const load = async () => {
     try {
       const s = await api('/whatsapp/connection');
-      setSt(s); setF({ phone_number_id: s.phone_number_id || '', waba_id: s.waba_id || '', access_token: '' });
-      if (s.connected) setTemplates(await api('/whatsapp/templates').catch(() => []));
+      const only = s.numbers?.length === 1 ? s.numbers[0] : null;
+      setSt(s); setF({ phone_number_id: only?.phone_number_id || '', waba_id: only?.waba_id || '', access_token: '' });
+      const pick = s.numbers?.some((x) => x.id === tplNumber) ? tplNumber : s.numbers?.[0]?.id || '';
+      setTplNumber(pick);
+      if (s.connected) setTemplates(await api(`/whatsapp/templates${pick ? `?number_id=${pick}` : ''}`).catch(() => []));
     } catch (err) { setMsg({ ok: false, text: err.message }); }
   };
   useEffect(() => { load(); }, []);
+  const showTemplatesOf = async (id) => { setTplNumber(id); setTemplates(await api(`/whatsapp/templates?number_id=${id}`).catch(() => [])); };
+  useEffect(() => { if (can('integrations.manage')) api('/users').then(setPeople).catch(() => {}); }, []);
   const run = async (fn, okText) => { try { setMsg(null); await fn(); if (okText) setMsg({ ok: true, text: okText }); await load(); } catch (err) { setMsg({ ok: false, text: err.message }); } };
 
   const [signup, setSignup] = useState(null);
@@ -88,10 +96,11 @@ function WhatsAppCard({ can }) {
   useEffect(() => { if (can('integrations.manage')) api('/whatsapp/signup-config').then(setSignup).catch(() => setSignup({ ready: false })); }, []);
   // While a coexistence sync is running, keep the status fresh.
   useEffect(() => {
-    if (!st?.connected || !['requested', 'contacts', 'history'].includes(st.sync_status)) return undefined;
+    const syncing = (st?.numbers || []).some((x) => ['requested', 'contacts', 'history'].includes(x.sync_status));
+    if (!st?.connected || !syncing) return undefined;
     const id = setInterval(() => api('/whatsapp/connection').then((s2) => setSt((cur) => ({ ...cur, ...s2 }))).catch(() => {}), 8000);
     return () => clearInterval(id);
-  }, [st?.connected, st?.sync_status]);
+  }, [st?.connected, (st?.numbers || []).map((x) => x.sync_status).join()]);
 
   // Finish the connection with what Meta returned: the one-time code and, when its window reported them, the chosen account and number.
   const finishSignup = async (back) => {
@@ -118,24 +127,34 @@ function WhatsAppCard({ can }) {
 
   if (!st) return null;
   const manage = can('integrations.manage');
+  const numbers = st.numbers || [];
+  const several = numbers.length > 1 || st.number_limit > 1; // names and "who works it" only matter with more than one number
+  const room = st.can_add || numbers.length === 0;
   return (
     <section className="card">
       <h2>{t('was.title')}</h2>
       <p className="muted">{t('was.help')}</p>
       {!st.allowed ? <p className="error">{t('was.notInPlan')}</p> : (
         <>
-          {st.connected && (
-            <p className="ok-note">{t('was.connectedAs')} <b dir="ltr">{st.display_phone}</b>{st.verified_name ? ` (${st.verified_name})` : ''} · {st.mode === 'coexistence' ? t('es.modeCoex') : t('es.modeApi')}
-              {st.sync_status && <><br />{t(`sync.${st.sync_status}`)}{st.sync_status === 'history' && st.sync_progress != null ? ` (${st.sync_progress}%)` : ''}</>}
-            </p>
-          )}
-          {manage && (
+          {numbers.map((x) => (
+            <div key={x.id} className="wa-number">
+              <p className="ok-note">{t('was.connectedAs')} <b dir="ltr">{x.display_phone}</b>{x.label ? ` · ${x.label}` : ''}{x.verified_name ? ` (${x.verified_name})` : ''} · {x.mode === 'coexistence' ? t('es.modeCoex') : t('es.modeApi')}
+                {x.sync_status && <><br />{t(`sync.${x.sync_status}`)}{x.sync_status === 'history' && x.sync_progress != null ? ` (${x.sync_progress}%)` : ''}</>}
+              </p>
+              {x.over_limit && <p className="error">{t('was.overLimit')}</p>}
+              {manage && several && <NumberSettings number={x} people={people} onSaved={load} />}
+              {manage && <div className="actions"><button type="button" className="danger" onClick={() => window.confirm(t('was.disconnectConfirm')) && run(() => api(`/whatsapp/numbers/${x.id}`, { method: 'DELETE' }))}>{numbers.length > 1 ? t('was.disconnectThis') : t('was.disconnect')}</button></div>}
+            </div>
+          ))}
+          {manage && several && <p className="muted">{t('was.numbersUsed').replace('{n}', numbers.length).replace('{max}', st.number_limit)}</p>}
+          {manage && !room && <p className="muted">{t('was.limitNote').replace('{max}', st.number_limit)}</p>}
+          {manage && room && (
             <div className="es-box">
-              <button type="button" className="primary" disabled={busy || !signup?.ready} onClick={connectWithMeta}>{t('es.button')}</button>
+              <button type="button" className="primary" disabled={busy || !signup?.ready} onClick={connectWithMeta}>{numbers.length ? t('was.addNumber') : t('es.button')}</button>
               <p className="muted">{signup && !signup.ready ? t('es.notReady') : t('es.help')}</p>
             </div>
           )}
-          {manage && st.manual && (
+          {manage && st.manual && (room || numbers.length === 1) && (
             <details className="manual-connect"><summary>{t('es.manual')}</summary>
             <form onSubmit={(e) => { e.preventDefault(); run(async () => { const r = await api('/whatsapp/connection', { method: 'PUT', body: f }); if (!r.subscribed) throw new Error(`${t('was.notSubscribed')} ${r.subscribe_error || ''}`); }); }}>
               <div className="row">
@@ -145,16 +164,20 @@ function WhatsAppCard({ can }) {
               <label>{t('was.token')}<input dir="ltr" type="password" autoComplete="off" value={f.access_token} onChange={set('access_token')} required /></label>
               <p className="muted">{t('was.tokenNote')}</p>
               <div className="actions">
-                <button className="primary">{st.connected ? t('was.update') : t('was.connect')}</button>
+                <button className="primary">{numbers.some((x) => x.phone_number_id === f.phone_number_id) ? t('was.update') : t('was.connect')}</button>
               </div>
             </form>
             </details>
           )}
-          {manage && st.connected && <div className="actions"><button type="button" className="danger" onClick={() => window.confirm(t('was.disconnectConfirm')) && run(() => api('/whatsapp/connection', { method: 'DELETE' }))}>{t('was.disconnect')}</button></div>}
           {st.connected && <WaLeadMode st={st} manage={manage} onChanged={load} />}
           {st.connected && (
             <>
               <div className="form-section spaced-top">{t('was.templates')}</div>
+              {numbers.length > 1 && (
+                <label className="wa-tpl-number">{t('was.templatesOf')}
+                  <select value={tplNumber} onChange={(e) => showTemplatesOf(e.target.value)}>{numbers.map((x) => <option key={x.id} value={x.id}>{x.label || x.display_phone}</option>)}</select>
+                </label>
+              )}
               {templates.length > 0 && (
                 <table>
                   <thead><tr><th>{t('wa.template')}</th><th>{t('was.tplLang')}</th><th>{t('was.tplCategory')}</th><th>{t('team.status')}</th></tr></thead>
@@ -162,7 +185,7 @@ function WhatsAppCard({ can }) {
                 </table>
               )}
               {manage && (
-                <form className="spaced-top" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/whatsapp/templates', { method: 'POST', body: { ...tpl, examples: (tpl.examples || []).slice(0, tplVars) } }); setTpl({ ...tpl, name: '', body: '', examples: [] }); }, t('was.tplSent')); }}>
+                <form className="spaced-top" onSubmit={(e) => { e.preventDefault(); run(async () => { await api('/whatsapp/templates', { method: 'POST', body: { ...tpl, examples: (tpl.examples || []).slice(0, tplVars), ...(tplNumber ? { number_id: tplNumber } : {}) } }); setTpl({ ...tpl, name: '', body: '', examples: [] }); }, t('was.tplSent')); }}>
                   <div className="row">
                     <label>{t('was.tplName')}<input dir="ltr" value={tpl.name} onChange={setT('name')} pattern="[a-z0-9_]+" required /></label>
                     <label className="narrow-field">{t('was.tplLang')}<input dir="ltr" value={tpl.language} onChange={setT('language')} required /></label>
@@ -189,6 +212,33 @@ function WhatsAppCard({ can }) {
       )}
       {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
     </section>
+  );
+}
+
+// One number's own name, and who works it: everyone, or chosen employees (then only they see its chats).
+function NumberSettings({ number, people, onSaved }) {
+  const [label, setLabel] = useState(number.label || '');
+  const [restricted, setRestricted] = useState(Boolean(number.restricted));
+  const [ids, setIds] = useState(number.user_ids || []);
+  const [msg, setMsg] = useState(null);
+  const changed = label !== (number.label || '') || restricted !== Boolean(number.restricted) || [...ids].sort().join() !== [...(number.user_ids || [])].sort().join();
+  const save = async (e) => {
+    e.preventDefault(); setMsg(null);
+    try { await api(`/whatsapp/numbers/${number.id}`, { method: 'PATCH', body: { label: label.trim() || null, restricted, user_ids: restricted ? ids : [] } }); setMsg({ ok: true, text: t('smtp.saved') }); await onSaved(); }
+    catch (err) { setMsg({ ok: false, text: err.message }); }
+  };
+  return (
+    <form className="wa-number-form" onSubmit={save}>
+      <label>{t('was.numberName')}<input value={label} maxLength={60} placeholder={t('was.numberNamePh')} onChange={(e) => setLabel(e.target.value)} /></label>
+      <fieldset className="wa-who">
+        <legend>{t('was.who')}</legend>
+        <label className="check"><input type="radio" name={`who-${number.id}`} checked={!restricted} onChange={() => setRestricted(false)} />{t('was.whoAll')}</label>
+        <label className="check"><input type="radio" name={`who-${number.id}`} checked={restricted} onChange={() => setRestricted(true)} />{t('was.whoSome')}</label>
+        {restricted && <><UserChecks users={people} value={ids} onChange={setIds} /><p className="muted cust-hint">{t('was.whoNote')}</p></>}
+      </fieldset>
+      {msg && <p className={msg.ok ? 'ok-note' : 'error'}>{msg.text}</p>}
+      {changed && <div className="actions"><button className="primary">{t('common.save')}</button></div>}
+    </form>
   );
 }
 

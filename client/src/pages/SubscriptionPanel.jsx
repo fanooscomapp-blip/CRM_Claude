@@ -35,6 +35,7 @@ export function Lines({ lines, amount, currency }) {
   const ar = getLang() === 'ar';
   const text = (l) => (l.k === 'plan' ? `${t('pay.l.plan')} ${ar ? l.name : l.name_en || l.name} · ${cycleWord(l.cycle)}`
     : l.k === 'extra_users' ? `${l.qty} × ${t('pay.l.extra')} (${amt(l.unit)})`
+    : l.k === 'extra_numbers' ? `${l.qty} × ${t('pay.l.number')} (${amt(l.unit)})`
     : l.k === 'credit' ? `${t('pay.l.credit')} ${ar ? l.name : l.name_en || l.name}`
     : `${t('pay.l.prorate')} ${l.days} ${t('pay.l.of')} ${l.of} ${t('pay.l.days')}`);
   return (
@@ -50,15 +51,16 @@ export function Lines({ lines, amount, currency }) {
 // Choosing: the amount is asked from the server on every change, so what is shown is what will be ordered.
 function Checkout({ ask, sellsExtra, replacing, onClose, onDone }) {
   const [users, setUsers] = useState(ask.users ?? 0);
+  const [numbers, setNumbers] = useState(ask.numbers ?? 1); // extra WhatsApp numbers, when that is what is being bought
   const [q, setQ] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const body = { ...ask, users: ask.action === 'add_users' || sellsExtra ? users : undefined };
+  const body = ask.action === 'add_numbers' ? { action: 'add_numbers', numbers } : { ...ask, users: ask.action === 'add_users' || sellsExtra ? users : undefined };
   useEffect(() => {
     let live = true; setError('');
     api('/subscription/quote', { method: 'POST', body }).then((r) => { if (live) setQ(r); }).catch((e) => { if (live) { setQ(null); setError(e.message); } });
     return () => { live = false; };
-  }, [users]);
+  }, [users, numbers]);
   const order = async () => {
     setBusy(true);
     try { await api('/subscription/orders', { method: 'POST', body }); onDone(); } catch (e) { setError(e.message); setBusy(false); }
@@ -70,6 +72,9 @@ function Checkout({ ask, sellsExtra, replacing, onClose, onDone }) {
         <h2>{q ? t(`pay.kind.${q.kind}`) : t('pay.summary')}</h2>
         {(ask.action === 'add_users' || sellsExtra) && (!q || q.kind !== 'upgrade') && (
           <div className="pay-users"><span>{t(ask.action === 'add_users' ? 'pay.howMany' : 'pay.extraUsers')}</span><Stepper value={users} onChange={setUsers} min={ask.action === 'add_users' ? 1 : 0} label={t('pay.extraUsers')} /></div>
+        )}
+        {ask.action === 'add_numbers' && (
+          <div className="pay-users"><span>{t('pay.howManyNumbers')}</span><Stepper value={numbers} onChange={setNumbers} min={1} max={20} label={t('pay.howManyNumbers')} /></div>
         )}
         {q && <Lines lines={q.lines} amount={q.amount} currency={q.currency} />}
         {q && <p className="muted">{t(`pay.note.${q.kind}`)}</p>}
@@ -179,6 +184,9 @@ export default function SubscriptionPanel() {
   const canOrder = s.can_request && !reviewing;
   const myExtra = s.plan && s.paid_active ? extraFor(s.plan, s.country, s.billing_cycle === 'yearly') : null;
   const myPrice = s.plan ? priceFor(s.plan, s.country) : null;
+  // One more WhatsApp number: only inside a paid period, and only where the plan has a price for it.
+  const myNumber = s.plan && s.paid_active && myPrice ? (s.billing_cycle === 'yearly' ? myPrice.extra_number_yearly : myPrice.extra_number_monthly) ?? null : null;
+  const hasWa = !s.plan || s.plan.features?.whatsapp === true;
   const done = () => { setCheckout(null); load().then(() => top.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })); };
 
   return (
@@ -197,6 +205,14 @@ export default function SubscriptionPanel() {
           <div className="pay-add">
             <div><strong>{t('pay.addUsers')}</strong><span className="muted">{amt(myExtra)} {myPrice.currency} / {t('land.perUser')} / {s.billing_cycle === 'yearly' ? t('land.year') : t('land.month')} · {t('pay.addHelp')}</span></div>
             {canOrder && <><Stepper value={more} onChange={setMore} min={1} label={t('pay.howMany')} /><button type="button" className="primary" onClick={() => setCheckout({ ask: { action: 'add_users', users: more } })}>{t('pay.seeAmount')}</button></>}
+          </div>
+        )}
+        {hasWa && (s.number_limit > 1 || s.usage.numbers > 1 || myNumber != null) && <Meter label={t('pay.numbers')} used={s.usage.numbers} max={s.number_limit} />}
+        {hasWa && s.extra_numbers > 0 && <p className="muted">{t('pay.includes')} {s.plan?.wa_numbers ?? 1} {t('pay.planNumbers')} + {s.extra_numbers} {t('pay.extraWord')}</p>}
+        {hasWa && myNumber != null && (
+          <div className="pay-add">
+            <div><strong>{t('pay.addNumber')}</strong><span className="muted">{amt(myNumber)} {myPrice.currency} / {t('pay.numberEach')} / {s.billing_cycle === 'yearly' ? t('land.year') : t('land.month')} · {t('pay.addHelp')}</span></div>
+            {canOrder && <button type="button" className="primary" onClick={() => setCheckout({ ask: { action: 'add_numbers', numbers: 1 } })}>{t('pay.seeAmount')}</button>}
           </div>
         )}
         {error && <p className="error">{error}</p>}

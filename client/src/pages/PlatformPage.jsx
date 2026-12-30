@@ -5,18 +5,20 @@ import { t, dateOnly, dateTime, relTime, getLang } from '../lib/i18n.js';
 import { COUNTRIES } from '../lib/countries.js';
 import CompanyDetail from './CompanyDetail.jsx';
 
-const EMPTY_PLAN = { name: '', name_en: '', tagline: '', tagline_en: '', max_users: '', max_leads: '', whatsapp: false, meta: false, ai: false, is_default: false,
+const EMPTY_PLAN = { wa_numbers: 1, name: '', name_en: '', tagline: '', tagline_en: '', max_users: '', max_leads: '', whatsapp: false, meta: false, ai: false, is_default: false,
   price_model: 'flat', prices: [], is_public: false, is_featured: false, sort_order: 0, trial_days: 14 };
 // Prices are edited as rows (country, currency, monthly, yearly) and stored keyed by country.
 const toForm = (p) => ({ id: p.id, name: p.name, name_en: p.name_en || '', tagline: p.tagline || '', tagline_en: p.tagline_en || '', max_users: p.max_users ?? '', max_leads: p.max_leads ?? '',
   whatsapp: Boolean(p.features?.whatsapp), meta: Boolean(p.features?.meta), ai: Boolean(p.features?.ai), is_default: p.is_default,
   price_model: p.price_model || 'flat', is_public: Boolean(p.is_public), is_featured: Boolean(p.is_featured), sort_order: p.sort_order ?? 0, trial_days: p.trial_days ?? 14,
-  prices: Object.entries(p.prices || {}).map(([country, v]) => ({ country, currency: v.currency, monthly: v.monthly ?? '', yearly: v.yearly ?? '', extra_user_monthly: v.extra_user_monthly ?? '', extra_user_yearly: v.extra_user_yearly ?? '' })) });
+  prices: Object.entries(p.prices || {}).map(([country, v]) => ({ country, currency: v.currency, monthly: v.monthly ?? '', yearly: v.yearly ?? '', extra_user_monthly: v.extra_user_monthly ?? '', extra_user_yearly: v.extra_user_yearly ?? '',
+    extra_number_monthly: v.extra_number_monthly ?? '', extra_number_yearly: v.extra_number_yearly ?? '' })), wa_numbers: p.wa_numbers ?? 1 });
 const num = (v) => (v === '' || v == null ? null : Number(v));
 const toBody = (f) => ({ name: f.name, name_en: f.name_en || null, tagline: f.tagline || null, tagline_en: f.tagline_en || null, max_users: num(f.max_users), max_leads: num(f.max_leads),
   features: { whatsapp: f.whatsapp, meta: f.meta, ai: f.ai }, is_default: f.is_default, price_model: f.price_model, is_public: f.is_public, is_featured: f.is_featured,
   sort_order: Number(f.sort_order) || 0, trial_days: Number(f.trial_days) || 0,
-  prices: Object.fromEntries(f.prices.filter((r) => r.country && r.currency).map((r) => [r.country, { currency: r.currency.toUpperCase(), monthly: num(r.monthly), yearly: num(r.yearly), extra_user_monthly: num(r.extra_user_monthly), extra_user_yearly: num(r.extra_user_yearly) }])) });
+  prices: Object.fromEntries(f.prices.filter((r) => r.country && r.currency).map((r) => [r.country, { currency: r.currency.toUpperCase(), monthly: num(r.monthly), yearly: num(r.yearly), extra_user_monthly: num(r.extra_user_monthly), extra_user_yearly: num(r.extra_user_yearly),
+    extra_number_monthly: num(r.extra_number_monthly), extra_number_yearly: num(r.extra_number_yearly) }])), wa_numbers: Math.max(1, Number(f.wa_numbers) || 1) });
 
 function PlanRow({ plan, onSave, onDelete, isNew }) {
   const [f, setF] = useState(plan);
@@ -39,6 +41,7 @@ function PlanRow({ plan, onSave, onDelete, isNew }) {
         <label>{t('plat.maxUsers')}<input type="number" min="1" dir="ltr" value={f.max_users} onChange={set('max_users')} placeholder={t('plat.emptyUnlimited')} /></label>
         <label>{t('plat.maxLeads')}<input type="number" min="1" dir="ltr" value={f.max_leads} onChange={set('max_leads')} placeholder={t('plat.emptyUnlimited')} /></label>
         <label>{t('plat.trialDays')}<input type="number" min="0" max="365" dir="ltr" value={f.trial_days} onChange={set('trial_days')} /></label>
+        <label>{t('plan.waNumbers')}<input type="number" min="1" max="100" dir="ltr" value={f.wa_numbers} onChange={set('wa_numbers')} /></label>
       </div>
       <div className="plan-checks">
         <label className="check"><input type="checkbox" checked={f.whatsapp} onChange={set('whatsapp')} />{t('plat.whatsapp')}</label>
@@ -52,7 +55,7 @@ function PlanRow({ plan, onSave, onDelete, isNew }) {
       {f.prices.length > 0 && (
         <div className="table-wrap">
           <table className="prices">
-            <thead><tr><th>{t('land.country')}</th><th>{t('q.currency')}</th><th>{t('land.monthly')}</th><th>{t('land.yearly')}</th><th>{t('plat.extraMonthly')}</th><th>{t('plat.extraYearly')}</th><th /></tr></thead>
+            <thead><tr><th>{t('land.country')}</th><th>{t('q.currency')}</th><th>{t('land.monthly')}</th><th>{t('land.yearly')}</th><th>{t('plat.extraMonthly')}</th><th>{t('plat.extraYearly')}</th><th>{t('plan.extraNumberM')}</th><th>{t('plan.extraNumberY')}</th><th /></tr></thead>
             <tbody>
               {f.prices.map((r, i) => (
                 <tr key={i}>
@@ -66,6 +69,8 @@ function PlanRow({ plan, onSave, onDelete, isNew }) {
                   <td><input dir="ltr" type="number" min="0" step="0.01" value={r.yearly} onChange={(e) => setPrice(i, 'yearly', e.target.value)} aria-label={t('land.yearly')} /></td>
                   <td><input dir="ltr" type="number" min="0" step="0.01" value={r.extra_user_monthly} onChange={(e) => setPrice(i, 'extra_user_monthly', e.target.value)} aria-label={t('plat.extraMonthly')} /></td>
                   <td><input dir="ltr" type="number" min="0" step="0.01" value={r.extra_user_yearly} onChange={(e) => setPrice(i, 'extra_user_yearly', e.target.value)} aria-label={t('plat.extraYearly')} /></td>
+                  <td><input dir="ltr" type="number" min="0" step="0.01" value={r.extra_number_monthly} onChange={(e) => setPrice(i, 'extra_number_monthly', e.target.value)} aria-label={t('plan.extraNumberM')} /></td>
+                  <td><input dir="ltr" type="number" min="0" step="0.01" value={r.extra_number_yearly} onChange={(e) => setPrice(i, 'extra_number_yearly', e.target.value)} aria-label={t('plan.extraNumberY')} /></td>
                   <td><button type="button" className="danger" onClick={() => setF({ ...f, prices: f.prices.filter((_, j) => j !== i) })} aria-label={t('common.delete')}>✕</button></td>
                 </tr>
               ))}
@@ -73,7 +78,7 @@ function PlanRow({ plan, onSave, onDelete, isNew }) {
           </table>
         </div>
       )}
-      <button type="button" onClick={() => setF({ ...f, prices: [...f.prices, { country: used.includes('default') ? '' : 'default', currency: used.includes('default') ? '' : 'USD', monthly: '', yearly: '', extra_user_monthly: '', extra_user_yearly: '' }] })}>{t('plat.addPrice')}</button>
+      <button type="button" onClick={() => setF({ ...f, prices: [...f.prices, { country: used.includes('default') ? '' : 'default', currency: used.includes('default') ? '' : 'USD', monthly: '', yearly: '', extra_user_monthly: '', extra_user_yearly: '', extra_number_monthly: '', extra_number_yearly: '' }] })}>{t('plat.addPrice')}</button>
       <p className="muted">{t('plat.extraHelp')}</p>
       <h3>{t('plat.onSite')}</h3>
       <div className="plan-checks">
@@ -633,7 +638,9 @@ export default function PlatformPage() {
                         </td>
                         <td><Usage used={c.users} max={c.max_users} />
                           {c.max_users != null && <label className="extra-seats">{t('plat.extraSeats')}<input type="number" min="0" dir="ltr" defaultValue={c.extra_users} key={c.extra_users}
-                            onBlur={(e) => { const v = Math.max(0, Math.round(Number(e.target.value)) || 0); if (v !== c.extra_users) patchTenant(c.id, { extra_users: v }); }} /></label>}</td>
+                            onBlur={(e) => { const v = Math.max(0, Math.round(Number(e.target.value)) || 0); if (v !== c.extra_users) patchTenant(c.id, { extra_users: v }); }} /></label>}
+                          <label className="extra-seats" title={`${c.wa_used} / ${c.wa_numbers} ${t('plat.numbers')}`}>{t('plat.extraNumbers')}<input type="number" min="0" max="100" dir="ltr" defaultValue={c.extra_numbers} key={`n${c.extra_numbers}`}
+                            onBlur={(e) => { const v = Math.min(100, Math.max(0, Math.round(Number(e.target.value)) || 0)); if (v !== c.extra_numbers) patchTenant(c.id, { extra_numbers: v }); }} /></label></td>
                         <td><Usage used={c.leads} max={c.max_leads} />
                           <label className="extra-seats" title={`${t('plat.libUsed')} ${(Number(c.library_used) / 1048576).toFixed(1)} MB`}>{t('plat.library')}<input type="number" min="0" step="1" dir="ltr" defaultValue={c.library_mb} key={c.library_mb}
                             onBlur={(e) => { const v = Math.min(102400, Math.max(0, Math.round(Number(e.target.value)) || 0)); if (v !== c.library_mb) patchTenant(c.id, { library_mb: v }); }} /><span dir="ltr">MB</span></label>
@@ -694,7 +701,7 @@ export default function PlatformPage() {
                       <td>{p.max_leads ? Number(p.max_leads).toLocaleString('en') : t('subs.unlimited')}</td>
                       <td>{prices.length === 0 ? <span className="muted">{t('plat.noPrice')}</span> : prices.map(([k, v]) => <div key={k} className="price-line">{countryName(k)}: <span dir="ltr">{n(v.monthly)} / {n(v.yearly)} {v.currency}</span></div>)}</td>
                       <td>{prices.map(([k, v]) => <div key={k} className="price-line" dir="ltr">{v.extra_user_monthly == null && v.extra_user_yearly == null ? '—' : `${n(v.extra_user_monthly)} / ${n(v.extra_user_yearly)}`}</div>)}</td>
-                      <td>{[p.features?.whatsapp && t('plat.whatsapp'), p.features?.meta && t('plat.meta'), p.features?.ai && t('plat.ai')].filter(Boolean).map((x) => <span key={x} className="chip">{x}</span>)}</td>
+                      <td>{[p.features?.whatsapp && `${t('plat.whatsapp')}${p.wa_numbers > 1 ? ` ×${p.wa_numbers}` : ''}`, p.features?.meta && t('plat.meta'), p.features?.ai && t('plat.ai')].filter(Boolean).map((x) => <span key={x} className="chip">{x}</span>)}</td>
                       <td>{p.is_public ? <span className="badge active">{t('plat.shown')}</span> : <span className="badge">{t('plat.hidden')}</span>}
                         {p.is_featured && <span className="badge pending">{t('land.popular')}</span>}{p.is_default && <span className="badge">{t('plat.default')}</span>}</td>
                       <td>{p.tenants}</td>

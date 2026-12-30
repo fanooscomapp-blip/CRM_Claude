@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOnPulse, pulseNow } from '../lib/pulse.js';
 import { api, blobUrl } from '../lib/api.js';
+import { startChat } from '../lib/wa.js';
 import { t, initials, relTime, timeOnly, dateOnly, dayKey, getLang } from '../lib/i18n.js';
 
 const paramCount = (body) => new Set([...(body || '').matchAll(/\{\{(\d+)\}\}/g)].map((m) => m[1])).size;
@@ -24,7 +25,7 @@ function Media({ message }) {
 }
 
 // embedded = shown inside a deal card: the card already names the person, so the header is left out.
-export function Thread({ conv, users, can, onChanged, embedded = false }) {
+export function Thread({ conv, users, can, onChanged, embedded = false, several = false }) {
   const [data, setData] = useState(null);
   const [text, setText] = useState('');
   const [templates, setTemplates] = useState(null);
@@ -47,7 +48,7 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
   useEffect(() => { setData(null); count.current = 0; setError(''); setText(''); load(); const id = setInterval(() => { if (!document.hidden) load(); }, 20000); return () => clearInterval(id); }, [load]); // the slow timer only keeps the delivered/read ticks fresh
   useOnPulse('inbox', load); // a new message reloads the open conversation at once
   // Templates are only needed (and fetched from Meta) when free text is not allowed.
-  useEffect(() => { if (data && !data.window_open && templates === null) api('/whatsapp/templates').then((all) => setTemplates(all.filter((x) => x.status === 'APPROVED'))).catch(() => setTemplates([])); }, [data]);
+  useEffect(() => { if (data && !data.window_open && templates === null) api(`/whatsapp/templates${data.number?.id ? `?number_id=${data.number.id}` : ''}`).then((all) => setTemplates(all.filter((x) => x.status === 'APPROVED'))).catch(() => setTemplates([])); }, [data]);
 
   const send = async (body) => {
     setBusy(true); setError('');
@@ -78,6 +79,7 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
         <span className="avatar">{initials(conv.contact_name)}</span>
         <div className="thread-who"><strong>{conv.contact_name}</strong><small className="muted num" dir="ltr">{conv.phone || (conv.wa_username ? `@${conv.wa_username}` : t('wa.hiddenNumber'))}</small></div>
         {data?.deals.map((d) => <span key={d.id} className={`badge stage-${d.stage_kind}`}>{d.title} · {d.stage_name}</span>)}
+        {several && data?.number && <span className="conv-number" title={t('wa.number')}>{data.number.label || data.number.display_phone}</span>}
         <div className="spacer" />
         {data?.can_open_deal && can('leads.create') && <button type="button" className="primary small" onClick={() => setOpening(true)}>{t('wa.openDeal')}</button>}
         {data?.can_open_deal && can('leads.edit') && <button type="button" className="small" onClick={() => setIgnored(true)}>{t('wa.ignore')}</button>}
@@ -136,7 +138,8 @@ export function Thread({ conv, users, can, onChanged, embedded = false }) {
         </aside>
       )}
       {error && <div className="error">{error}</div>}
-      {data && can('leads.edit') && (data.window_open ? (
+      {data?.number?.over_limit && <p className="error wa-paused">{t('wa.paused')}</p>}
+      {data && can('leads.edit') && !data.number?.over_limit && (data.window_open ? (
         <form className="composer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) send({ text }); }}>
           <textarea rows="2" placeholder={t('wa.write')} value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (text.trim() && !busy) send({ text }); } }} />
@@ -233,7 +236,7 @@ function StartModal({ onClose, onStarted }) {
   const [contacts, setContacts] = useState([]);
   const [error, setError] = useState('');
   useEffect(() => { const timer = setTimeout(() => api(`/contacts${q ? `?q=${encodeURIComponent(q)}` : ''}`).then((all) => setContacts(all.filter((c) => c.phone).slice(0, 30))).catch(() => {}), 200); return () => clearTimeout(timer); }, [q]);
-  const start = (c) => api('/conversations', { method: 'POST', body: { contact_id: c.id } }).then((r) => onStarted(r.id)).catch((e) => setError(e.message));
+  const start = (c) => startChat(c.id).then((id) => id && onStarted(id)).catch((e) => setError(e.message)); // with several numbers it asks which one first
   return (
     <div className="overlay">
       <div className="card modal small" onClick={(e) => e.stopPropagation()}>
@@ -262,10 +265,11 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
   const [error, setError] = useState('');
 
   const [counts, setCounts] = useState({ ignored_new: 0 });
+  const [numberId, setNumberId] = useState(''); // with several numbers: show the chats of one
   const load = useCallback(() => {
     api('/conversations/counts').then(setCounts).catch(() => {});
-    return api(`/conversations?view=${view}${search ? `&q=${encodeURIComponent(search)}` : ''}`).then(setConvs).catch((e) => setError(e.message));
-  }, [search, view]);
+    return api(`/conversations?view=${view}${search ? `&q=${encodeURIComponent(search)}` : ''}${numberId ? `&number_id=${numberId}` : ''}`).then(setConvs).catch((e) => setError(e.message));
+  }, [search, view, numberId]);
   useEffect(() => { api('/whatsapp/connection').then(setStatus).catch((e) => setError(e.message)); api('/users').then(setUsers).catch(() => {}); }, []);
   useEffect(() => { const timer = setTimeout(load, search ? 250 : 0); return () => clearTimeout(timer); }, [load, search]);
   useOnPulse('inbox', load); // the list reloads when a message arrives, not on a timer
@@ -282,6 +286,9 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
     );
   }
   const active = convs.find((c) => c.id === activeId);
+  const numbers = status?.numbers || [];
+  const nameOf = Object.fromEntries(numbers.map((x) => [x.id, x.label || x.display_phone]));
+  const several = numbers.length > 1;
   return (
     <div className={`inbox ${active ? 'has-active' : ''}`}>
       <aside className="conv-list card">
@@ -292,6 +299,12 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
         <div className="conv-views" role="tablist" aria-label={t('nav.inbox')}>
           {['all', 'nodeal', 'ignored'].map((v) => <button key={v} type="button" role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{t(`wa.view.${v}`)}{v === 'ignored' && counts.ignored_new > 0 && <span className="unread" title={t('wa.ignoredNew')}>{counts.ignored_new}</span>}</button>)}
         </div>
+        {several && (
+          <select className="filter conv-filter-number" value={numberId} onChange={(e) => setNumberId(e.target.value)} aria-label={t('wa.number')}>
+            <option value="">{t('wa.allNumbers')}</option>
+            {numbers.map((x) => <option key={x.id} value={x.id}>{x.label ? `${x.label} · ${x.display_phone}` : x.display_phone}</option>)}
+          </select>
+        )}
         {error && <div className="error">{error}</div>}
         {convs.length === 0 && <p className="muted pad">{view === 'all' && !search ? t('wa.empty') : t('wa.emptyView')}</p>}
         {convs.map((c) => (
@@ -300,12 +313,13 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
             <span className="conv-main">
               <span className="conv-top"><strong>{c.contact_name}</strong>{c.live && !c.has_deal && !c.ignored && <span className="chip no-deal">{t('wa.noDeal')}</span>}<small className="muted">{relTime(c.last_message_at)}</small></span>
               <span className="conv-bottom"><span className="conv-preview">{c.last_preview}</span>{c.unread > 0 && c.id !== activeId && <span className="unread">{c.unread}</span>}</span>
+              {several && nameOf[c.number_id] && <span className="conv-number">{nameOf[c.number_id]}</span>}
             </span>
           </button>
         ))}
       </aside>
       {active
-        ? <div className="thread-col"><button className="link back" onClick={() => setActiveId(null)}>‹ {t('nav.inbox')}</button><Thread key={active.id} conv={active} users={users} can={can} onChanged={load} /></div>
+        ? <div className="thread-col"><button className="link back" onClick={() => setActiveId(null)}>‹ {t('nav.inbox')}</button><Thread key={active.id} conv={active} users={users} can={can} onChanged={load} several={several} /></div>
         : <div className="card empty-state thread-col"><p className="muted">{t('wa.pick')}</p></div>}
       {starting && <StartModal onClose={() => setStarting(false)} onStarted={async (id) => { setStarting(false); await load(); setActiveId(id); }} />}
     </div>

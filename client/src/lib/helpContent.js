@@ -252,6 +252,12 @@ const ar = [
         '[[wa.new]]: تبدأ محادثة مع جهة اتصال لها رقم.'],
       'الرسائل المرسلة من تطبيق الموبايل تظهر هنا وعليها [[wa.fromApp]]. وأول رسالة من رقم جديد تُنشئ جهة اتصال. أما الصفقة فتُفتح يدوياً أو تلقائياً حسب إعدادك (انظر «متى تصير المحادثة صفقة»).',
       'تحت كل رسالة حالتها: [[wa.status.sent]]، [[wa.status.delivered]]، [[wa.status.read]].' ] },
+    { id: 'wa-numbers', title: 'أكثر من رقم واتساب', keys: 'واتساب رقم ثاني أرقام فروع رقم إضافي من يرى الرقم', body: [
+      'باقتك تحدد عدد أرقام الواتساب. لربط رقم آخر: [[set.tab.integrations]] ← [[int.whatsapp]] ← [[was.addNumber]]. إن وصلت الحد، اشترِ رقماً إضافياً من [[set.tab.subscription]] ← [[pay.addNumber]]، أو رقِّ الباقة.',
+      ['لكل رقم [[was.numberName]] (مثل «فرع القاهرة») يظهر بجانب محادثاته في [[nav.inbox]]، مع فلتر بالرقم.',
+        '[[was.who]]: [[was.whoAll]] أو [[was.whoSome]]. في الحالة الثانية لا يرى محادثات الرقم إلا من اخترتهم ومن يدير الربط. ومن له صفقة مع العميل يبقى يرى محادثته.',
+        'الرد يخرج دائماً من نفس الرقم الذي كتب عليه العميل. وعند بدء محادثة جديدة مع عميل لم يراسلكم من قبل، يسألك النظام: [[wa.pickNumber]]'],
+      'إن صار عدد الأرقام المربوطة أكبر مما تسمح به الباقة، يبقى الرقم الأحدث يستقبل الرسائل لكن الإرسال منه يتوقف حتى تضيف رقماً لاشتراكك أو تفصل رقماً آخر.' ] },
     { id: 'wa-deals', title: 'متى تصير المحادثة صفقة', keys: 'واتساب صفقة تلقائي يدوي تجاهل ليس عميلا تنظيف بايبلاين كروت', body: [
       'ليس كل من يراسل رقم الشركة عميلاً. أنت تختار من يقرر: [[set.tab.integrations]] ← [[int.whatsapp]] ← [[wal.title]].',
       ['[[wal.manual]]. المحادثات الجديدة تظهر لكل من يعمل على [[nav.inbox]] وعليها [[wa.noDeal]].',
@@ -613,6 +619,12 @@ const en = [
         '[[wa.new]] starts a chat with a contact that has a number.'],
       'Messages sent from the mobile app show here marked [[wa.fromApp]]. The first message from a new number creates a contact. The deal is opened by hand or automatically, depending on your setting (see "When a chat becomes a deal").',
       'Under each message is its state: [[wa.status.sent]], [[wa.status.delivered]], [[wa.status.read]].' ] },
+    { id: 'wa-numbers', title: 'More than one WhatsApp number', keys: 'whatsapp second number numbers branches extra number who sees', body: [
+      'Your plan sets how many WhatsApp numbers you can run. To connect another: [[set.tab.integrations]] > [[int.whatsapp]] > [[was.addNumber]]. At the limit, buy an extra number from [[set.tab.subscription]] > [[pay.addNumber]], or move to a higher plan.',
+      ['Each number has a [[was.numberName]] (such as "Cairo branch") shown beside its chats in [[nav.inbox]], with a filter by number.',
+        '[[was.who]]: [[was.whoAll]] or [[was.whoSome]]. With the second, only the people you chose and whoever manages the integrations see that number\'s chats. Someone who has a deal with the customer keeps seeing that chat.',
+        'A reply always leaves from the number the customer wrote to. When you start a chat with someone who has not written before, the system asks: [[wa.pickNumber]]'],
+      'If more numbers are connected than the plan allows, the newest one goes on receiving, but sending from it stops until you add a number to your subscription or disconnect another.' ] },
     { id: 'wa-deals', title: 'When a chat becomes a deal', keys: 'whatsapp deal automatic manual ignore not a customer cleanup pipeline cards', body: [
       'Not everyone who writes to the company number is a customer. You choose who decides: [[set.tab.integrations]] > [[int.whatsapp]] > [[wal.title]].',
       ['[[wal.manual]]. New chats show to everyone working [[nav.inbox]], tagged [[wa.noDeal]].',
