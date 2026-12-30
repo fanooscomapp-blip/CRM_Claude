@@ -3,7 +3,8 @@ import { HttpError } from './errors.js';
 // Plan limits for the current tenant (q must be a tenant-scoped runner). NULL plan or NULL limit = unlimited.
 export async function tenantPlan(q) {
   const { rows } = await q(
-    `SELECT p.name, p.max_users + t.extra_users AS max_users, p.max_leads, p.features
+    `SELECT p.name, p.max_users + t.extra_users AS max_users, p.max_leads, p.features,
+            COALESCE(p.wa_numbers, 1) + t.extra_numbers AS wa_numbers -- how many WhatsApp numbers the company may run
        FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id`);
   return rows[0] || {};
 }

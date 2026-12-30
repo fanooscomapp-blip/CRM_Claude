@@ -566,10 +566,10 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   // the manual form belongs to the platform: a company sees and may use it only when the platform switched it on
   const h1Id = await tenantIdOf('h1');
   await api('PATCH', `/api/platform/tenants/${h1Id}`, { token: platformToken, body: { wa_manual: false } });
-  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: false, lead_mode: 'auto' });
+  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: false, lead_mode: 'auto', numbers: [], number_limit: 1, can_add: true });
   assert.equal((await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'good-token-000000000000000000' } })).status, 403);
   await api('PATCH', `/api/platform/tenants/${h1Id}`, { token: platformToken, body: { wa_manual: true } });
-  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: true, lead_mode: 'auto' });
+  assert.deepEqual((await api('GET', '/api/whatsapp/connection', { token })).body, { allowed: true, available: true, connected: false, manual: true, lead_mode: 'auto', numbers: [], number_limit: 1, can_add: true });
   // a wrong token is rejected by Meta and nothing is saved
   const bad = await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'bad-token-0000000000000000' } });
   assert.equal(bad.status, 400);
@@ -673,7 +673,7 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   // the other company sees nothing, cannot read or write this thread; an unknown number's webhook is ignored
   assert.equal((await api('GET', '/api/conversations', { token: other })).body.length, 0);
   assert.equal((await api('GET', `/api/conversations/${id}/messages`, { token: other })).status, 404);
-  assert.equal((await api('POST', `/api/conversations/${id}/messages`, { token: other, body: { text: 'x' } })).status, 400); // not connected
+  assert.equal((await api('POST', `/api/conversations/${id}/messages`, { token: other, body: { text: 'x' } })).status, 404); // another company's chat is simply not there
   const unknown = inbound('wamid.in.9', '201005559999', 'x'); unknown.entry[0].changes[0].value.metadata.phone_number_id = '000000';
   assert.equal((await hook(unknown)).status, 200);
   assert.equal((await api('GET', '/api/conversations', { token })).body.length, 1);
@@ -2992,4 +2992,162 @@ test('the first day of the week is the company\'s own setting', async () => {
   // another company is not touched
   const other = await signup('wk2');
   assert.equal((await api('GET', '/api/auth/me', { token: other })).body.tenant.week_start, 0);
+});
+
+test('several WhatsApp numbers: the plan limit, extra numbers bought or granted, each reply from its own number, and who sees each number', async () => {
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const P = (path, body, method = 'POST') => api(method, `/api/platform${path}`, { token: platformToken, body });
+  const A = `41${Date.now()}`; const B = `42${Date.now()}`; const C = `43${Date.now()}`;
+  let n = 0;
+  const inbound = (phoneId, from, text = 'hi') => { const raw = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId },
+    contacts: [{ wa_id: from, profile: { name: `N${from.slice(-2)}` } }], messages: [{ id: `wamid.mn.${phoneId}.${++n}`, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
+    return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  const plan = async (name, extra = {}, price = {}) => (await P('/plans', { name: `${name} ${uniq}`, max_users: 10, max_leads: null, features: { whatsapp: true, meta: true, ai: false },
+    is_public: true, prices: { default: { currency: 'USD', monthly: 100, yearly: 1000, ...price } }, ...extra })).body.id;
+  const one = await plan('One number', {}, { extra_number_monthly: 20, extra_number_yearly: 200 });
+  const closed = await plan('One number, none sold');
+  const gold = await plan('Gold numbers', { wa_numbers: 3 });
+  assert.deepEqual((await P('/plans', undefined, 'GET')).body.filter((p) => [one, gold].includes(p.id)).map((p) => [p.wa_numbers, p.prices.default.extra_number_monthly ?? null]).sort(), [[1, 20], [3, null]]);
+
+  const admin = await signup('mn', one);
+  const tid = await tenantIdOf('mn');
+  const connect = (phone, token = admin, waba = `9${phone.slice(0, 6)}`) => api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phone, waba_id: waba, access_token: 'good-token-000000000000000000' } });
+  const conn = async (token = admin) => (await api('GET', '/api/whatsapp/connection', { token })).body;
+  const ask = (path, body) => api('POST', `/api/subscription/${path}`, { token: admin, body });
+  const sub = async () => (await api('GET', '/api/subscription', { token: admin })).body;
+
+  // ---- the limit: the plan has one number
+  assert.equal((await connect(A)).status, 200);
+  let c = await conn();
+  assert.deepEqual([c.numbers.length, c.number_limit, c.can_add, c.numbers[0].over_limit], [1, 1, false, false]);
+  const second = await connect(B);
+  assert.deepEqual([second.status, second.body.error], [402, 'WhatsApp number limit reached for your plan']);
+  assert.equal((await connect(A)).status, 200, 'the same number can always be connected again');
+  assert.equal((await conn()).numbers.length, 1);
+
+  // ---- buying one: only inside a paid period, only where the plan sells them, for the days left
+  assert.equal((await ask('quote', { action: 'add_numbers', numbers: 1 })).status, 400, 'no paid period yet');
+  await pool.query("UPDATE tenants SET paid_until = CURRENT_DATE + 14, billing_cycle = 'monthly' WHERE id = $1", [tid]);
+  const whole = (await pool.query("SELECT ((CURRENT_DATE + 14) - ((CURRENT_DATE + 14) - interval '1 month')::date)::int AS n")).rows[0].n;
+  const part = (v) => Math.round(v * 15 / whole * 100) / 100;
+  const q1 = (await ask('quote', { action: 'add_numbers', numbers: 1 })).body;
+  assert.deepEqual([q1.kind, q1.amount, q1.numbers_qty, q1.users_qty, q1.lines[0]], ['add_numbers', part(20), 1, 0, { k: 'extra_numbers', qty: 1, unit: 20, amount: 20 }]);
+  assert.equal((await ask('quote', { action: 'add_numbers', numbers: 0 })).status, 400);
+  const o1 = (await ask('orders', { action: 'add_numbers', numbers: 1 })).body;
+  await ask(`orders/${o1.id}/submit`, { payment_ref: 'IP-NUM-1' });
+  assert.equal((await connect(B)).status, 402, 'not before the payment is confirmed');
+  assert.equal((await P(`/orders/${o1.id}/confirm`, {})).status, 200);
+  let s = await sub();
+  assert.deepEqual([s.extra_numbers, s.number_limit, s.usage.numbers, s.extra_users], [1, 2, 1, 0]);
+  assert.equal((await connect(B)).status, 200);
+  assert.equal((await connect(C)).status, 402);
+  // the next period carries the extra number and charges for it; a plan that sells none refuses to add more
+  const renew = (await ask('quote', { action: 'plan', plan_id: one })).body;
+  assert.deepEqual([renew.kind, renew.amount, renew.numbers_qty, renew.lines.map((l) => [l.k, l.amount])], ['renew', 120, 1, [['plan', 100], ['extra_numbers', 20]]]);
+  await pool.query('UPDATE tenants SET plan_id = $2 WHERE id = $1', [tid, closed]);
+  assert.deepEqual([(await ask('quote', { action: 'add_numbers', numbers: 1 })).status, (await ask('quote', { action: 'add_numbers', numbers: 1 })).body.error], [400, 'Extra WhatsApp numbers are not available on this plan']);
+  const keep = (await ask('quote', { action: 'plan', plan_id: closed })).body;
+  assert.deepEqual([keep.amount, keep.numbers_qty], [100, 1], 'a number held on a plan that sells none stays, at no charge');
+  await pool.query('UPDATE tenants SET plan_id = $2 WHERE id = $1', [tid, one]);
+
+  // ---- two numbers side by side
+  c = await conn();
+  const [na, nb] = c.numbers;
+  assert.deepEqual([c.numbers.length, c.number_limit, c.can_add, na.phone_number_id, nb.phone_number_id, nb.restricted, nb.user_ids], [2, 2, false, A, B, false, []]);
+  assert.equal((await api('PATCH', `/api/whatsapp/numbers/${nb.id}`, { token: admin, body: { label: 'Cairo branch' } })).body.label, 'Cairo branch');
+  // the same customer writes to both: two chats, each on its own number
+  await inbound(A, '201500000001', 'to A'); await inbound(B, '201500000001', 'to B');
+  const convs = async (token, q = '') => (await api('GET', `/api/conversations${q}`, { token })).body;
+  let list = await convs(admin);
+  assert.deepEqual(list.map((x) => x.number_id).sort(), [na.id, nb.id].sort());
+  assert.equal(new Set(list.map((x) => x.contact_id)).size, 1, 'one contact');
+  const onA = list.find((x) => x.number_id === na.id); const onB = list.find((x) => x.number_id === nb.id);
+  assert.deepEqual((await convs(admin, `?number_id=${nb.id}`)).map((x) => x.id), [onB.id]);
+  // each reply leaves from the number the customer wrote to
+  const sentFrom = async (convId, token = admin) => { const from = graphCalls.length; const r = await api('POST', `/api/conversations/${convId}/messages`, { token, body: { text: 'ok' } });
+    return [r.status, (graphCalls.slice(from).find((g) => g.url.includes('/messages'))?.url || '').split('/').filter(Boolean).at(-2)]; };
+  assert.deepEqual(await sentFrom(onB.id), [201, B]);
+  assert.deepEqual(await sentFrom(onA.id), [201, A]);
+  const thread = (await api('GET', `/api/conversations/${onB.id}/messages`, { token: admin })).body;
+  assert.deepEqual([thread.number.id, thread.number.label, thread.number.over_limit], [nb.id, 'Cairo branch', false]);
+  // templates are read from the account of the number asked for
+  const before = graphCalls.length;
+  await api('GET', `/api/whatsapp/templates?number_id=${nb.id}`, { token: admin });
+  assert.ok(graphCalls.slice(before).some((g) => g.url.startsWith(`/9${B.slice(0, 6)}/message_templates`)));
+
+  // ---- who sees each number
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const mk = async (name) => { const email = `${name.toLowerCase()}-mn-${uniq}@example.com`;
+    const u = await api('POST', '/api/users', { token: admin, body: { name, email, password, role_id: role } }); return { id: u.body.id, token: (await login(email)).body.token }; };
+  const aya = await mk('Aya'); const bilal = await mk('Bilal');
+  const unread = async (token) => (await api('GET', '/api/pulse', { token })).body.unread;
+  const bells = async (token) => (await api('GET', '/api/notifications', { token })).body.items.filter((x) => x.type === 'whatsapp_message').length;
+  await inbound(B, '201500000002', 'new on B');
+  assert.deepEqual([(await convs(aya.token)).length, (await convs(bilal.token)).length], [3, 3], 'open to everyone until it is kept to a few');
+  const bilalBells = await bells(bilal.token); const ayaBells = await bells(aya.token);
+  const kept = await api('PATCH', `/api/whatsapp/numbers/${nb.id}`, { token: admin, body: { restricted: true, user_ids: [aya.id, '00000000-0000-4000-8000-000000000000'] } });
+  assert.deepEqual([kept.status, kept.body.restricted, kept.body.user_ids], [200, true, [aya.id]], 'only real people of this company are kept');
+  assert.equal((await api('PATCH', `/api/whatsapp/numbers/${nb.id}`, { token: aya.token, body: { restricted: false } })).status, 403);
+  assert.deepEqual([(await convs(admin)).length, (await convs(aya.token)).length, (await convs(bilal.token)).map((x) => x.number_id)], [3, 3, [na.id]]);
+  const hidden = (await convs(aya.token)).find((x) => x.number_id === nb.id && x.contact_name === 'N02');
+  assert.equal((await api('GET', `/api/conversations/${hidden.id}/messages`, { token: bilal.token })).status, 404);
+  assert.equal((await api('POST', `/api/conversations/${hidden.id}/messages`, { token: bilal.token, body: { text: 'x' } })).status, 404);
+  // the lists of numbers: the manager sees everything, an employee only the numbers open to them and nothing of Meta's ids
+  assert.deepEqual((await conn(bilal.token)).numbers.map((x) => [x.id, x.phone_number_id, x.user_ids]), [[na.id, undefined, undefined]]);
+  assert.deepEqual((await conn(aya.token)).numbers.map((x) => x.id), [na.id, nb.id]);
+  // a new chat on the kept number: its people and the manager are told, the others are not, and their count stays
+  const bilalUnread = await unread(bilal.token);
+  await inbound(B, '201500000003', 'another on B');
+  assert.deepEqual([await bells(aya.token) - ayaBells, await bells(bilal.token) - bilalBells, await unread(bilal.token) - bilalUnread], [1, 0, 0]);
+  // ...but a chat whose deal is Bilal's stays his, on whatever number it runs
+  const opened = await api('POST', `/api/conversations/${hidden.id}/lead`, { token: admin, body: { owner_id: bilal.id } });
+  assert.equal(opened.status, 201);
+  assert.deepEqual((await convs(bilal.token)).map((x) => x.id).sort(), [onA.id, hidden.id].sort());
+  assert.deepEqual(await sentFrom(hidden.id, bilal.token), [201, B]);
+
+  // ---- starting a chat from a card: with two numbers and nothing to go by, the screen has to ask
+  const lead = (await api('POST', '/api/leads', { token: admin, body: { name: 'Fresh', phone: '+201500000009' } })).body;
+  const contactOf = async (id) => (await pool.query('SELECT contact_id FROM leads WHERE id = $1', [id])).rows[0].contact_id;
+  const contactId = await contactOf(lead.id);
+  const by = (await api('GET', `/api/conversations/by-contact/${contactId}`, { token: admin })).body;
+  assert.deepEqual([by.conversation, by.numbers.map((x) => x.id)], [null, [na.id, nb.id]]);
+  const start = (body, token = admin) => api('POST', '/api/conversations', { token, body: { contact_id: contactId, ...body } });
+  assert.deepEqual([(await start({})).status, (await start({})).body.error], [400, 'Choose which number to send from']);
+  const started = await start({ number_id: nb.id });
+  assert.equal(started.status, 201);
+  assert.equal((await start({})).body.id, started.body.id, 'afterwards it is the number already in use with them');
+  assert.equal((await start({ number_id: nb.id }, bilal.token)).status, 404, 'not from a number closed to them');
+  // Bilal has one number open: no question to ask
+  const lead2 = (await api('POST', '/api/leads', { token: admin, body: { name: 'Fresh two', phone: '+201500000010', owner_id: bilal.id } })).body;
+  const contact2 = await contactOf(lead2.id);
+  const viaA = await api('POST', '/api/conversations', { token: bilal.token, body: { contact_id: contact2 } });
+  assert.equal(viaA.status, 201);
+  assert.equal((await convs(bilal.token)).find((x) => x.id === viaA.body.id).number_id, na.id);
+
+  // ---- a smaller allowance: the newer number goes on receiving, sending from it is paused
+  assert.equal((await P(`/tenants/${tid}`, { extra_numbers: 0 }, 'PATCH')).status, 200);
+  c = await conn();
+  assert.deepEqual([c.number_limit, c.numbers.map((x) => x.over_limit)], [1, [false, true]]);
+  await inbound(B, '201500000002', 'still arriving');
+  assert.equal((await api('GET', `/api/conversations/${hidden.id}/messages`, { token: admin })).body.messages.at(-1).body, 'still arriving');
+  const paused = await api('POST', `/api/conversations/${hidden.id}/messages`, { token: admin, body: { text: 'x' } });
+  assert.deepEqual([paused.status, paused.body.error], [402, 'This number is beyond your plan: it receives messages, but sending from it is paused']);
+  assert.deepEqual(await sentFrom(onA.id), [201, A]);
+  assert.equal((await api('GET', `/api/conversations/${hidden.id}/messages`, { token: admin })).body.number.over_limit, true);
+  // the platform can grant numbers by hand
+  assert.equal((await P(`/tenants/${tid}`, { extra_numbers: 2 }, 'PATCH')).status, 200);
+  assert.equal((await connect(C)).status, 200);
+  assert.deepEqual([(await conn()).numbers.length, (await conn()).number_limit, (await P(`/tenants?page=1&q=${encodeURIComponent(emailOf('mn'))}`, undefined, 'GET')).body.items[0].wa_used], [3, 3, 3]);
+
+  // ---- disconnecting one number takes its chats and leaves the others
+  assert.equal((await api('DELETE', '/api/whatsapp/connection', { token: admin })).status, 400, 'with several numbers it has to be said which');
+  assert.equal((await api('DELETE', `/api/whatsapp/numbers/${nb.id}`, { token: aya.token })).status, 403);
+  assert.equal((await api('DELETE', `/api/whatsapp/numbers/${nb.id}`, { token: admin })).status, 204);
+  assert.deepEqual([(await conn()).numbers.map((x) => x.phone_number_id), (await convs(admin)).every((x) => x.number_id === na.id)], [[A, C], true]);
+  // a freed number can be connected by another company; this company's numbers cannot be touched from there
+  const other = await signup('mn2', gold);
+  assert.deepEqual([(await conn(other)).number_limit, (await connect(B, other)).status, (await connect(A, other)).status], [3, 200, 409]);
+  assert.equal((await api('PATCH', `/api/whatsapp/numbers/${na.id}`, { token: other, body: { label: 'x' } })).status, 404);
+  assert.equal((await api('DELETE', `/api/whatsapp/numbers/${na.id}`, { token: other })).status, 404);
+  assert.equal((await conn()).numbers.length, 2);
 });

@@ -115,10 +115,26 @@ export { conversationFor };
 // Who may see a conversation. $1 = the user ids this person may see (null = everyone); alias cv.
 // Their own and their team's chats and deals - and, when the company opens deals by hand, the live
 // chats that nobody owns yet and that have no deal: anyone working the chat screen can pick those up.
-export const CONV_VISIBLE = `($1::uuid[] IS NULL OR cv.assigned_to = ANY($1)
+// On top of that, a number can be kept to chosen employees: then its chats show only to them, to whoever manages
+// the integrations, and to the person a chat or its deal already belongs to (so nobody loses a deal they are
+// working when they are taken off a number). The person comes from the request (see withTenant).
+const ME = "NULLIF(current_setting('app.user_id', true), '')::uuid";
+export const NUMBER_OPEN_TO_ME = (conn) => `(NOT EXISTS (SELECT 1 FROM whatsapp_connections wc WHERE wc.id = ${conn} AND wc.restricted)
+  OR current_setting('app.wa_all', true) = '1'
+  OR EXISTS (SELECT 1 FROM whatsapp_connection_users wu WHERE wu.connection_id = ${conn} AND wu.user_id = ${ME}))`;
+export const CONV_VISIBLE = `(($1::uuid[] IS NULL OR cv.assigned_to = ANY($1)
   OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = ANY($1))
   OR (cv.live AND cv.assigned_to IS NULL AND NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id)
-      AND (SELECT t.wa_lead_mode FROM tenants t WHERE t.id = cv.tenant_id) = 'manual'))`;
+      AND (SELECT t.wa_lead_mode FROM tenants t WHERE t.id = cv.tenant_id) = 'manual'))
+  AND (${NUMBER_OPEN_TO_ME('cv.connection_id')} OR cv.assigned_to = ${ME}
+       OR EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id AND l.owner_id = ${ME})))`;
+
+// The numbers a company may run: the plan's own plus the extra ones it holds. Numbers beyond that (after a move to
+// a smaller plan) stay connected and keep receiving, but nothing can be sent from them: the oldest ones stay in use.
+export async function numberLimit(q) {
+  return (await q('SELECT COALESCE(p.wa_numbers, 1) + t.extra_numbers AS n FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id')).rows[0]?.n ?? 1;
+}
+export const OVER_LIMIT = (limit) => `(SELECT count(*) FROM whatsapp_connections o WHERE (o.created_at, o.id) < (w.created_at, w.id)) >= ${Number(limit)}`;
 
 // A first message from someone with no open deal becomes a new lead (source: whatsapp), within the plan limit.
 // With automatic distribution on, the lead (and its conversation) goes straight to the next available person.
@@ -219,9 +235,13 @@ export async function processWebhook(payload) {
             await q(`INSERT INTO notifications (tenant_id, user_id, type, title, conversation_id) VALUES ($1,$2,'whatsapp_message',$3,$4)`, [conn.tenant_id, conv.assigned_to, contact.name, convId]);
           } else if (mode === 'manual' && conv.no_deal && before?.unread === 0) {
             // Nobody owns this chat yet: tell everyone who can open a deal from it - once, when it turns unread, not per message.
+            // On a number kept to chosen employees, only they (and whoever manages the integrations) are told.
             await q(`INSERT INTO notifications (tenant_id, user_id, type, title, conversation_id)
                      SELECT $1, u.id, 'whatsapp_message', $2, $3 FROM users u JOIN roles r ON r.id = u.role_id
-                      WHERE u.is_active AND (r.is_system OR r.permissions ? 'leads.create')`, [conn.tenant_id, contact.name, convId]);
+                      WHERE u.is_active AND (r.is_system OR r.permissions ? 'leads.create')
+                        AND (NOT EXISTS (SELECT 1 FROM whatsapp_connections wc WHERE wc.id = $4 AND wc.restricted)
+                             OR r.is_system OR r.permissions ? 'integrations.manage'
+                             OR EXISTS (SELECT 1 FROM whatsapp_connection_users wu WHERE wu.connection_id = $4 AND wu.user_id = u.id))`, [conn.tenant_id, contact.name, convId, conn.id]);
           }
         }
         // Messages the business sent from the WhatsApp Business mobile app (coexistence): show them, never re-send.

@@ -4,7 +4,7 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { systemQuery } from '../db/index.js';
 import { requirePermission } from '../middleware/auth.js';
 import { encrypt, decrypt } from '../lib/crypto.js';
-import { graph, conversationFor, getMeta, CONV_VISIBLE, waRecipient } from '../lib/whatsapp.js';
+import { graph, conversationFor, getMeta, CONV_VISIBLE, waRecipient, numberLimit, OVER_LIMIT, NUMBER_OPEN_TO_ME } from '../lib/whatsapp.js';
 import crypto from 'node:crypto';
 import { tenantPlan, assertLeadSlot } from '../lib/limits.js';
 import { insertLead } from './crm.js';
@@ -23,19 +23,42 @@ const scope = (req) => req.scopeIds;
 const VISIBLE = CONV_VISIBLE;
 const leadMode = async (req) => (await systemQuery('SELECT wa_lead_mode FROM tenants WHERE id = $1', [req.user.tenant_id])).rows[0]?.wa_lead_mode || 'manual';
 
-const connection = async (q) => (await q('SELECT * FROM whatsapp_connections ORDER BY created_at LIMIT 1')).rows[0];
-const requireConnection = async (q) => {
-  const c = await connection(q);
+// A company can run several numbers. With no id, the first (oldest) one: what a single-number company has.
+const connection = async (q, id = null) => (await q('SELECT * FROM whatsapp_connections WHERE ($1::uuid IS NULL OR id = $1) ORDER BY created_at, id LIMIT 1', [id])).rows[0];
+const requireConnection = async (q, id = null) => {
+  const c = await connection(q, id);
+  if (!c && id) throw notFound();
   if (!c || !c.token_enc) throw new HttpError(400, 'WhatsApp is not connected');
   return { ...c, token: decrypt(c.token_enc) };
+};
+// The company's numbers as the screens show them. Whoever manages the integrations sees all of them and who works
+// each; everyone else sees the numbers open to them, by name.
+const NUMBER = `w.id, w.label, w.mode, w.phone_number_id, w.waba_id, w.display_phone, w.verified_name, w.status, w.sync_status, w.sync_progress,
+  w.restricted, w.created_at, (w.token_enc IS NOT NULL) AS connected`;
+const listNumbers = async (q, req) => {
+  const limit = await numberLimit(q);
+  const all = req.can('integrations.manage');
+  const rows = (await q(
+    `SELECT ${NUMBER}, ${OVER_LIMIT(limit)} AS over_limit,
+            ARRAY(SELECT wu.user_id FROM whatsapp_connection_users wu WHERE wu.connection_id = w.id) AS user_ids
+       FROM whatsapp_connections w WHERE ${NUMBER_OPEN_TO_ME('w.id')} ORDER BY w.created_at, w.id`)).rows;
+  const total = all ? rows.length : (await q('SELECT count(*)::int AS n FROM whatsapp_connections')).rows[0].n;
+  return { limit, total, numbers: all ? rows : rows.map(({ user_ids: _u, waba_id: _w, phone_number_id: _p, ...r }) => r) };
+};
+// A new number needs a free place within the plan. A number the company already holds can always be connected again.
+const assertNumberSlot = async (q, phoneNumberId) => {
+  if ((await q('SELECT 1 FROM whatsapp_connections WHERE phone_number_id = $1', [String(phoneNumberId)])).rowCount) return;
+  const used = (await q('SELECT count(*)::int AS n FROM whatsapp_connections')).rows[0].n;
+  if (used >= await numberLimit(q)) throw new HttpError(402, 'WhatsApp number limit reached for your plan');
 };
 
 // ---- Connection. Companies connect with Meta's sign-up; the manual form is switched on per company by the platform. ----
 const manualAllowed = async (req) => (await systemQuery('SELECT wa_manual FROM tenants WHERE id = $1', [req.user.tenant_id])).rows[0]?.wa_manual === true;
 router.get('/whatsapp/connection', async (req, res) => {
-  const c = await req.db(connection);
+  const { c, list } = await req.db(async (q) => ({ c: await connection(q), list: await listNumbers(q, req) }));
   const plan = req.user.plan;
   res.json({
+    numbers: list.numbers, number_limit: list.limit, can_add: list.total < list.limit, // several numbers: the fields below describe the first one
     allowed: !plan?.name || plan.features?.whatsapp === true,
     available: await req.db((q) => channelAvailable(q, 'whatsapp')), // false = not opened to companies yet ("coming soon")
     connected: Boolean(c?.token_enc),
@@ -66,11 +89,13 @@ router.put('/whatsapp/connection', requirePermission('integrations.manage'), req
     await req.db(async (q) => {
       const plan = await tenantPlan(q);
       if (plan.name && plan.features?.whatsapp !== true) throw new HttpError(402, 'WhatsApp is not included in your plan');
-      const cur = await connection(q);
+      // The same number again refreshes its details; another number is added beside it, if the plan has room.
+      const cur = (await q('SELECT id FROM whatsapp_connections WHERE phone_number_id = $1', [b.phone_number_id])).rows[0];
       if (cur) {
         await q(`UPDATE whatsapp_connections SET phone_number_id = $2, waba_id = $3, token_enc = $4, display_phone = $5, verified_name = $6, status = 'connected' WHERE id = $1`,
           [cur.id, b.phone_number_id, b.waba_id, tokenEnc, info.display_phone_number || null, info.verified_name || null]);
       } else {
+        await assertNumberSlot(q, b.phone_number_id);
         await q(`INSERT INTO whatsapp_connections (tenant_id, mode, phone_number_id, waba_id, token_enc, display_phone, verified_name, status)
                  VALUES ($1,'cloud_api',$2,$3,$4,$5,$6,'connected')`,
           [req.user.tenant_id, b.phone_number_id, b.waba_id, tokenEnc, info.display_phone_number || null, info.verified_name || null]);
@@ -184,6 +209,8 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
     phoneId = numbers.data?.[0]?.id;
     if (!phoneId) throw new HttpError(400, 'WhatsApp: this account has no phone number');
   }
+  // No room for another number: say so before anything is registered or subscribed at Meta.
+  await req.db((q) => assertNumberSlot(q, phoneId));
   const info = await graph(`${phoneId}?fields=display_phone_number,verified_name,is_on_biz_app,platform_type`, { token });
   const coexistence = b.coexistence || info.is_on_biz_app === true;
   console.log(`whatsapp signup: tenant ${req.user.tenant_id} number ${phoneId} coexistence=${coexistence}`);
@@ -202,7 +229,8 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
   let connId;
   try {
     connId = await req.db(async (q) => {
-      const cur = await connection(q);
+      const cur = (await q('SELECT id FROM whatsapp_connections WHERE phone_number_id = $1', [String(phoneId)])).rows[0];
+      if (!cur) await assertNumberSlot(q, phoneId);
       const vals = [coexistence ? 'coexistence' : 'cloud_api', phoneId, b.waba_id, encrypt(token), info.display_phone_number || null, info.verified_name || null, b.business_id || null, pinEnc, coexistence ? 'requested' : null];
       if (cur) {
         await q(`UPDATE whatsapp_connections SET mode = $2, phone_number_id = $3, waba_id = $4, token_enc = $5, display_phone = $6, verified_name = $7,
@@ -231,14 +259,49 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
   res.json({ ok: true, mode: coexistence ? 'coexistence' : 'cloud_api', display_phone: info.display_phone_number || null, sync_error: syncError });
 });
 
-router.delete('/whatsapp/connection', requirePermission('integrations.manage'), async (req, res) => {
-  await req.db((q) => q('DELETE FROM whatsapp_connections'));
+// Disconnect one number (its chats go with it). Without an id this is the company's only number.
+const disconnect = async (req, res) => {
+  const id = uuid.optional().parse(req.params.id || req.query.id);
+  await req.db(async (q) => {
+    if (!id && (await q('SELECT count(*)::int AS n FROM whatsapp_connections')).rows[0].n > 1) throw new HttpError(400, 'Choose which number to disconnect');
+    const r = await q('DELETE FROM whatsapp_connections WHERE ($1::uuid IS NULL OR id = $1)', [id || null]);
+    if (id && !r.rowCount) throw notFound();
+  });
   res.status(204).end();
+};
+router.delete('/whatsapp/connection', requirePermission('integrations.manage'), disconnect);
+router.delete('/whatsapp/numbers/:id', requirePermission('integrations.manage'), disconnect);
+
+// A number's own name, and who works it: everyone, or chosen employees.
+router.patch('/whatsapp/numbers/:id', requirePermission('integrations.manage'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const b = z.object({
+    label: z.string().trim().max(60).nullable().optional(),
+    restricted: z.boolean().optional(),
+    user_ids: z.array(uuid).max(500).optional(),
+  }).parse(req.body);
+  const out = await req.db(async (q) => {
+    const cur = (await q('SELECT id FROM whatsapp_connections WHERE id = $1', [id])).rows[0];
+    if (!cur) throw notFound();
+    if (b.label !== undefined || b.restricted !== undefined) {
+      await q('UPDATE whatsapp_connections SET label = CASE WHEN $2::boolean THEN $3 ELSE label END, restricted = COALESCE($4, restricted) WHERE id = $1',
+        [id, b.label !== undefined, b.label || null, b.restricted ?? null]);
+    }
+    if (b.user_ids) {
+      await q('DELETE FROM whatsapp_connection_users WHERE connection_id = $1', [id]);
+      // only real, active people of this company
+      await q(`INSERT INTO whatsapp_connection_users (tenant_id, connection_id, user_id)
+               SELECT $1, $2, u.id FROM users u WHERE u.id = ANY($3::uuid[]) AND u.is_active`, [req.user.tenant_id, id, b.user_ids]);
+    }
+    return (await listNumbers(q, req)).numbers.find((n) => n.id === id);
+  });
+  res.json(out);
 });
 
 // ---- Templates (live from Meta) ----
 router.get('/whatsapp/templates', async (req, res) => {
-  const c = await req.db(requireConnection);
+  const numberId = uuid.optional().parse(req.query.number_id); // templates belong to the number's WhatsApp account
+  const c = await req.db((q) => requireConnection(q, numberId || null));
   const data = await graph(`${c.waba_id}/message_templates?fields=name,language,status,category,components&limit=200`, { token: c.token });
   res.json((data.data || []).map((tpl) => ({
     name: tpl.name, language: tpl.language, status: tpl.status, category: tpl.category,
@@ -253,13 +316,14 @@ router.post('/whatsapp/templates', requirePermission('integrations.manage'), asy
     category: z.enum(['MARKETING', 'UTILITY']),
     body: z.string().trim().min(1).max(1024),
     examples: z.array(z.string().trim().max(200)).max(20).default([]), // a sample value for {{1}}, {{2}}...: Meta asks for one each
+    number_id: uuid.optional(),
   }).parse(req.body);
   // Variables are numbered from 1 with none skipped, and Meta refuses a template whose variables have no sample values.
   const used = [...new Set([...b.body.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1])))].sort((x, y) => x - y);
   if (used.some((n, i) => n !== i + 1)) throw new HttpError(400, 'Number the variables in order: {{1}}, {{2}}, {{3}}');
   const samples = b.examples.slice(0, used.length);
   if (used.length && (samples.length < used.length || samples.some((v) => !v))) throw new HttpError(400, 'Give an example for each variable');
-  const c = await req.db(requireConnection);
+  const c = await req.db((q) => requireConnection(q, b.number_id || null));
   const out = await graph(`${c.waba_id}/message_templates`, { token: c.token, method: 'POST',
     body: { name: b.name, language: b.language, category: b.category, components: [{ type: 'BODY', text: b.body, ...(used.length ? { example: { body_text: [samples] } } : {}) }] } });
   res.status(201).json({ id: out.id, status: out.status });
@@ -270,15 +334,17 @@ router.get('/conversations', async (req, res) => {
   const search = z.string().trim().max(80).optional().parse(req.query.q);
   // view: all (default, without ignored numbers) | nodeal (waiting for someone to decide) | ignored
   const view = z.enum(['all', 'nodeal', 'ignored']).default('all').parse(req.query.view);
+  const numberId = uuid.optional().catch(undefined).parse(req.query.number_id);
   const { rows } = await req.db((q) => q(
-    `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.last_message_at, cv.last_inbound_at, cv.last_preview, cv.unread, cv.ai_rating,
+    `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.last_message_at, cv.last_inbound_at, cv.last_preview, cv.unread, cv.ai_rating, cv.connection_id AS number_id,
             c.name AS contact_name, c.phone, c.wa_username, c.wa_ignored AS ignored, cv.live, u.name AS assignee_name,
             EXISTS (SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind = 'open') AS has_deal
        FROM conversations cv JOIN contacts c ON c.id = cv.contact_id LEFT JOIN users u ON u.id = cv.assigned_to
       WHERE ${VISIBLE} AND ($2::text IS NULL OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%' OR c.wa_username ILIKE '%' || ltrim($2, '@') || '%')
         AND c.wa_ignored = ($3 = 'ignored')
         AND ($3 <> 'nodeal' OR (cv.live AND NOT EXISTS (SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind = 'open')))
-      ORDER BY cv.last_message_at DESC NULLS LAST LIMIT 300`, [scope(req), search || null, view]));
+        AND ($4::uuid IS NULL OR cv.connection_id = $4)
+      ORDER BY cv.last_message_at DESC NULLS LAST LIMIT 300`, [scope(req), search || null, view, numberId || null]));
   res.json(rows);
 });
 
@@ -296,8 +362,10 @@ router.get('/conversations/by-contact/:contactId', async (req, res) => {
   const contactId = uuid.parse(req.params.contactId);
   const out = await req.db(async (q) => ({
     connected: Boolean(await connection(q)),
+    // the numbers a new chat can start from (more than one: the screen asks which)
+    numbers: (await listNumbers(q, req)).numbers.filter((n) => n.connected && !n.over_limit).map((n) => ({ id: n.id, label: n.label, display_phone: n.display_phone })),
     conversation: (await q(
-      `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.unread, cv.last_message_at, c.name AS contact_name, c.phone, c.wa_username
+      `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.unread, cv.last_message_at, cv.connection_id AS number_id, c.name AS contact_name, c.phone, c.wa_username
          FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
         WHERE cv.contact_id = $2 AND ${VISIBLE} ORDER BY cv.last_message_at DESC NULLS LAST LIMIT 1`, [scope(req), contactId])).rows[0] || null,
   }));
@@ -305,20 +373,30 @@ router.get('/conversations/by-contact/:contactId', async (req, res) => {
 });
 
 router.post('/conversations', async (req, res) => {
-  const { contact_id } = z.object({ contact_id: uuid }).parse(req.body);
+  const { contact_id, number_id } = z.object({ contact_id: uuid, number_id: uuid.optional() }).parse(req.body);
   const id = await req.db(async (q) => {
-    const c = await requireConnection(q);
+    await requireConnection(q);
     const contact = (await q('SELECT id, phone FROM contacts WHERE id = $1', [contact_id])).rows[0];
     if (!contact) throw notFound();
     if (!contact.phone) throw new HttpError(400, 'This contact has no phone number');
-    return conversationFor(q, req.user.tenant_id, c.id, contact.id);
+    // Which number the chat runs on: the one asked for, else the one this person already talks to them on, else the
+    // only number open to this person. With several and nothing to go by, the screen has to ask.
+    const mine = (await listNumbers(q, req)).numbers.filter((n) => n.connected);
+    let conn = number_id ? mine.find((n) => n.id === number_id) : null;
+    if (number_id && !conn) throw notFound();
+    if (!conn) {
+      const had = (await q(`SELECT cv.connection_id FROM conversations cv WHERE cv.contact_id = $2 AND ${VISIBLE} ORDER BY cv.last_message_at DESC NULLS LAST LIMIT 1`, [scope(req), contact.id])).rows[0];
+      conn = had ? { id: had.connection_id } : mine.length === 1 ? mine[0] : null;
+    }
+    if (!conn) throw new HttpError(mine.length ? 400 : 403, mine.length ? 'Choose which number to send from' : 'No WhatsApp number is open to you');
+    return conversationFor(q, req.user.tenant_id, conn.id, contact.id);
   });
   res.status(201).json({ id });
 });
 
 const visibleConversation = async (q, req, id) => {
   const row = (await q(
-    `SELECT cv.id, cv.last_inbound_at, cv.contact_id, cv.assigned_to, cv.ai_rating, cv.ai_summary, cv.ai_next_step, cv.ai_evaluated_at, c.phone, c.wa_user_id, c.wa_username, c.name AS contact_name, c.wa_ignored FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
+    `SELECT cv.id, cv.connection_id, cv.last_inbound_at, cv.contact_id, cv.assigned_to, cv.ai_rating, cv.ai_summary, cv.ai_next_step, cv.ai_evaluated_at, c.phone, c.wa_user_id, c.wa_username, c.name AS contact_name, c.wa_ignored FROM conversations cv JOIN contacts c ON c.id = cv.contact_id
       WHERE cv.id = $2 AND ${VISIBLE}`, [scope(req), id])).rows[0];
   if (!row) throw notFound();
   return row;
@@ -348,7 +426,10 @@ router.get('/conversations/:id/messages', async (req, res) => {
     const windowOpen = Boolean(cv.last_inbound_at) && Date.now() - new Date(cv.last_inbound_at).getTime() < 24 * 3600e3;
     // A deal can be opened from the chat when this person has no open one - whoever owns it, seen or not.
     const hasOpen = (await q(`SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = $1 AND s.kind = 'open' LIMIT 1`, [cv.contact_id])).rowCount > 0;
-    return { messages, window_open: windowOpen, window_ends_at: cv.last_inbound_at ? new Date(new Date(cv.last_inbound_at).getTime() + 24 * 3600e3) : null, deals,
+    // The number this chat runs on. One beyond the plan's limit still receives, but nothing can be sent from it.
+    const limit = await numberLimit(q);
+    const number = (await q(`SELECT w.id, w.label, w.display_phone, ${OVER_LIMIT(limit)} AS over_limit FROM whatsapp_connections w WHERE w.id = $1`, [cv.connection_id])).rows[0] || null;
+    return { messages, number, window_open: windowOpen, window_ends_at: cv.last_inbound_at ? new Date(new Date(cv.last_inbound_at).getTime() + 24 * 3600e3) : null, deals,
       ignored: cv.wa_ignored, can_open_deal: !hasOpen && !cv.wa_ignored, opens,
       ai: { on: aiCfg.allowed && aiCfg.enabled && Boolean(aiCfg.key_enc), rating: cv.ai_rating, summary: cv.ai_summary, next_step: cv.ai_next_step, evaluated_at: cv.ai_evaluated_at } };
   });
@@ -475,7 +556,14 @@ router.post('/conversations/:id/messages', requirePermission('leads.edit'), asyn
     template: z.object({ name: z.string().min(1).max(512), language: z.string().min(2).max(10), body: z.string().max(1024).optional(), params: z.array(z.string().max(500)).max(20).default([]) }).optional(),
   }).refine((v) => Boolean(v.text) !== Boolean(v.template), 'Send either text or a template').parse(req.body);
 
-  const { conn, cv } = await req.db(async (q) => ({ conn: await requireConnection(q), cv: await visibleConversation(q, req, id) }));
+  // The reply leaves from the number the customer wrote to, never from another of the company's numbers.
+  const { conn, cv } = await req.db(async (q) => {
+    const conv = await visibleConversation(q, req, id);
+    const c = await requireConnection(q, conv.connection_id);
+    const over = (await q(`SELECT ${OVER_LIMIT(await numberLimit(q))} AS over FROM whatsapp_connections w WHERE w.id = $1`, [c.id])).rows[0]?.over;
+    if (over) throw new HttpError(402, 'This number is beyond your plan: it receives messages, but sending from it is paused');
+    return { conn: c, cv: conv };
+  });
   const address = waRecipient(cv); // the phone, or the WhatsApp ID of someone who keeps their number hidden
   if (!address) throw new HttpError(400, 'This contact has no phone number');
   const windowOpen = Boolean(cv.last_inbound_at) && Date.now() - new Date(cv.last_inbound_at).getTime() < 24 * 3600e3;

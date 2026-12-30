@@ -67,7 +67,8 @@ export async function requireAuth(req, _res, next) {
   req.scopeIds = user.scope_ids;
   // Assigning work is limited to the people this user can see.
   req.assertAssignable = (userId) => { if (userId && req.scopeIds && !req.scopeIds.includes(userId)) throw new HttpError(403, 'You can only assign within your team'); };
-  req.db = (fn) => withTenant(user.tenant_id, fn);
+  // Whoever manages the integrations sees every WhatsApp number; others only the numbers they work.
+  req.db = (fn) => withTenant(user.tenant_id, fn, { user_id: user.id, wa_all: req.can('integrations.manage') });
   next();
 }
 

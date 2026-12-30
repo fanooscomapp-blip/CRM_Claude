@@ -62,6 +62,7 @@ router.get('/tenants', async (req, res) => {
     `SELECT t.id, t.name, t.status, t.plan_id, t.created_at, t.country, t.phone, t.trial_ends_at, t.paid_until, t.last_seen_at,
             t.requested_plan_id, t.requested_cycle, t.plan_requested_at,
             (${EXPIRED}) AS expired, p.max_users + t.extra_users AS max_users, p.max_leads, t.extra_users, t.billing_cycle, t.library_mb, t.wa_manual,
+            t.extra_numbers, COALESCE(p.wa_numbers, 1) + t.extra_numbers AS wa_numbers, (SELECT count(*)::int FROM whatsapp_connections w WHERE w.tenant_id = t.id) AS wa_used,
             (SELECT COALESCE(sum(f.size), 0)::bigint FROM library_files f WHERE f.tenant_id = t.id) AS library_used,
             (SELECT count(*)::int FROM users u WHERE u.tenant_id = t.id AND u.is_active) AS users,
             (SELECT count(*)::int FROM leads l WHERE l.tenant_id = t.id) AS leads,
@@ -144,6 +145,7 @@ router.patch('/tenants/:id', async (req, res) => {
     trial_ends_at: day,   // null = no trial limit
     paid_until: day,      // null = not paid; with no trial date either, the company is not time-limited
     extra_users: z.number().int().min(0).max(5000).optional(),
+    extra_numbers: z.number().int().min(0).max(100).optional(), // WhatsApp numbers on top of the plan's own
     billing_cycle: z.enum(['monthly', 'yearly']).optional(),
     wa_manual: z.boolean().optional(), // may this company enter a WhatsApp number's IDs and token by hand
     library_mb: z.number().int().min(0).max(102400).optional(), // how much the company's materials library may hold
@@ -156,10 +158,10 @@ router.patch('/tenants/:id', async (req, res) => {
               requested_plan_id = CASE WHEN $3::boolean THEN NULL ELSE requested_plan_id END, -- choosing a plan answers the company's request
               trial_ends_at = CASE WHEN $5::boolean THEN ($6::date + interval '1 day' - interval '1 second') ELSE trial_ends_at END,
               paid_until = CASE WHEN $7::boolean THEN $8::date ELSE paid_until END,
-              extra_users = COALESCE($9, extra_users), library_mb = COALESCE($13, library_mb), wa_manual = COALESCE($14, wa_manual), country = CASE WHEN $11::boolean THEN $12 ELSE country END, billing_cycle = COALESCE($10, billing_cycle, CASE WHEN $7::boolean AND $8::date IS NOT NULL THEN 'monthly' END)
+              extra_users = COALESCE($9, extra_users), extra_numbers = COALESCE($15, extra_numbers), library_mb = COALESCE($13, library_mb), wa_manual = COALESCE($14, wa_manual), country = CASE WHEN $11::boolean THEN $12 ELSE country END, billing_cycle = COALESCE($10, billing_cycle, CASE WHEN $7::boolean AND $8::date IS NOT NULL THEN 'monthly' END)
         WHERE id = $1 RETURNING id, name, status, plan_id, trial_ends_at, paid_until`,
       [id, body.status ?? null, body.plan_id !== undefined, body.plan_id ?? null,
-        body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null, body.extra_users ?? null, body.billing_cycle ?? null, body.country !== undefined, body.country ?? null, body.library_mb ?? null, body.wa_manual ?? null]);
+        body.trial_ends_at !== undefined, body.trial_ends_at ?? null, body.paid_until !== undefined, body.paid_until ?? null, body.extra_users ?? null, body.billing_cycle ?? null, body.country !== undefined, body.country ?? null, body.library_mb ?? null, body.wa_manual ?? null, body.extra_numbers ?? null]);
     if (!rows[0]) throw notFound();
     audit(req, 'company.update', rows[0].name, body);
     logEvent(id, 'platform_update', { user: { name: req.admin.name, email: req.admin.email }, detail: body });
@@ -171,12 +173,14 @@ router.patch('/tenants/:id', async (req, res) => {
 });
 
 const amount = z.number().min(0).max(1e9).nullable().default(null);
-const price = z.object({ currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/), monthly: amount, yearly: amount, extra_user_monthly: amount, extra_user_yearly: amount });
+const price = z.object({ currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/), monthly: amount, yearly: amount, extra_user_monthly: amount, extra_user_yearly: amount,
+  extra_number_monthly: amount, extra_number_yearly: amount }); // one more WhatsApp number; empty = the plan sells none
 const planSchema = z.object({
   name: z.string().trim().min(2).max(60), name_en: z.string().trim().max(60).nullish(),
   tagline: z.string().trim().max(200).nullish(), tagline_en: z.string().trim().max(200).nullish(),
   max_users: z.number().int().positive().nullable(),
   max_leads: z.number().int().positive().nullable(),
+  wa_numbers: z.number().int().min(1).max(100).default(1), // WhatsApp numbers the plan includes
   features: z.object({ whatsapp: z.boolean(), meta: z.boolean(), ai: z.boolean().default(false) }),
   is_default: z.boolean().default(false),
   // Prices per country code, plus "default" for every other country. A plan is flat-priced or priced per user.
@@ -185,7 +189,7 @@ const planSchema = z.object({
   is_public: z.boolean().default(false), is_featured: z.boolean().default(false),
   sort_order: z.number().int().min(0).max(999).default(0), trial_days: z.number().int().min(0).max(365).default(14),
 });
-const PLAN_COLS = 'p.id, p.name, p.name_en, p.tagline, p.tagline_en, p.max_users, p.max_leads, p.features, p.is_default, p.price_model, p.prices, p.is_public, p.is_featured, p.sort_order, p.trial_days';
+const PLAN_COLS = 'p.id, p.name, p.name_en, p.tagline, p.tagline_en, p.max_users, p.max_leads, p.features, p.is_default, p.price_model, p.prices, p.is_public, p.is_featured, p.sort_order, p.trial_days, p.wa_numbers';
 
 router.get('/plans', async (_req, res) => {
   const { rows } = await systemQuery(
@@ -200,15 +204,15 @@ const savePlan = async (id, body) => {
     await client.query('BEGIN');
     if (body.is_default) await client.query('UPDATE plans SET is_default = false WHERE is_default');
     const params = [body.name, body.max_users, body.max_leads, JSON.stringify(body.features), body.is_default, body.name_en || null, body.tagline || null, body.tagline_en || null,
-      body.price_model, JSON.stringify(body.prices), body.is_public, body.is_featured, body.sort_order, body.trial_days];
+      body.price_model, JSON.stringify(body.prices), body.is_public, body.is_featured, body.sort_order, body.trial_days, body.wa_numbers];
     const { rows } = id
       ? await client.query(
         `UPDATE plans SET name = $1, max_users = $2, max_leads = $3, features = $4, is_default = $5, name_en = $6, tagline = $7, tagline_en = $8,
-                price_model = $9, prices = $10, is_public = $11, is_featured = $12, sort_order = $13, trial_days = $14
-          WHERE id = $15 RETURNING id`, [...params, id])
+                price_model = $9, prices = $10, is_public = $11, is_featured = $12, sort_order = $13, trial_days = $14, wa_numbers = $15
+          WHERE id = $16 RETURNING id`, [...params, id])
       : await client.query(
-        `INSERT INTO plans (name, max_users, max_leads, features, is_default, name_en, tagline, tagline_en, price_model, prices, is_public, is_featured, sort_order, trial_days)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`, params);
+        `INSERT INTO plans (name, max_users, max_leads, features, is_default, name_en, tagline, tagline_en, price_model, prices, is_public, is_featured, sort_order, trial_days, wa_numbers)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`, params);
     if (!rows[0]) throw notFound();
     await client.query('COMMIT');
     return rows[0];
@@ -299,7 +303,7 @@ router.put('/settings/payments', async (req, res) => {
 });
 
 // ---- Payments companies sent, waiting to be checked ----
-const ORDER_COLS = `o.id, o.ref, o.kind, o.plan_name, o.cycle, o.users_qty, o.currency, o.amount::float AS amount, o.lines, o.status, o.expires_at, o.payment_method, o.payment_ref,
+const ORDER_COLS = `o.id, o.ref, o.kind, o.plan_name, o.cycle, o.users_qty, o.numbers_qty, o.currency, o.amount::float AS amount, o.lines, o.status, o.expires_at, o.payment_method, o.payment_ref,
   o.proof IS NOT NULL AS has_proof, o.note, o.created_at, o.submitted_at, o.decided_at, o.decided_by, t.name AS company, t.country, u.name AS by_name, u.email AS by_email`;
 router.get('/orders', async (req, res) => {
   const open = req.query.status !== 'done';
