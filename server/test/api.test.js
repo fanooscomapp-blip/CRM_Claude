@@ -18,6 +18,7 @@ const http = await import('node:http');
 const graphCalls = [];
 let graphFail = null;
 let noMessaging = false; // Meta refuses the 'messages' webhook field: the app lacks pages_messaging
+let sharedMore = []; // further WhatsApp accounts the sign-in token shares, beside the first
 let noTargets = false; // the token stops listing the shared WhatsApp account, as Meta now does for many apps
 let seenWabas = ['7700000001'];
 const graphStub = http.createServer((req, res) => {
@@ -53,7 +54,10 @@ const graphStub = http.createServer((req, res) => {
     if (u.pathname === '/me/businesses') return res.end(JSON.stringify({ data: [{ id: 'biz900' }] }));
     if (u.pathname === '/biz900/owned_whatsapp_business_accounts') return res.end(JSON.stringify({ data: seenWabas.map((id) => ({ id })) }));
     if (u.pathname === '/biz900/client_whatsapp_business_accounts') return res.end(JSON.stringify({ data: [] }));
-    if (req.url.startsWith('/debug_token')) return res.end(JSON.stringify({ data: { granular_scopes: [{ scope: 'whatsapp_business_management', target_ids: ['7700000001'] }] } }));
+    if (req.url.startsWith('/debug_token')) return res.end(JSON.stringify({ data: { granular_scopes: [{ scope: 'whatsapp_business_management', target_ids: ['7700000001', ...sharedMore] }] } }));
+    if (u.pathname === '/7700000008/phone_numbers') return res.end(JSON.stringify({ data: [] })); // an account created without a number
+    if (u.pathname === '/7700000009/phone_numbers') return res.end(JSON.stringify({ data: [{ id: '4400110099', display_phone_number: '+20 100 000 0099' }] }));
+    if (req.url.startsWith('/4400110099?')) return res.end(JSON.stringify({ display_phone_number: '+20 100 000 0099', verified_name: 'Second Shop', is_on_biz_app: false, platform_type: 'CLOUD_API' }));
     if (req.url.includes('/phone_numbers')) return res.end(JSON.stringify({ data: [{ id: '4400110011', display_phone_number: '+20 100 000 0000' }] }));
     if (req.url.startsWith('/4400110011?')) return res.end(JSON.stringify({ display_phone_number: '+20 100 000 0000', verified_name: 'My Shop', is_on_biz_app: true, platform_type: 'CLOUD_API' }));
     if (req.url.endsWith('/smb_app_data') || req.url.endsWith('/register')) return res.end(JSON.stringify({ messaging_product: 'whatsapp', request_id: 'r1', success: true }));
@@ -980,6 +984,22 @@ test('embedded signup: coexistence connects the app number, syncs contacts and h
   // a business that declines to share history is recorded as such
   const token2 = await signup('e2');
   assert.equal((await api('POST', '/api/whatsapp/embedded-signup', { token: token2, body: { code: 'good-code-123456', waba_id: '7700000002', coexistence: true } })).status, 409); // same number, other company
+  // a sign-in that shares several accounts: the number nobody has connected yet is the one taken, not the first in the list
+  try {
+    sharedMore = ['7700000009'];
+    const fresh = await signup('e3');
+    const at = graphCalls.length;
+    const two = await api('POST', '/api/whatsapp/embedded-signup', { token: fresh, body: { code: 'good-code-123456' } });
+    assert.deepEqual([two.status, two.body.display_phone, two.body.mode], [200, '+20 100 000 0099', 'cloud_api']);
+    assert.ok(graphCalls.slice(at).some((c) => c.method === 'POST' && c.url === '/7700000009/subscribed_apps'));
+    assert.ok(!graphCalls.slice(at).some((c) => c.method === 'POST' && c.url.startsWith('/7700000001/')), 'nothing is changed on the other company\'s account');
+    // the new account was created without a number: said plainly, and nothing is touched at Meta
+    sharedMore = ['7700000008'];
+    const at2 = graphCalls.length;
+    const none = await api('POST', '/api/whatsapp/embedded-signup', { token: await signup('e4'), body: { code: 'good-code-123456' } });
+    assert.deepEqual([none.status, none.body.error], [400, 'WhatsApp: the new WhatsApp account has no phone number yet. Add the number in Meta, then connect again']);
+    assert.ok(!graphCalls.slice(at2).some((c) => c.method === 'POST'));
+  } finally { sharedMore = []; }
   await hook('history', { history: [{ errors: [{ code: 2593109, title: 'History sharing is turned off' }] }] });
   assert.equal((await api('GET', '/api/whatsapp/connection', { token })).body.sync_status, 'declined');
   // agents cannot run the signup

@@ -174,6 +174,7 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
 
   // If the browser never received the account id from Meta's window, read it from the token itself:
   // the token lists the WhatsApp accounts it was granted.
+  let shared = b.waba_id ? [b.waba_id] : [];
   if (!b.waba_id) {
     const dbg = await graph(`debug_token?input_token=${encodeURIComponent(token)}`, { token: `${meta.appId}|${meta.appSecret}` });
     const scopes = dbg.data?.granular_scopes || [];
@@ -198,16 +199,35 @@ router.post('/whatsapp/embedded-signup', requirePermission('integrations.manage'
       const hasWa = (dbg.data?.scopes || []).some((x) => x.startsWith('whatsapp_business'));
       throw new HttpError(400, hasWa ? 'WhatsApp: the sign-in finished without sharing a WhatsApp account' : 'WhatsApp: the Meta login configuration did not grant WhatsApp permissions');
     }
-    b.waba_id = String(ids[0]);
+    shared = ids.map(String);
     console.log(`whatsapp signup: account id taken from the token (${ids.length} shared)`);
   }
 
   // 2. Which number? The coexistence flow reports only the account, which holds exactly one number.
+  // A sign-in can share several accounts (the ones connected before stay shared), so the first one is not
+  // necessarily the one just added: a number nobody has connected yet comes first, then one this company
+  // already has (its token is refreshed), and a number that belongs to another company is refused.
   let phoneId = b.phone_number_id;
-  if (!phoneId) {
-    const numbers = await graph(`${b.waba_id}/phone_numbers?fields=id,display_phone_number,verified_name`, { token });
-    phoneId = numbers.data?.[0]?.id;
-    if (!phoneId) throw new HttpError(400, 'WhatsApp: this account has no phone number');
+  if (!phoneId || !b.waba_id) {
+    const found = []; let empty = 0;
+    for (const waba of shared.slice(0, 20)) {
+      const list = (await graph(`${waba}/phone_numbers?fields=id,display_phone_number,verified_name`, { token })).data || [];
+      if (!list.length) empty += 1;
+      for (const x of list) found.push({ waba, id: String(x.id) });
+    }
+    const pool = phoneId ? found.filter((x) => x.id === phoneId) : found;
+    if (!pool.length) throw new HttpError(400, 'WhatsApp: this account has no phone number');
+    const owners = new Map((await systemQuery('SELECT phone_number_id, tenant_id FROM whatsapp_connections WHERE phone_number_id = ANY($1)', [pool.map((x) => x.id)])).rows.map((r) => [r.phone_number_id, r.tenant_id]));
+    const rank = (x) => (!owners.has(x.id) ? 0 : owners.get(x.id) === req.user.tenant_id ? 1 : 2);
+    const pick = [...pool].sort((a, c) => rank(a) - rank(c))[0];
+    if (shared.length > 1) console.log(`whatsapp signup: ${found.length} number(s) in ${shared.length} shared account(s), ${empty} without a number; chose ${pick.id} (${['new', 'already ours', 'another company'][rank(pick)]})`);
+    if (rank(pick) === 2) {
+      // Nothing new to connect. If one of the shared accounts is empty, that is the one just created: its number was never added.
+      if (empty) throw new HttpError(400, 'WhatsApp: the new WhatsApp account has no phone number yet. Add the number in Meta, then connect again');
+      throw new HttpError(409, 'This WhatsApp number is already connected to another account');
+    }
+    if (rank(pick) === 1 && empty && !phoneId && shared.length > 1) throw new HttpError(400, 'WhatsApp: the new WhatsApp account has no phone number yet. Add the number in Meta, then connect again');
+    phoneId = pick.id; b.waba_id = pick.waba;
   }
   // No room for another number: say so before anything is registered or subscribed at Meta.
   await req.db((q) => assertNumberSlot(q, phoneId));

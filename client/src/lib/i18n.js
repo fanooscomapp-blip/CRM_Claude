@@ -401,6 +401,7 @@ const DICT = {
     'err.WhatsApp is not connected': 'واتساب غير مربوط', 'err.Outside the 24-hour window: send a template': 'خارج نافذة الـ 24 ساعة: أرسل قالباً',
     'err.This contact has no phone number': 'جهة الاتصال بدون رقم هاتف', 'err.WhatsApp is not included in your plan': 'ربط واتساب غير متاح في باقتك',
     'err.This WhatsApp number is already connected to another account': 'هذا الرقم مربوط بحساب آخر',
+    'err.WhatsApp: the new WhatsApp account has no phone number yet. Add the number in Meta, then connect again': 'حساب واتساب الجديد ليس فيه رقم هاتف بعد. أضف الرقم عند ميتا ثم أعد الربط',
     'err.generic': 'حدث خطأ، حاول مرة أخرى',
     'err.Invalid email or password': 'البريد أو كلمة المرور غير صحيحة',
     'err.Email already registered': 'هذا البريد مسجّل من قبل',
