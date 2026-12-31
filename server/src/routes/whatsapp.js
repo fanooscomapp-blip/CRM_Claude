@@ -114,7 +114,9 @@ router.put('/whatsapp/connection', requirePermission('integrations.manage'), req
   // registered for the Cloud API. Do that here, as the Meta sign-in window flow does. A number that is already
   // registered, or that runs on the WhatsApp Business app, is left as it is.
   let registered = null; let registerError = null;
-  if (info.platform_type === 'NOT_APPLICABLE' && info.is_on_biz_app !== true) {
+  const needsRegister = Boolean(info.platform_type) && !['CLOUD_API', 'ON_PREMISE'].includes(info.platform_type) && info.is_on_biz_app !== true;
+  console.log(`whatsapp manual: number ${b.phone_number_id} platform_type=${info.platform_type ?? '(none)'} on_biz_app=${info.is_on_biz_app ?? '(none)'} -> ${needsRegister ? 'registering' : 'not registering'}`);
+  if (needsRegister) {
     const pin = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
     try {
       await graph(`${b.phone_number_id}/register`, { token: b.access_token, method: 'POST', body: { messaging_product: 'whatsapp', pin } });
