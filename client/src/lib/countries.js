@@ -17,8 +17,9 @@ const ZONES = { 'Africa/Cairo': 'EG', 'Asia/Riyadh': 'SA', 'Asia/Dubai': 'AE', '
 export function guessCountry() {
   try {
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
-    return ZONES[zone] || (zone.startsWith('America/') ? 'US' : 'OTHER');
-  } catch { return 'OTHER'; }
+    // Unknown place: Egypt, the home market, so prices show in Egyptian pounds unless the visitor picks another country.
+    return ZONES[zone] || (zone.startsWith('America/') ? 'US' : 'EG');
+  } catch { return 'EG'; }
 }
 
 // The price of a plan for a country: that country's own price, else the plan's price for everywhere else.

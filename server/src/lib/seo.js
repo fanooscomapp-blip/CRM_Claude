@@ -18,6 +18,10 @@ const PAGES = {
     cta: 'Start your free trial' },
   '/privacy': { lang: 'ar', title: 'سياسة الخصوصية | TalentLink CRM', description: 'سياسة الخصوصية لنظام TalentLink CRM: ما البيانات التي نجمعها وكيف نستخدمها ونحميها.', h1: 'سياسة الخصوصية' },
   '/terms': { lang: 'ar', title: 'شروط الاستخدام | TalentLink CRM', description: 'شروط استخدام نظام TalentLink CRM.', h1: 'شروط الاستخدام' },
+  '/about': { lang: 'ar', title: 'من نحن | TalentLink CRM', description: 'TalentLink CRM نظام إدارة مبيعات وعلاقات عملاء من شركة Bridge Communication، القاهرة الجديدة، مصر.', h1: 'من نحن' },
+  '/contact': { lang: 'ar', title: 'اتصل بنا | TalentLink CRM', h1: 'اتصل بنا',
+    description: 'Bridge Communication. البريد: info@talentlinkcrm.com. الهاتف: +20 128 737 3224. العنوان: 53 كابيتال مول، الدور الثاني، التجمع الخامس، القاهرة الجديدة، مصر.' },
+  '/refund': { lang: 'ar', title: 'سياسة الاسترجاع والإلغاء | TalentLink CRM', description: 'سياسة الاسترجاع والإلغاء لاشتراكات TalentLink CRM، وطريقة تسليم الخدمة.', h1: 'سياسة الاسترجاع والإلغاء' },
 };
 export const SEO_PATHS = Object.keys(PAGES);
 
@@ -66,7 +70,7 @@ export function pageFor(file, pathname, req) {
   const plain = `<noscript><div style="max-width:720px;margin:48px auto;padding:0 20px;font-family:system-ui,sans-serif;line-height:1.8">`
     + `<h1>${esc(p.h1)}</h1><p>${esc(p.description)}</p>`
     + (p.points ? `<ul>${p.points.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><p><a href="${esc(base)}/">${esc(p.cta)}</a></p>` : '')
-    + `<p><a href="${esc(base)}/">العربية</a> · <a href="${esc(base)}/en">English</a> · <a href="${esc(base)}/privacy">Privacy</a> · <a href="${esc(base)}/terms">Terms</a></p></div></noscript>`;
+    + `<p><a href="${esc(base)}/">العربية</a> · <a href="${esc(base)}/en">English</a> · <a href="${esc(base)}/about">About</a> · <a href="${esc(base)}/contact">Contact</a> · <a href="${esc(base)}/privacy">Privacy</a> · <a href="${esc(base)}/terms">Terms</a> · <a href="${esc(base)}/refund">Refund and cancellation</a></p></div></noscript>`;
   return template
     .replace(/<html lang="[^"]*" dir="[^"]*">/, `<html lang="${p.lang}" dir="${p.lang === 'ar' ? 'rtl' : 'ltr'}">`)
     .replace(/<title>[\s\S]*?<\/title>/, '')
@@ -79,7 +83,7 @@ export const robotsTxt = (req) => `User-agent: *\nAllow: /\nDisallow: /api/\nDis
 export function sitemapXml(req) {
   const base = baseOf(req); const day = new Date().toISOString().slice(0, 10);
   const alt = `<xhtml:link rel="alternate" hreflang="ar" href="${base}/"/><xhtml:link rel="alternate" hreflang="en" href="${base}/en"/>`;
-  const urls = [['/', '1.0', alt], ['/en', '0.9', alt], ['/privacy', '0.3', ''], ['/terms', '0.3', '']]
+  const urls = [['/', '1.0', alt], ['/en', '0.9', alt], ['/about', '0.4', ''], ['/contact', '0.4', ''], ['/privacy', '0.3', ''], ['/terms', '0.3', ''], ['/refund', '0.3', '']]
     .map(([p, pr, extra]) => `  <url><loc>${base}${p}</loc><lastmod>${day}</lastmod><priority>${pr}</priority>${extra}</url>`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">\n${urls}\n</urlset>\n`;
 }

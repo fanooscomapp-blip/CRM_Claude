@@ -173,7 +173,7 @@ export default function LandingPage({ langButton, onEnter }) {
 
       <footer className="lp-foot">
         <span className="lp-foot-brand"><Logo size={22} /> © {new Date().getFullYear()}</span>
-        <span><a href="/privacy">{t('land.privacy')}</a> · <a href="/terms">{t('land.terms')}</a></span>
+        <span className="lp-foot-links"><a href="/about">{t('land.about')}</a> · <a href="/contact">{t('land.contact')}</a> · <a href="/privacy">{t('land.privacy')}</a> · <a href="/terms">{t('land.terms')}</a> · <a href="/refund">{t('land.refund')}</a></span>
       </footer>
     </div>
   );

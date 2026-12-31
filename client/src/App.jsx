@@ -131,7 +131,7 @@ export default function App() {
   const langButton = <button type="button" className="link" onClick={toggleLang}>{t('app.lang')}</button>;
   const clearReset = () => { window.history.replaceState(null, '', window.location.pathname); setResetToken(null); };
 
-  const legal = { '/privacy': 'privacy', '/terms': 'terms' }[window.location.pathname.replace(/\/$/, '')];
+  const legal = { '/privacy': 'privacy', '/terms': 'terms', '/about': 'about', '/contact': 'contact', '/refund': 'refund' }[window.location.pathname.replace(/\/$/, '')];
   if (isPopupReturn) return <div className="center muted">{t('es.popupDone')}</div>; // the small Meta sign-in window, on its way to closing
   if (legal) return <LegalPage key={lang} kind={legal} langButton={langButton} />;
   if (loading) return <div className="center muted">{t('app.loading')}</div>;

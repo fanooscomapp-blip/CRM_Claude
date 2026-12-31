@@ -1279,3 +1279,13 @@ textarea.item-text { display:block; width:100%; min-height:44px; resize:none; ov
 .conv-list .conv-filter-number { display:block; width:calc(100% - 24px); margin:0 12px 10px; }
 .conv .conv-number { align-self:flex-start; margin-top:3px; }
 .number-pick { display:flex; flex-direction:column; gap:8px; } .number-pick button { text-align:start; }
+
+/* ---- Public pages: contact details, and the links to the other public pages under each one ---- */
+.legal-contact { font-style:normal; display:grid; gap:10px; margin:14px 0 6px; }
+.legal-contact > div { display:grid; grid-template-columns:150px minmax(0, 1fr); gap:10px; align-items:baseline; padding:10px 12px; border:1px solid var(--line); border-radius:10px; }
+.legal-contact span { color:var(--muted); font-size:13px; } .legal-contact a, .legal-contact b { font-weight:600; overflow-wrap:anywhere; }
+[dir=rtl] .legal-contact a { text-align:right; }
+.legal-foot { display:flex; flex-wrap:wrap; gap:6px 16px; justify-content:center; margin-top:18px; font-size:13.5px; }
+.legal-foot a { color:var(--muted); } .legal-foot a[aria-current] { color:var(--ink); font-weight:600; text-decoration:none; }
+.lp-foot-links { display:inline-flex; flex-wrap:wrap; gap:2px 6px; justify-content:center; }
+@media (max-width:520px) { .legal-contact > div { grid-template-columns:1fr; gap:2px; } }

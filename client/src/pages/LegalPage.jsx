@@ -1,10 +1,13 @@
 import { getLang } from '../lib/i18n.js';
 
-// Public pages: /privacy and /terms. Plain-language text that mirrors how the product actually handles data.
-const COMPANY = 'Bridge Comm';
+// Public pages: /privacy, /terms, /about, /contact and /refund. Plain-language text that mirrors how the product
+// actually works: what data it handles, how subscriptions are paid for, cancelled and refunded.
+const COMPANY = 'Bridge Communication';
 const PRODUCT = 'TalentLink CRM';
-const EMAIL = 'info@bridgecom.ws';
-const UPDATED = '2026-12-03';
+const EMAIL = 'info@talentlinkcrm.com';
+const PHONE = '+20 128 737 3224'; const PHONE_LINK = '+201287373224';
+const ADDRESS = { en: '53 Capital Mall, 2nd floor, Fifth Settlement, New Cairo, Egypt', ar: '53 كابيتال مول، الدور الثاني، التجمع الخامس، القاهرة الجديدة، مصر' };
+const UPDATED = '2026-12-31';
 
 const CONTENT = {
   privacy: {
@@ -54,6 +57,52 @@ const CONTENT = {
   },
 };
 
+Object.assign(CONTENT, {
+  about: {
+    en: { title: 'About us', sections: [
+      ['Who we are', `${COMPANY} is a software company based in New Cairo, Egypt. We build business software for companies in Egypt and the Gulf, and ${PRODUCT} is our sales CRM.`],
+      ['What TalentLink CRM does', `${PRODUCT} brings a company's leads into one screen: messages from WhatsApp Business, leads from Facebook and Instagram adverts, email and manual entry. A sales team follows each deal through its stages, shares the work between its people, prepares quotes and contracts, and tracks the payments due.`],
+      ['How it is sold', 'It is an online service paid by subscription, monthly or yearly, with a free trial before any payment. The plans and their prices are on the home page, in Egyptian pounds for customers in Egypt.'],
+      ['Where to find us', `${ADDRESS.en}. Email: ${EMAIL}. Phone: ${PHONE}.`],
+    ] },
+    ar: { title: 'من نحن', sections: [
+      ['من نحن', `${COMPANY} شركة برمجيات مقرها القاهرة الجديدة، مصر. نبني أنظمة أعمال للشركات في مصر والخليج، و${PRODUCT} هو نظامنا لإدارة المبيعات وعلاقات العملاء.`],
+      ['ماذا يفعل TalentLink CRM', `${PRODUCT} يجمع عملاء الشركة المحتملين في شاشة واحدة: رسائل واتساب للأعمال، وعملاء إعلانات فيسبوك وإنستغرام، والبريد، والإدخال اليدوي. يتابع فريق المبيعات كل صفقة عبر مراحلها، ويوزّع العمل بين أفراده، ويجهّز عروض الأسعار والعقود، ويتابع المستحقات.`],
+      ['كيف يُباع', 'خدمة عبر الإنترنت باشتراك شهري أو سنوي، مع تجربة مجانية قبل أي دفع. الباقات وأسعارها في الصفحة الرئيسية، بالجنيه المصري للعملاء في مصر.'],
+      ['أين تجدنا', `${ADDRESS.ar}. البريد: ${EMAIL}. الهاتف: ${PHONE}.`],
+    ] },
+  },
+  contact: {
+    en: { title: 'Contact us', contact: true, sections: [
+      ['Support', 'Write or call us and we will get back to you. Subscribers can also reach support from inside the system, from the account menu.'],
+    ] },
+    ar: { title: 'اتصل بنا', contact: true, sections: [
+      ['الدعم', 'راسلنا أو اتصل بنا وسنرد عليك. والمشتركون يصلون إلى الدعم من داخل النظام أيضاً، من قائمة الحساب.'],
+    ] },
+  },
+  refund: {
+    en: { title: 'Refund and Cancellation Policy', sections: [
+      ['Try before you pay', `Every new company gets a free trial of ${PRODUCT} with no bank card. Use it to make sure the service fits before you subscribe.`],
+      ['Cancellation', 'You can cancel your subscription at any time by writing to us. The service stays available until the end of the period you have paid for, and it is not renewed after that. Nothing more is charged.'],
+      ['Refunds', `If you paid for a first subscription and the service did not suit you, write to ${EMAIL} within 7 days of the payment and we refund the amount in full. After 7 days, a paid period is not refunded, in whole or in part, except where a fault on our side kept you from using the service and we could not fix it within a reasonable time: then we refund the unused part of the period.`],
+      ['Renewals, upgrades and extras', 'A renewal can be refunded within 7 days of its payment if the system was not used in the new period. Amounts paid for an upgrade, extra users or extra WhatsApp numbers follow the same rule.'],
+      ['How a refund is paid', 'Refunds go back to the same payment method that was used, within 14 working days of our confirmation. The time your bank or card issuer takes is added to that.'],
+      ['Delivery', `${PRODUCT} is a digital service delivered online. Your account works as soon as it is created and, for a paid plan, as soon as the payment is confirmed. Nothing is shipped, so there are no shipping or delivery fees.`],
+      ['Contact', `Refund and cancellation requests: ${EMAIL} or ${PHONE}.`],
+    ] },
+    ar: { title: 'سياسة الاسترجاع والإلغاء', sections: [
+      ['جرّب قبل أن تدفع', `كل شركة جديدة تحصل على تجربة مجانية لنظام ${PRODUCT} بدون بطاقة بنكية. استخدمها لتتأكد أن الخدمة تناسبك قبل الاشتراك.`],
+      ['الإلغاء', 'يمكنك إلغاء اشتراكك في أي وقت بمراسلتنا. تبقى الخدمة متاحة حتى نهاية المدة المدفوعة، ولا تُجدَّد بعدها، ولا يُخصم أي مبلغ آخر.'],
+      ['الاسترجاع', `إذا دفعت أول اشتراك ولم تناسبك الخدمة، راسلنا على ${EMAIL} خلال 7 أيام من الدفع ونرد المبلغ كاملاً. بعد 7 أيام لا تُرد المدة المدفوعة كلياً أو جزئياً، إلا إذا منعك خلل من جهتنا من استخدام الخدمة ولم نتمكن من إصلاحه في وقت معقول: عندها نرد قيمة الجزء غير المستخدم من المدة.`],
+      ['التجديد والترقية والإضافات', 'يمكن استرجاع مبلغ التجديد خلال 7 أيام من دفعه إذا لم يُستخدم النظام في المدة الجديدة. والمبالغ المدفوعة للترقية أو للمستخدمين الإضافيين أو لأرقام واتساب الإضافية تتبع القاعدة نفسها.'],
+      ['طريقة رد المبلغ', 'يُرد المبلغ إلى وسيلة الدفع نفسها التي استُخدمت، خلال 14 يوم عمل من تأكيدنا. يُضاف إلى ذلك الوقت الذي يستغرقه البنك أو مُصدر البطاقة.'],
+      ['التسليم', `${PRODUCT} خدمة رقمية تُقدَّم عبر الإنترنت. يعمل حسابك فور إنشائه، وللباقة المدفوعة فور تأكيد الدفع. لا يوجد شحن لأي منتج، ولذلك لا توجد رسوم شحن أو توصيل.`],
+      ['التواصل', `طلبات الاسترجاع والإلغاء: ${EMAIL} أو ${PHONE}.`],
+    ] },
+  },
+});
+const LINKS = ['about', 'contact', 'privacy', 'terms', 'refund'];
+
 export default function LegalPage({ kind, langButton }) {
   const lang = getLang();
   const doc = CONTENT[kind][lang] || CONTENT[kind].en;
@@ -61,17 +110,24 @@ export default function LegalPage({ kind, langButton }) {
     <div className="legal">
       <header className="legal-head">
         <a href="/" className="legal-brand">{PRODUCT}</a>
-        <nav>
-          <a href="/privacy">{CONTENT.privacy[lang].title}</a>
-          <a href="/terms">{CONTENT.terms[lang].title}</a>
-          {langButton}
-        </nav>
+        <nav>{langButton}</nav>
       </header>
       <article className="card">
         <h1>{doc.title}</h1>
-        <p className="muted">{COMPANY} · {UPDATED}</p>
+        <p className="muted">{COMPANY}{doc.contact ? '' : ` · ${UPDATED}`}</p>
+        {doc.contact && (
+          <address className="legal-contact">
+            <div><span>{lang === 'ar' ? 'البريد الإلكتروني' : 'Email'}</span><a href={`mailto:${EMAIL}`} dir="ltr">{EMAIL}</a></div>
+            <div><span>{lang === 'ar' ? 'الهاتف' : 'Phone'}</span><a href={`tel:${PHONE_LINK}`} dir="ltr">{PHONE}</a></div>
+            <div><span>{lang === 'ar' ? 'واتساب' : 'WhatsApp'}</span><a href={`https://wa.me/${PHONE_LINK.slice(1)}`} target="_blank" rel="noreferrer" dir="ltr">{PHONE}</a></div>
+            <div><span>{lang === 'ar' ? 'العنوان' : 'Address'}</span><b>{ADDRESS[lang] || ADDRESS.en}</b></div>
+          </address>
+        )}
         {doc.sections.map(([h, body]) => <section key={h}><h2>{h}</h2><p>{body}</p></section>)}
       </article>
+      <footer className="legal-foot">
+        {LINKS.map((k) => <a key={k} href={`/${k}`} aria-current={k === kind ? 'page' : undefined}>{(CONTENT[k][lang] || CONTENT[k].en).title}</a>)}
+      </footer>
     </div>
   );
 }
