@@ -258,6 +258,14 @@ const ar = [
         '[[was.who]]: [[was.whoAll]] أو [[was.whoSome]]. في الحالة الثانية لا يرى محادثات الرقم إلا من اخترتهم ومن يدير الربط. ومن له صفقة مع العميل يبقى يرى محادثته.',
         'الرد يخرج دائماً من نفس الرقم الذي كتب عليه العميل. وعند بدء محادثة جديدة مع عميل لم يراسلكم من قبل، يسألك النظام: [[wa.pickNumber]]'],
       'إن صار عدد الأرقام المربوطة أكبر مما تسمح به الباقة، يبقى الرقم الأحدث يستقبل الرسائل لكن الإرسال منه يتوقف حتى تضيف رقماً لاشتراكك أو تفصل رقماً آخر.' ] },
+    { id: 'wa-away', title: 'رد آلي خارج أوقات الدوام', keys: 'واتساب رد آلي خارج الدوام إجازة عطلة جمعة سبت بعد الدوام رسالة غياب ساعات العمل', body: [
+      'لكل رقم واتساب جدوله الخاص: [[set.tab.integrations]] ← [[int.whatsapp]] ← تحت الرقم افتح [[away.title]].',
+      ['حدد [[away.days]] والساعات و[[away.tz]] الخاص بهذا الرقم.',
+        'أضف [[away.holidays]] بالتاريخ.',
+        'اختر [[away.delay]]: [[away.delayNow]] أو بعد دقائق بلا رد.',
+        'اكتب [[away.message]] ثم فعّل الخيار واحفظ.'],
+      'العميل يصله الرد مرة واحدة في فترة الإغلاق مهما كتب من رسائل. إن ردّ عليه أحد من الفريق قبل انتهاء المهلة لا يُرسل شيء. الرد يظهر في المحادثة وعليه [[wa.autoReply]]، والمحادثة تبقى غير مقروءة حتى يتابعها الفريق. الأرقام المصنّفة «ليس عميلاً» لا يصلها شيء.',
+      'الرد رسالة عادية داخل نافذة 24 ساعة، فلا يحتاج قالباً من ميتا.' ] },
     { id: 'wa-deals', title: 'متى تصير المحادثة صفقة', keys: 'واتساب صفقة تلقائي يدوي تجاهل ليس عميلا تنظيف بايبلاين كروت', body: [
       'ليس كل من يراسل رقم الشركة عميلاً. أنت تختار من يقرر: [[set.tab.integrations]] ← [[int.whatsapp]] ← [[wal.title]].',
       ['[[wal.manual]]. المحادثات الجديدة تظهر لكل من يعمل على [[nav.inbox]] وعليها [[wa.noDeal]].',
@@ -625,6 +633,14 @@ const en = [
         '[[was.who]]: [[was.whoAll]] or [[was.whoSome]]. With the second, only the people you chose and whoever manages the integrations see that number\'s chats. Someone who has a deal with the customer keeps seeing that chat.',
         'A reply always leaves from the number the customer wrote to. When you start a chat with someone who has not written before, the system asks: [[wa.pickNumber]]'],
       'If more numbers are connected than the plan allows, the newest one goes on receiving, but sending from it stops until you add a number to your subscription or disconnect another.' ] },
+    { id: 'wa-away', title: 'Automatic reply outside working hours', keys: 'whatsapp automatic reply after hours holiday weekend away message working hours closed', body: [
+      'Each WhatsApp number has its own schedule: [[set.tab.integrations]] > [[int.whatsapp]] > under the number, open [[away.title]].',
+      ['Set the [[away.days]], the hours and the [[away.tz]] of that number.',
+        'Add [[away.holidays]] by date.',
+        'Choose when to send: [[away.delayNow]], or after some minutes without an answer.',
+        'Write the [[away.message]], switch the option on and save.'],
+      'The customer gets the reply once per closed period, however many messages they send. If someone on the team answers before the waiting time ends, nothing is sent. The reply shows in the chat marked [[wa.autoReply]], and the chat stays unread until the team follows up. Numbers marked "not a customer" get nothing.',
+      'The reply is an ordinary message inside the 24-hour window, so it needs no Meta template.' ] },
     { id: 'wa-deals', title: 'When a chat becomes a deal', keys: 'whatsapp deal automatic manual ignore not a customer cleanup pipeline cards', body: [
       'Not everyone who writes to the company number is a customer. You choose who decides: [[set.tab.integrations]] > [[int.whatsapp]] > [[wal.title]].',
       ['[[wal.manual]]. New chats show to everyone working [[nav.inbox]], tagged [[wa.noDeal]].',

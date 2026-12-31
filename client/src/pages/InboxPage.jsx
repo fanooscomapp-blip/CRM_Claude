@@ -110,7 +110,7 @@ export function Thread({ conv, users, can, onChanged, embedded = false, several 
                 {m.has_media && <Media message={m} />}
                 {(m.body || !m.has_media) && <div className="bubble-body">{m.body || `[${m.type}]`}</div>}
                 <div className="bubble-meta">
-                  {m.direction === 'out' && <span>{m.source === 'app' ? t('wa.fromApp') : m.sent_by_name}</span>}
+                  {m.direction === 'out' && <span>{m.auto ? t('wa.autoReply') : m.source === 'app' ? t('wa.fromApp') : m.sent_by_name}</span>}
                   <span dir="ltr">{timeOnly(m.created_at)}</span>
                   {m.direction === 'out' && m.source === 'api' && m.status && <span>{t(`wa.status.${m.status}`)}</span>}
                 </div>

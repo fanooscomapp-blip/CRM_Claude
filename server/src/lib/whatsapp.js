@@ -4,6 +4,7 @@ import { decrypt } from './crypto.js';
 import { HttpError } from './errors.js';
 import { normalizePhone } from './contacts.js';
 import { pickOwner } from './distribution.js';
+import { planAway, sendDueAway } from './away.js';
 
 // Meta app settings: the super admin's screen first (secret encrypted in the database), then .env.
 export async function getMeta() {
@@ -180,7 +181,7 @@ async function storeMessage(q, tenantId, conversationId, m) {
 // Handle one webhook payload from Meta. Each number is looked up in our own table to find its tenant;
 // nothing in the payload can pick the tenant.
 export async function processWebhook(payload) {
-  const toDownload = [];
+  const toDownload = []; let awayPlanned = false;
   for (const entry of payload?.entry || []) {
     for (const change of entry.changes || []) {
       const value = change.value || {};
@@ -230,6 +231,8 @@ export async function processWebhook(payload) {
           const before = (await q(`UPDATE conversations cv SET last_message_at = now(), last_inbound_at = now(), last_preview = $2, unread = cv.unread + 1, live = true
                                     FROM conversations old WHERE cv.id = $1 AND old.id = cv.id RETURNING old.unread`, [convId, (body || `[${m.type}]`).slice(0, 120)])).rows[0];
           await ensureLead(q, conn.tenant_id, contact, convId, mode);
+          // Outside this number's working hours: line up its automatic reply (once per closed period).
+          if (await planAway(q, conn.id, convId)) awayPlanned = true;
           const conv = (await q(`SELECT cv.assigned_to, NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id) AS no_deal FROM conversations cv WHERE cv.id = $1`, [convId])).rows[0];
           if (conv.assigned_to) {
             await q(`INSERT INTO notifications (tenant_id, user_id, type, title, conversation_id) VALUES ($1,$2,'whatsapp_message',$3,$4)`, [conn.tenant_id, conv.assigned_to, contact.name, convId]);
@@ -310,6 +313,8 @@ export async function processWebhook(payload) {
     }
   }
   // Fetch attachments after the transaction has committed; the webhook answer does not wait for them.
+  // A reply with no waiting time goes out now; the others are picked up by the timer.
+  if (awayPlanned) processWebhook.away = sendDueAway().catch((err) => console.warn(`away replies failed: ${err.message}`));
   if (toDownload.length) {
     const { downloadMedia } = await import('./media.js');
     processWebhook.pending = Promise.allSettled(toDownload.map(([tenantId, id]) =>

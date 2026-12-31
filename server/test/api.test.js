@@ -3183,3 +3183,96 @@ test('several WhatsApp numbers: the plan limit, extra numbers bought or granted,
   assert.equal((await api('DELETE', `/api/whatsapp/numbers/${na.id}`, { token: other })).status, 404);
   assert.equal((await conn()).numbers.length, 2);
 });
+
+test('reply outside working hours: each number has its own schedule; the customer gets it once per closed period, and not at all when someone answered first', async () => {
+  const { isOpen, closedSince, sendDueAway } = await import('../src/lib/away.js');
+  const { processWebhook } = await import('../src/lib/whatsapp.js');
+  // The schedule itself, on the number's own clock (Cairo is UTC+2 in winter). 1 Jan 2027 is a Friday.
+  const week = { days: [0, 1, 2, 3, 4], from: '09:00', to: '17:00', tz: 'Africa/Cairo', holidays: ['2027-01-07'] };
+  assert.equal(isOpen(week, new Date('2027-01-03T08:00:00Z')), true, 'Sunday 10:00 in Cairo');
+  assert.equal(isOpen(week, new Date('2027-01-03T15:30:00Z')), false, 'Sunday 17:30: after hours');
+  assert.equal(isOpen(week, new Date('2027-01-03T06:59:00Z')), false, 'Sunday 08:59: before hours');
+  assert.equal(isOpen(week, new Date('2027-01-01T10:00:00Z')), false, 'Friday: weekend');
+  assert.equal(isOpen(week, new Date('2027-01-07T10:00:00Z')), false, 'a holiday on a working day');
+  assert.equal(isOpen({ ...week, tz: 'Asia/Dubai' }, new Date('2027-01-03T06:59:00Z')), true, 'the same moment is 10:59 in Dubai');
+  assert.equal(closedSince(week, new Date('2027-01-02T10:00:00Z')).toISOString(), '2026-12-31T15:00:00.000Z', 'the weekend began on Thursday at 17:00');
+
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const phoneId = `66${Date.now()}`;
+  let n = 0;
+  const inbound = async (from, text = 'hi') => { const raw = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId },
+    contacts: [{ wa_id: from, profile: { name: `A${from.slice(-2)}` } }], messages: [{ id: `wamid.aw.${phoneId}.${++n}`, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
+    const r = await api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); await processWebhook.away; return r; };
+  const admin = await signup('aw1');
+  await api('PUT', '/api/whatsapp/connection', { token: admin, body: { phone_number_id: phoneId, waba_id: '999999', access_token: 'good-token-000000000000000000' } });
+  const number = (await api('GET', '/api/whatsapp/connection', { token: admin })).body.numbers[0];
+  assert.equal(number.away, null);
+  const set = (away) => api('PATCH', `/api/whatsapp/numbers/${number.id}`, { token: admin, body: { away } });
+  const closed = { enabled: true, days: [], from: '09:00', to: '17:00', tz: 'Africa/Cairo', holidays: [], delay: 5, message: 'We are closed now. The team will follow up with you.' };
+  // what is refused
+  assert.equal((await set({ ...closed, message: '' })).status, 400);
+  assert.equal((await set({ ...closed, from: '17:00', to: '09:00' })).status, 400);
+  assert.equal((await set({ ...closed, tz: 'Mars/Olympus' })).status, 400);
+  assert.equal((await set({ ...closed, holidays: ['2027-02-31'] })).status, 400);
+  const saved = await set({ ...closed, holidays: ['2027-01-07', '2027-01-07'] });
+  assert.deepEqual([saved.status, saved.body.away.delay, saved.body.away.holidays], [200, 5, ['2027-01-07']]);
+
+  const convOf = async (from) => (await pool.query(`SELECT cv.id, cv.unread, cv.away_due_at, cv.away_sent_at FROM conversations cv JOIN contacts c ON c.id = cv.contact_id JOIN whatsapp_connections w ON w.id = cv.connection_id
+    WHERE w.phone_number_id = $1 AND c.phone LIKE '%' || $2`, [phoneId, from])).rows[0];
+  const thread = async (id) => (await api('GET', `/api/conversations/${id}/messages`, { token: admin })).body;
+  const autos = async (id) => { const t = await thread(id); return (t.messages || t).filter((m) => m.auto); };
+  const outTo = (from) => graphCalls.filter((c) => c.method === 'POST' && c.url === `/${phoneId}/messages` && c.body.to === from);
+  const later = (min) => new Date(Date.now() + min * 60e3);
+
+  // a customer writes while the number is closed: nothing yet, the reply waits five minutes
+  await inbound('201500000001');
+  const c1 = await convOf('201500000001');
+  assert.ok(c1.away_due_at && !c1.away_sent_at);
+  await sendDueAway();
+  assert.equal(outTo('201500000001').length, 0, 'not before the waiting time');
+  await sendDueAway(later(6));
+  assert.deepEqual(outTo('201500000001').map((c) => c.body.text.body), [closed.message]);
+  assert.equal((await convOf('201500000001')).unread, 1, 'the chat stays unread: a person still has to answer');
+  const a1 = await autos(c1.id);
+  assert.deepEqual([a1.length, a1[0].direction, a1[0].body, a1[0].sent_by_name], [1, 'out', closed.message, null]);
+  // they write again in the same closed period: no second reply
+  await inbound('201500000001', 'are you there?');
+  await sendDueAway(later(30));
+  assert.equal(outTo('201500000001').length, 1);
+
+  // someone answers during the waiting time: the automatic reply is dropped
+  await inbound('201500000002');
+  const c2 = await convOf('201500000002');
+  assert.equal((await api('POST', `/api/conversations/${c2.id}/messages`, { token: admin, body: { text: 'I am here' } })).status, 201);
+  await sendDueAway(later(6));
+  assert.deepEqual(outTo('201500000002').map((c) => c.body.text.body), ['I am here']);
+  assert.equal((await autos(c2.id)).length, 0);
+
+  // no waiting time: it goes out with the message itself
+  assert.equal((await set({ ...closed, delay: 0, message: 'Closed. Back soon.' })).status, 200);
+  await inbound('201500000003');
+  assert.deepEqual(outTo('201500000003').map((c) => c.body.text.body), ['Closed. Back soon.']);
+
+  // a number marked "not a customer" gets nothing
+  await inbound('201500000004');
+  const c4 = await convOf('201500000004');
+  const before4 = outTo('201500000004').length;
+  await pool.query('UPDATE contacts SET wa_ignored = true WHERE id = (SELECT contact_id FROM conversations WHERE id = $1)', [c4.id]);
+  await pool.query('UPDATE conversations SET away_sent_at = NULL WHERE id = $1', [c4.id]);
+  await inbound('201500000004', 'again');
+  assert.equal(outTo('201500000004').length, before4);
+
+  // inside working hours (every day, all day) nothing is planned; switched off, nothing either
+  assert.equal((await set({ ...closed, delay: 0, days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '23:59' })).status, 200);
+  if (isOpen({ days: [0, 1, 2, 3, 4, 5, 6], from: '00:00', to: '23:59', tz: 'Africa/Cairo', holidays: [] })) {
+    await inbound('201500000005');
+    assert.equal(outTo('201500000005').length, 0);
+  }
+  assert.equal((await set({ ...closed, enabled: false, delay: 0 })).status, 200);
+  await inbound('201500000006');
+  assert.equal(outTo('201500000006').length, 0);
+
+  // another company cannot set it
+  const other = await signup('aw2');
+  assert.equal((await api('PATCH', `/api/whatsapp/numbers/${number.id}`, { token: other, body: { away: closed } })).status, 404);
+});

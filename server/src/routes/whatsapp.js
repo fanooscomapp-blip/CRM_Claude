@@ -15,6 +15,8 @@ import { downloadMedia, MEDIA_DIR } from '../lib/media.js';
 
 import { getAi, assess } from '../lib/ai.js';
 import { channelAvailable } from '../lib/channels.js';
+import { validZone } from '../lib/away.js';
+import { isDay } from '../lib/period.js';
 const router = Router();
 const uuid = z.string().uuid();
 const scope = (req) => req.scopeIds;
@@ -34,7 +36,7 @@ const requireConnection = async (q, id = null) => {
 // The company's numbers as the screens show them. Whoever manages the integrations sees all of them and who works
 // each; everyone else sees the numbers open to them, by name.
 const NUMBER = `w.id, w.label, w.mode, w.phone_number_id, w.waba_id, w.display_phone, w.verified_name, w.status, w.sync_status, w.sync_progress,
-  w.restricted, w.created_at, (w.token_enc IS NOT NULL) AS connected`;
+  w.restricted, w.away, w.created_at, (w.token_enc IS NOT NULL) AS connected`;
 const listNumbers = async (q, req) => {
   const limit = await numberLimit(q);
   const all = req.can('integrations.manage');
@@ -306,6 +308,19 @@ const disconnect = async (req, res) => {
 router.delete('/whatsapp/connection', requirePermission('integrations.manage'), disconnect);
 router.delete('/whatsapp/numbers/:id', requirePermission('integrations.manage'), disconnect);
 
+// The reply outside working hours of one number: its own days, hours, time zone, holidays, waiting time and message.
+const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const AWAY = z.object({
+  enabled: z.boolean(),
+  days: z.array(z.number().int().min(0).max(6)).max(7).transform((v) => [...new Set(v)].sort()),
+  from: HHMM, to: HHMM,
+  tz: z.string().max(60).refine(validZone, 'Unknown time zone'),
+  holidays: z.array(z.string().refine(isDay, 'Invalid date')).max(100).default([]).transform((v) => [...new Set(v)].sort()),
+  delay: z.number().int().min(0).max(120).default(0),
+  message: z.string().trim().max(1000).default(''),
+}).refine((v) => v.from < v.to, 'Working hours must end after they start')
+  .refine((v) => !v.enabled || v.message.length > 0, 'Write the message to send outside working hours');
+
 // A number's own name, and who works it: everyone, or chosen employees.
 router.patch('/whatsapp/numbers/:id', requirePermission('integrations.manage'), async (req, res) => {
   const id = uuid.parse(req.params.id);
@@ -313,10 +328,16 @@ router.patch('/whatsapp/numbers/:id', requirePermission('integrations.manage'), 
     label: z.string().trim().max(60).nullable().optional(),
     restricted: z.boolean().optional(),
     user_ids: z.array(uuid).max(500).optional(),
+    away: AWAY.optional(),
   }).parse(req.body);
   const out = await req.db(async (q) => {
     const cur = (await q('SELECT id FROM whatsapp_connections WHERE id = $1', [id])).rows[0];
     if (!cur) throw notFound();
+    if (b.away) {
+      await q('UPDATE whatsapp_connections SET away = $2 WHERE id = $1', [id, JSON.stringify(b.away)]);
+      // Switched off: replies still waiting for this number are dropped.
+      if (!b.away.enabled) await q('UPDATE conversations SET away_due_at = NULL WHERE connection_id = $1 AND away_due_at IS NOT NULL', [id]);
+    }
     if (b.label !== undefined || b.restricted !== undefined) {
       await q('UPDATE whatsapp_connections SET label = CASE WHEN $2::boolean THEN $3 ELSE label END, restricted = COALESCE($4, restricted) WHERE id = $1',
         [id, b.label !== undefined, b.label || null, b.restricted ?? null]);
@@ -441,7 +462,7 @@ router.get('/conversations/:id/messages', async (req, res) => {
   const data = await req.db(async (q) => {
     const cv = await visibleConversation(q, req, id);
     const messages = (await q(
-      `SELECT m.id, m.direction, m.source, m.type, m.body, m.status, m.error, m.created_at, u.name AS sent_by_name,
+      `SELECT m.id, m.direction, m.source, m.type, m.body, m.status, m.error, m.created_at, m.auto, u.name AS sent_by_name,
               (m.media_id IS NOT NULL) AS has_media, m.media_mime, m.media_name
          FROM messages m LEFT JOIN users u ON u.id = m.sent_by WHERE m.conversation_id = $1 ORDER BY m.created_at DESC LIMIT 300`, [id])).rows.reverse();
     // Opening the chat settles it for the whole team: the unread count goes, everyone's alert for this chat

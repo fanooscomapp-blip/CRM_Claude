@@ -11,6 +11,7 @@ import { signupReturnKind } from '../lib/facebook.js';
 import Icon from '../lib/icons.jsx';
 import QuoteSettings from './QuoteSettings.jsx';
 import ContractSettings from './ContractSettings.jsx';
+import AwaySettings from './AwaySettings.jsx';
 
 const TYPES = ['text', 'number', 'date', 'select', 'checkbox'];
 const splitOptions = (v) => v.split(/[,،]/).map((o) => o.trim()).filter(Boolean);
@@ -143,6 +144,7 @@ function WhatsAppCard({ can }) {
               </p>
               {x.over_limit && <p className="error">{t('was.overLimit')}</p>}
               {manage && several && <NumberSettings number={x} people={people} onSaved={load} />}
+              {manage && <AwaySettings number={x} onSaved={load} />}
               {manage && <div className="actions"><button type="button" className="danger" onClick={() => window.confirm(t('was.disconnectConfirm')) && run(() => api(`/whatsapp/numbers/${x.id}`, { method: 'DELETE' }))}>{numbers.length > 1 ? t('was.disconnectThis') : t('was.disconnect')}</button></div>}
             </div>
           ))}

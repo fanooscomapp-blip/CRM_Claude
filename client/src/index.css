@@ -1289,3 +1289,23 @@ textarea.item-text { display:block; width:100%; min-height:44px; resize:none; ov
 .legal-foot a { color:var(--muted); } .legal-foot a[aria-current] { color:var(--ink); font-weight:600; text-decoration:none; }
 .lp-foot-links { display:inline-flex; flex-wrap:wrap; gap:2px 6px; justify-content:center; }
 @media (max-width:520px) { .legal-contact > div { grid-template-columns:1fr; gap:2px; } }
+
+/* ---- Reply outside working hours, under each WhatsApp number ---- */
+.wa-away { border-top:1px solid var(--line); margin-top:12px; padding-top:10px; }
+.wa-away > summary { cursor:pointer; display:flex; align-items:center; gap:10px; font-weight:600; font-size:14px; list-style:none; }
+.wa-away > summary::-webkit-details-marker { display:none; }
+.wa-away > summary::before { content:'+'; color:var(--brand); font-size:18px; line-height:1; width:12px; } .wa-away[open] > summary::before { content:'–'; }
+.wa-away > form { margin-top:10px; display:grid; gap:10px; max-width:640px; } .wa-away > form > p { margin:0; }
+.away-set { border:0; padding:0; margin:0; min-width:0; } .away-set legend { font-size:13px; font-weight:600; color:var(--muted); padding:0; margin-bottom:6px; }
+.away-days { display:flex; flex-wrap:wrap; gap:6px; }
+.away-day { display:inline-flex; flex:none; width:auto; align-items:center; gap:6px; padding:6px 10px; border:1px solid var(--line); border-radius:999px; font-size:13px; cursor:pointer; margin:0; }
+.away-day.on { border-color:var(--brand); background:color-mix(in srgb, var(--brand) 10%, transparent); font-weight:600; }
+.away-day input { margin:0; width:auto; }
+.away-row { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px; } .away-row label { margin:0; }
+.away-now { font-size:13px; }
+.away-add { display:flex; gap:8px; align-items:center; } .away-add input { max-width:190px; }
+.away-holidays { list-style:none; padding:0; margin:8px 0 0; display:flex; flex-wrap:wrap; gap:6px; }
+.away-holidays li { display:inline-flex; align-items:center; gap:8px; padding:4px 10px; border-radius:999px; background:var(--soft, rgba(0,0,0,.05)); font-size:13px; }
+.away-holidays .link { padding:0 2px; line-height:1; }
+.away-delay { max-width:320px; margin:0; }
+@media (max-width:560px) { .away-row { grid-template-columns:1fr 1fr; } .away-row label:last-child { grid-column:1 / -1; } }
