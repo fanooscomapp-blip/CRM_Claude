@@ -82,7 +82,7 @@ router.put('/whatsapp/connection', requirePermission('integrations.manage'), req
   }).parse(req.body);
   if (!(await manualAllowed(req))) throw new HttpError(403, 'Manual connection is not enabled for this company');
   // Proves the token really controls this number before anything is saved.
-  const info = await graph(`${b.phone_number_id}?fields=display_phone_number,verified_name`, { token: b.access_token });
+  const info = await graph(`${b.phone_number_id}?fields=display_phone_number,verified_name,platform_type,is_on_biz_app`, { token: b.access_token });
   let tokenEnc;
   try { tokenEnc = encrypt(b.access_token); } catch { throw new HttpError(400, 'ENCRYPTION_KEY is not set on the server'); }
   try {
@@ -110,7 +110,19 @@ router.put('/whatsapp/connection', requirePermission('integrations.manage'), req
   let subscribed = true; let subscribeError = null;
   try { await graph(`${b.waba_id}/subscribed_apps`, { token: b.access_token, method: 'POST' }); }
   catch (err) { subscribed = false; subscribeError = err.message; console.warn('whatsapp: subscribing the app to the WABA failed:', err.message); }
-  res.json({ ok: true, display_phone: info.display_phone_number || null, subscribed, subscribe_error: subscribeError });
+  // A number that was only added and verified at Meta is still "Offline": it cannot send or receive until it is
+  // registered for the Cloud API. Do that here, as the Meta sign-in window flow does. A number that is already
+  // registered, or that runs on the WhatsApp Business app, is left as it is.
+  let registered = null; let registerError = null;
+  if (info.platform_type === 'NOT_APPLICABLE' && info.is_on_biz_app !== true) {
+    const pin = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    try {
+      await graph(`${b.phone_number_id}/register`, { token: b.access_token, method: 'POST', body: { messaging_product: 'whatsapp', pin } });
+      await req.db((q) => q('UPDATE whatsapp_connections SET pin_enc = $2 WHERE phone_number_id = $1', [b.phone_number_id, encrypt(pin)]));
+      registered = true;
+    } catch (err) { registered = false; registerError = err.message; console.warn('whatsapp: registering the number failed:', err.message); }
+  }
+  res.json({ ok: true, display_phone: info.display_phone_number || null, subscribed, subscribe_error: subscribeError, registered, register_error: registerError });
 });
 
 // What the browser needs to open Meta's Embedded Signup window (public identifiers only).

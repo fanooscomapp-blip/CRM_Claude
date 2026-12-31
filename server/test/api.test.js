@@ -18,6 +18,7 @@ const http = await import('node:http');
 const graphCalls = [];
 let graphFail = null;
 let noMessaging = false; // Meta refuses the 'messages' webhook field: the app lacks pages_messaging
+let offlineNumber = null; // a number that was added at Meta but not registered for the Cloud API yet
 let sharedMore = []; // further WhatsApp accounts the sign-in token shares, beside the first
 let noTargets = false; // the token stops listing the shared WhatsApp account, as Meta now does for many apps
 let seenWabas = ['7700000001'];
@@ -66,7 +67,7 @@ const graphStub = http.createServer((req, res) => {
     if (req.url.includes('message_templates') && req.method === 'GET') return res.end(JSON.stringify({ data: [{ name: 'hello_world', language: 'en_US', status: 'APPROVED', category: 'UTILITY', components: [{ type: 'BODY', text: 'Hello {{1}}' }] }] }));
     if (req.url.includes('message_templates')) return res.end(JSON.stringify({ id: 'tpl1', status: 'PENDING' }));
     if (req.url.endsWith('/messages')) return res.end(JSON.stringify({ messages: [{ id: `wamid.out.${graphCalls.length}` }] }));
-    res.end(JSON.stringify({ display_phone_number: '+1 555 628 5607', verified_name: 'Test Number' }));
+    res.end(JSON.stringify({ display_phone_number: '+1 555 628 5607', verified_name: 'Test Number', ...(offlineNumber && u.pathname === `/${offlineNumber}` ? { platform_type: 'NOT_APPLICABLE' } : {}) }));
   });
 }).listen(0);
 process.env.META_GRAPH_BASE = `http://127.0.0.1:${graphStub.address().port}`;
@@ -586,6 +587,17 @@ test('whatsapp: connect, receive, reply, statuses, 24h window, isolation', async
   assert.deepEqual([conn.connected, conn.display_phone, conn.access_token, conn.token_enc], [true, '+1 555 628 5607', undefined, undefined]);
   const stored = (await pool.query('SELECT token_enc FROM whatsapp_connections WHERE phone_number_id = $1', [phoneId])).rows[0].token_enc;
   assert.ok(!stored.includes('good-token'));
+  // a number that Meta shows as offline (added, never registered) is registered for the Cloud API on connecting
+  try {
+    offlineNumber = phoneId;
+    const off = await api('PUT', '/api/whatsapp/connection', { token, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'good-token-000000000000000000' } });
+    assert.deepEqual([off.status, off.body.registered, off.body.register_error], [200, true, null]);
+    const reg = graphCalls.at(-1);
+    assert.deepEqual([reg.method, reg.url, reg.body.messaging_product], ['POST', `/${phoneId}/register`, 'whatsapp']);
+    assert.match(reg.body.pin, /^\d{6}$/);
+    const kept = (await pool.query('SELECT pin_enc FROM whatsapp_connections WHERE phone_number_id = $1', [phoneId])).rows[0].pin_enc;
+    assert.ok(kept && !kept.includes(reg.body.pin), 'the PIN is kept encrypted');
+  } finally { offlineNumber = null; }
   // the same number cannot be claimed by another company
   const other = await signup('h2');
   assert.equal((await api('PUT', '/api/whatsapp/connection', { token: other, body: { phone_number_id: phoneId, waba_id: '2925382746', access_token: 'good-token-000000000000000000' } })).status, 409);
