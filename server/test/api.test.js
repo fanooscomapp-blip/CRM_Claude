@@ -2707,6 +2707,9 @@ test('whatsapp by hand: chats wait in the chat screen, the team opens the deals,
   await api('POST', `/api/leads/${(await byName('W06')).id}/activities`, { token: admin, body: { type: 'note', body: 'called, will come Sunday' } });
   await systemQuery(`INSERT INTO messages (tenant_id, conversation_id, direction, source, type, body, status)
                      SELECT $1, cv.id, 'out', 'app', 'text', 'hello, how can we help?', 'sent' FROM conversations cv JOIN contacts c ON c.id = cv.contact_id WHERE cv.tenant_id = $1 AND c.name = 'W07'`, [tenantId]);
+  // the automatic out-of-hours reply is not a person answering: W04 had one and still goes
+  await systemQuery(`INSERT INTO messages (tenant_id, conversation_id, direction, source, type, body, status, auto)
+                     SELECT $1, cv.id, 'out', 'api', 'text', 'We are closed now.', 'sent', true FROM conversations cv JOIN contacts c ON c.id = cv.contact_id WHERE cv.tenant_id = $1 AND c.name = 'W04'`, [tenantId]);
   await api('PATCH', `/api/leads/${(await byName('W08')).id}`, { token: admin, body: { stage_id: stages[1].id } });
   // a deal typed in by hand is never part of it, however old and bare
   const typed = await api('POST', '/api/leads', { token: admin, body: { name: 'Typed By Hand', phone: '+201300000050' } });

@@ -602,7 +602,7 @@ router.put('/whatsapp/lead-mode', requirePermission('integrations.manage'), asyn
 
 // ---- Clearing the cards that piled up ----
 // WhatsApp deals nobody ever worked on: still where they landed, older than the chosen number of days, with no
-// note, call, task, quote, contract or sent material, never edited, and no reply to the customer from the company.
+// note, call, task, quote, contract or sent material, never edited, and no reply to the customer from a person.
 // The chats themselves stay, and go back to being nobody's so the team sees them again.
 const UNTOUCHED = `
   l.source = 'whatsapp' AND s.kind = 'open' AND l.created_at < now() - make_interval(days => $1)
@@ -613,7 +613,7 @@ const UNTOUCHED = `
   AND NOT EXISTS (SELECT 1 FROM contracts ct WHERE ct.lead_id = l.id)
   AND NOT EXISTS (SELECT 1 FROM library_shares ls WHERE ls.lead_id = l.id)
   AND NOT EXISTS (SELECT 1 FROM messages m JOIN conversations cv ON cv.id = m.conversation_id
-                   WHERE cv.contact_id = l.contact_id AND m.direction = 'out' AND m.created_at >= l.created_at)`;
+                   WHERE cv.contact_id = l.contact_id AND m.direction = 'out' AND NOT m.auto AND m.created_at >= l.created_at)`; // the automatic out-of-hours reply is not a person answering
 const cleanupDays = z.coerce.number().int().min(2).max(365);
 
 router.get('/whatsapp/cleanup', requirePermission('integrations.manage'), async (req, res) => {
