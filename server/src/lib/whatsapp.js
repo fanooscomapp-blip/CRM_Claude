@@ -140,13 +140,47 @@ export const OVER_LIMIT = (limit) => `(SELECT count(*) FROM whatsapp_connections
 // A first message from someone with no open deal becomes a new lead (source: whatsapp), within the plan limit.
 // With automatic distribution on, the lead (and its conversation) goes straight to the next available person.
 // Not when the company opens deals by hand, and never for a number marked "not a customer".
+// A returning customer: someone with no open deal whose last deal was closed (won or lost). Null for anyone else.
+export async function previousDeal(q, contactId) {
+  return (await q(
+    `SELECT l.id, l.name AS title, l.owner_id, l.closed_at, l.lost_reason, l.lost_reason_code, s.name AS stage_name, s.kind AS stage_kind, s.pipeline_id,
+            u.name AS owner_name, COALESCE(u.is_active, false) AS owner_active
+       FROM leads l JOIN stages s ON s.id = l.stage_id LEFT JOIN users u ON u.id = l.owner_id
+      WHERE l.contact_id = $1 AND s.kind <> 'open'
+        AND NOT EXISTS (SELECT 1 FROM leads o JOIN stages os ON os.id = o.stage_id WHERE o.contact_id = $1 AND os.kind = 'open')
+      ORDER BY COALESCE(l.closed_at, l.stage_changed_at) DESC LIMIT 1`, [contactId])).rows[0] || null;
+}
+
+// Put a lost deal back to work: the first open stage of its own pipeline, with all its history. `userId` is who did
+// it (null when the customer's own message did). Returns false when the pipeline has no open stage.
+export async function reopenDeal(q, tenantId, prev, ownerId, userId = null) {
+  const stage = (await q("SELECT id, name FROM stages WHERE pipeline_id = $1 AND kind = 'open' ORDER BY position LIMIT 1", [prev.pipeline_id])).rows[0];
+  if (!stage) return false;
+  await q(`UPDATE leads SET stage_id = $2, stage_changed_at = now(), closed_at = NULL, lost_reason = NULL, lost_reason_code = NULL, owner_id = $3, updated_at = now() WHERE id = $1`, [prev.id, stage.id, ownerId]);
+  await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'stage_change',$4)", [tenantId, prev.id, userId, `${prev.stage_name} → ${stage.name}${userId ? '' : ' · WhatsApp'}`]);
+  return true;
+}
+
 async function ensureLead(q, tenantId, contact, convId, mode) {
   if (mode !== 'auto' || contact.wa_ignored) return;
   const open = await q(`SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = $1 AND s.kind = 'open' LIMIT 1`, [contact.id]);
   if (open.rowCount) return;
+  // Someone we know. A lost deal is picked up again where it is, with its history; after a won one a new deal
+  // starts. Either way it goes to whoever had them, while that person still works here.
+  const prev = await previousDeal(q, contact.id);
+  if (prev?.stage_kind === 'lost') {
+    const keep = prev.owner_active ? prev.owner_id : await pickOwner(q, 'whatsapp');
+    if (await reopenDeal(q, tenantId, prev, keep)) {
+      if (keep) {
+        await q('UPDATE conversations SET assigned_to = $2 WHERE id = $1 AND assigned_to IS NULL', [convId, keep]);
+        await q(`INSERT INTO notifications (tenant_id, user_id, type, title, lead_id, conversation_id) VALUES ($1,$2,'wa_returning',$3,$4,$5)`, [tenantId, keep, contact.name, prev.id, convId]);
+      }
+      return;
+    }
+  }
   const plan = (await q('SELECT p.max_leads FROM tenants t LEFT JOIN plans p ON p.id = t.plan_id')).rows[0];
   if (plan?.max_leads != null && (await q('SELECT count(*)::int AS n FROM leads')).rows[0].n >= plan.max_leads) return;
-  const owner = await pickOwner(q, 'whatsapp');
+  const owner = prev?.owner_active ? prev.owner_id : await pickOwner(q, 'whatsapp');
   const lead = (await q(
     `INSERT INTO leads (tenant_id, contact_id, name, source, owner_id, stage_id)
      SELECT $1, $2, $3, 'whatsapp', $4, s.id FROM stages s JOIN pipelines p ON p.id = s.pipeline_id
@@ -233,9 +267,20 @@ export async function processWebhook(payload) {
           await ensureLead(q, conn.tenant_id, contact, convId, mode);
           // Outside this number's working hours: line up its automatic reply (once per closed period).
           if (await planAway(q, conn.id, convId)) awayPlanned = true;
-          const conv = (await q(`SELECT cv.assigned_to, NOT EXISTS (SELECT 1 FROM leads l WHERE l.contact_id = cv.contact_id) AS no_deal FROM conversations cv WHERE cv.id = $1`, [convId])).rows[0];
-          if (conv.assigned_to) {
-            await q(`INSERT INTO notifications (tenant_id, user_id, type, title, conversation_id) VALUES ($1,$2,'whatsapp_message',$3,$4)`, [conn.tenant_id, conv.assigned_to, contact.name, convId]);
+          const conv = (await q(`SELECT cv.assigned_to, COALESCE((SELECT u.is_active FROM users u WHERE u.id = cv.assigned_to), false) AS holder_active, NOT EXISTS (SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind = 'open') AS no_deal FROM conversations cv WHERE cv.id = $1`, [convId])).rows[0];
+          // A returning customer (no open deal, a closed one before): a chat nobody holds goes back to whoever had their
+          // last deal, and whoever holds it is told that they are back - once, when the chat turns unread.
+          const back = conv.no_deal ? await previousDeal(q, contact.id) : null;
+          let holder = conv.assigned_to;
+          // Held by someone who no longer works here: nobody would see it. It becomes nobody's, so the team is told.
+          if (holder && !conv.holder_active) { await q('UPDATE conversations SET assigned_to = NULL WHERE id = $1', [convId]); holder = null; }
+          if (!holder && back?.owner_active) {
+            await q('UPDATE conversations SET assigned_to = $2 WHERE id = $1 AND assigned_to IS NULL', [convId, back.owner_id]);
+            holder = back.owner_id;
+          }
+          if (holder) {
+            await q(`INSERT INTO notifications (tenant_id, user_id, type, title, lead_id, conversation_id) VALUES ($1,$2,$3,$4,$5,$6)`,
+              [conn.tenant_id, holder, back && before?.unread === 0 ? 'wa_returning' : 'whatsapp_message', contact.name, back && before?.unread === 0 ? back.id : null, convId]);
           } else if (mode === 'manual' && conv.no_deal && before?.unread === 0) {
             // Nobody owns this chat yet: tell everyone who can open a deal from it - once, when it turns unread, not per message.
             // On a number kept to chosen employees, only they (and whoever manages the integrations) are told.

@@ -3340,3 +3340,84 @@ test('a whole chat can be deleted from the CRM: messages and kept files go for g
   const t2 = (await api('GET', `/api/conversations/${again.id}/messages`, { token: admin })).body.messages;
   assert.deepEqual(t2.map((m) => m.body), ['back again']);
 });
+
+test('a returning customer is recognised: the chat goes back to whoever had their last deal, a lost deal can be reopened, and in automatic mode it reopens by itself', async () => {
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const phoneId = `44${Date.now()}`;
+  let n = 0;
+  const inbound = (from, text = 'hi') => { const raw = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId },
+    contacts: [{ wa_id: from, profile: { name: `R${from.slice(-2)}` } }], messages: [{ id: `wamid.ret.${phoneId}.${++n}`, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
+    return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  const admin = await signup('ret1');
+  await api('PUT', '/api/whatsapp/connection', { token: admin, body: { phone_number_id: phoneId, waba_id: '999999', access_token: 'good-token-000000000000000000' } });
+  const role = (await api('GET', '/api/roles', { token: admin })).body.roles.find((r) => r.name === 'Sales Agent').id;
+  const mk = async (name) => { const email = `${name.toLowerCase()}-ret-${uniq}@example.com`; const u = (await api('POST', '/api/users', { token: admin, body: { name, email, password, role_id: role } })).body; return { id: u.id, token: (await login(email)).body.token }; };
+  const aya = await mk('Aya');
+  const stages = (await api('GET', '/api/pipelines', { token: admin })).body[0].stages;
+  const first = stages[0]; const won = stages.find((s) => s.kind === 'won'); const lost = stages.find((s) => s.kind === 'lost');
+  const deal = async (phone, stage, extra = {}) => { const l = (await api('POST', '/api/leads', { token: aya.token, body: { name: `Client ${phone.slice(-2)}`, phone: `+${phone}` } })).body;
+    assert.equal((await api('PATCH', `/api/leads/${l.id}`, { token: aya.token, body: { stage_id: stage.id, ...extra } })).status, 200); return l.id; };
+  const chats = async (token) => (await api('GET', '/api/conversations', { token })).body;
+  const chatOf = async (token, phone) => (await chats(token)).find((c) => (c.phone || '').endsWith(phone));
+  const thread = async (token, id) => (await api('GET', `/api/conversations/${id}/messages`, { token })).body;
+  const bell = async (token, type) => (await api('GET', '/api/notifications', { token })).body.items.filter((x) => x.type === type);
+  const lead = async (id) => (await pool.query('SELECT stage_id, lost_reason_code, closed_at, owner_id FROM leads WHERE id = $1', [id])).rows[0];
+
+  // ---- by hand: a customer whose deal was lost writes again
+  const lostId = await deal('201700000001', lost, { lost_reason_code: 'price' });
+  await inbound('201700000001', 'is the offer still on?');
+  const c1 = await chatOf(aya.token, '201700000001');
+  assert.ok(c1, 'the chat lands with the person who had the deal');
+  assert.deepEqual([c1.assigned_to, c1.has_deal, c1.last_closed], [aya.id, false, 'lost']);
+  assert.equal((await bell(aya.token, 'wa_returning')).length, 1);
+  await inbound('201700000001', 'hello?');
+  assert.equal((await bell(aya.token, 'wa_returning')).length, 1, 'told once, not per message');
+  const t1 = await thread(aya.token, c1.id);
+  assert.deepEqual([t1.previous.id, t1.previous.stage_kind, t1.previous.lost_reason_code, t1.previous.owner_name, t1.can_open_deal], [lostId, 'lost', 'price', 'Aya', true]);
+  // reopened from the chat: the same card, back in the first open stage, with its history
+  const re = await api('POST', `/api/conversations/${c1.id}/reopen-deal`, { token: aya.token });
+  assert.deepEqual([re.status, re.body.lead_id, re.body.owner_id], [200, lostId, aya.id]);
+  const back = await lead(lostId);
+  assert.deepEqual([back.stage_id, back.lost_reason_code, back.closed_at, back.owner_id], [first.id, null, null, aya.id]);
+  const t1b = await thread(aya.token, c1.id);
+  assert.deepEqual([t1b.previous, t1b.can_open_deal], [null, false]);
+  assert.equal((await api('POST', `/api/conversations/${c1.id}/reopen-deal`, { token: aya.token })).status, 409, 'nothing lost is left to reopen');
+  assert.equal((await chatOf(aya.token, '201700000001')).last_closed, null);
+
+  // a customer whose deal was won writes again: same hand-over, and the won deal itself is not reopened
+  const wonId = await deal('201700000002', won);
+  await inbound('201700000002');
+  const c2 = await chatOf(aya.token, '201700000002');
+  assert.deepEqual([c2.assigned_to, c2.last_closed], [aya.id, 'won']);
+  assert.equal((await thread(aya.token, c2.id)).previous.stage_kind, 'won');
+  assert.equal((await api('POST', `/api/conversations/${c2.id}/reopen-deal`, { token: aya.token })).status, 409);
+  assert.equal((await lead(wonId)).stage_id, won.id);
+
+  // the previous owner has left: the chat is nobody's, and everyone who can open a deal is told (it used to tell nobody)
+  const leaver = await mk('Omar');
+  const l3 = (await api('POST', '/api/leads', { token: leaver.token, body: { name: 'Client 03', phone: '+201700000003' } })).body;
+  await api('PATCH', `/api/leads/${l3.id}`, { token: leaver.token, body: { stage_id: lost.id, lost_reason_code: 'timing' } });
+  assert.equal((await api('PATCH', `/api/users/${leaver.id}`, { token: admin, body: { is_active: false } })).status, 200);
+  const toldBefore = (await bell(admin, 'whatsapp_message')).length;
+  await inbound('201700000003');
+  const c3 = await chatOf(admin, '201700000003');
+  assert.deepEqual([c3.assigned_to, c3.last_closed], [null, 'lost']);
+  assert.equal((await bell(admin, 'whatsapp_message')).length, toldBefore + 1);
+  // whoever reopens it takes it
+  const re3 = await api('POST', `/api/conversations/${c3.id}/reopen-deal`, { token: admin });
+  const me = (await api('GET', '/api/auth/me', { token: admin })).body;
+  assert.deepEqual([re3.status, re3.body.owner_id, (await lead(l3.id)).owner_id], [200, me.id, me.id]);
+
+  // ---- automatic: a lost deal reopens by itself instead of a second card; after a won deal a new one starts, with the same person
+  await api('PUT', '/api/whatsapp/lead-mode', { token: admin, body: { mode: 'auto' } });
+  const lost4 = await deal('201700000004', lost, { lost_reason_code: 'no_response' });
+  await inbound('201700000004');
+  const after4 = (await pool.query('SELECT l.id, l.stage_id, l.owner_id FROM leads l JOIN contacts c ON c.id = l.contact_id WHERE c.phone = $1 AND l.tenant_id = (SELECT tenant_id FROM whatsapp_connections WHERE phone_number_id = $2)', ['+201700000004', phoneId])).rows;
+  assert.deepEqual(after4.map((r) => [r.id, r.stage_id, r.owner_id]), [[lost4, first.id, aya.id]], 'one card, reopened');
+  assert.equal((await bell(aya.token, 'wa_returning')).length, 3); // the lost one earlier, the won one, and this one
+  assert.equal((await chatOf(aya.token, '201700000004')).assigned_to, aya.id);
+  const won5 = await deal('201700000005', won);
+  await inbound('201700000005');
+  const after5 = (await pool.query('SELECT l.id, l.stage_id, l.owner_id FROM leads l JOIN contacts c ON c.id = l.contact_id WHERE c.phone = $1 AND l.tenant_id = (SELECT tenant_id FROM whatsapp_connections WHERE phone_number_id = $2) ORDER BY l.created_at', ['+201700000005', phoneId])).rows;
+  assert.deepEqual([after5.length, after5[0].id, after5[0].stage_id, after5[1].stage_id, after5[1].owner_id], [2, won5, won.id, first.id, aya.id]);
+});

@@ -258,6 +258,11 @@ const ar = [
         '[[was.who]]: [[was.whoAll]] أو [[was.whoSome]]. في الحالة الثانية لا يرى محادثات الرقم إلا من اخترتهم ومن يدير الربط. ومن له صفقة مع العميل يبقى يرى محادثته.',
         'الرد يخرج دائماً من نفس الرقم الذي كتب عليه العميل. وعند بدء محادثة جديدة مع عميل لم يراسلكم من قبل، يسألك النظام: [[wa.pickNumber]]'],
       'إن صار عدد الأرقام المربوطة أكبر مما تسمح به الباقة، يبقى الرقم الأحدث يستقبل الرسائل لكن الإرسال منه يتوقف حتى تضيف رقماً لاشتراكك أو تفصل رقماً آخر.' ] },
+    { id: 'wa-returning', title: 'عميل سابق عاد يراسلكم', keys: 'واتساب عميل عائد راجع سابق صفقة خاسرة مكسوبة إعادة فتح رجع يراسل قديم', body: [
+      'من له صفقة مغلقة (خاسرة أو مكسوبة) وليس له صفقة مفتوحة ثم كتب من جديد يُعامل كعميل عائد لا كرقم جديد: تظهر عليه علامة [[wa.returningTag]] في قائمة المحادثات، وأعلى المحادثة سطر يذكر صفقته الأخيرة وتاريخها وسبب الخسارة والمسؤول عنها.',
+      'المحادثة تذهب إلى من كان مسؤولاً عن صفقته الأخيرة ويصله تنبيه. إن لم يعد يعمل لديكم تبقى بلا مسؤول ويُنبَّه كل من يستطيع فتح صفقة.',
+      'إن كانت الصفقة الأخيرة خاسرة اضغط [[wa.reopenDeal]]: تعود البطاقة نفسها إلى أول مرحلة بكل سجلها. أو اضغط [[wa.newDeal]] لبدء صفقة مستقلة.',
+      'في وضع فتح الصفقات التلقائي: الصفقة الخاسرة تُعاد فتحها تلقائياً بدل إنشاء بطاقة ثانية، وبعد صفقة مكسوبة تُفتح صفقة جديدة مع المسؤول نفسه.' ] },
     { id: 'wa-delete', title: 'حذف محادثة (سبام أو محتوى غير لائق)', keys: 'واتساب حذف مسح محادثة سبام صور خادشة غير لائق إزعاج', body: [
       'افتح المحادثة من [[nav.inbox]] واضغط [[wa.delete]] أعلاها ثم أكّد. الزر يظهر لمن لديه صلاحية [[perm.leads.delete]].',
       'تُحذف المحادثة بكل رسائلها وصورها وملفاتها من النظام نهائياً، ويُسجَّل من حذفها. لا يُحذف شيء من هاتف الطرف الآخر ولا من تطبيق واتساب على هاتفكم، وتبقى جهة الاتصال والصفقات.',
@@ -637,6 +642,11 @@ const en = [
         '[[was.who]]: [[was.whoAll]] or [[was.whoSome]]. With the second, only the people you chose and whoever manages the integrations see that number\'s chats. Someone who has a deal with the customer keeps seeing that chat.',
         'A reply always leaves from the number the customer wrote to. When you start a chat with someone who has not written before, the system asks: [[wa.pickNumber]]'],
       'If more numbers are connected than the plan allows, the newest one goes on receiving, but sending from it stops until you add a number to your subscription or disconnect another.' ] },
+    { id: 'wa-returning', title: 'A previous customer writes again', keys: 'whatsapp returning customer back previous lost won deal reopen again old', body: [
+      'Someone with a closed deal (lost or won) and no open one who writes again is treated as a returning customer, not a new number: the chat list marks them [[wa.returningTag]], and a line at the top of the chat gives their last deal, its date, why it was lost and who owned it.',
+      'The chat goes to whoever owned their last deal, and that person is told. If they no longer work with you, the chat stays with nobody and everyone who can open a deal is told.',
+      'When the last deal was lost, press [[wa.reopenDeal]]: the same card goes back to the first stage with all its history. Or press [[wa.newDeal]] to start a separate one.',
+      'With deals opened automatically: a lost deal is reopened by itself instead of a second card, and after a won deal a new one starts with the same owner.' ] },
     { id: 'wa-delete', title: 'Delete a chat (spam or offensive content)', keys: 'whatsapp delete remove chat spam offensive pictures abuse', body: [
       'Open the chat from [[nav.inbox]], press [[wa.delete]] at its top and confirm. The button shows for people who have the [[perm.leads.delete]] permission.',
       'The chat goes with all its messages, pictures and files, for good, and who deleted it is recorded. Nothing is deleted on the other person\'s phone or in the WhatsApp app on your own phone, and the contact and deals stay.',

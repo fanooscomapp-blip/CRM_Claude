@@ -4,7 +4,7 @@ import { HttpError, notFound } from '../lib/errors.js';
 import { systemQuery } from '../db/index.js';
 import { requirePermission } from '../middleware/auth.js';
 import { encrypt, decrypt } from '../lib/crypto.js';
-import { graph, conversationFor, getMeta, CONV_VISIBLE, waRecipient, numberLimit, OVER_LIMIT, NUMBER_OPEN_TO_ME } from '../lib/whatsapp.js';
+import { graph, conversationFor, getMeta, CONV_VISIBLE, waRecipient, numberLimit, OVER_LIMIT, NUMBER_OPEN_TO_ME, previousDeal, reopenDeal } from '../lib/whatsapp.js';
 import crypto from 'node:crypto';
 import { tenantPlan, assertLeadSlot } from '../lib/limits.js';
 import { insertLead } from './crm.js';
@@ -393,7 +393,9 @@ router.get('/conversations', async (req, res) => {
   const { rows } = await req.db((q) => q(
     `SELECT cv.id, cv.contact_id, cv.assigned_to, cv.last_message_at, cv.last_inbound_at, cv.last_preview, cv.unread, cv.ai_rating, cv.connection_id AS number_id,
             c.name AS contact_name, c.phone, c.wa_username, c.wa_ignored AS ignored, cv.live, u.name AS assignee_name,
-            EXISTS (SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind = 'open') AS has_deal
+            EXISTS (SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind = 'open') AS has_deal,
+            (SELECT s.kind FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = cv.contact_id AND s.kind <> 'open'
+              ORDER BY COALESCE(l.closed_at, l.stage_changed_at) DESC LIMIT 1) AS last_closed
        FROM conversations cv JOIN contacts c ON c.id = cv.contact_id LEFT JOIN users u ON u.id = cv.assigned_to
       WHERE ${VISIBLE} AND ($2::text IS NULL OR c.name ILIKE '%' || $2 || '%' OR c.phone ILIKE '%' || $2 || '%' OR c.wa_username ILIKE '%' || ltrim($2, '@') || '%')
         AND c.wa_ignored = ($3 = 'ignored')
@@ -481,11 +483,15 @@ router.get('/conversations/:id/messages', async (req, res) => {
     const windowOpen = Boolean(cv.last_inbound_at) && Date.now() - new Date(cv.last_inbound_at).getTime() < 24 * 3600e3;
     // A deal can be opened from the chat when this person has no open one - whoever owns it, seen or not.
     const hasOpen = (await q(`SELECT 1 FROM leads l JOIN stages s ON s.id = l.stage_id WHERE l.contact_id = $1 AND s.kind = 'open' LIMIT 1`, [cv.contact_id])).rowCount > 0;
+    // A returning customer: no open deal, and a closed one before. Shown with the chat so nobody treats them as new.
+    const prev = hasOpen ? null : await previousDeal(q, cv.contact_id);
+    const previous = prev && { id: prev.id, title: prev.title, stage_name: prev.stage_name, stage_kind: prev.stage_kind, closed_at: prev.closed_at,
+      lost_reason_code: prev.lost_reason_code, lost_reason: prev.lost_reason, owner_name: prev.owner_name };
     // The number this chat runs on. One beyond the plan's limit still receives, but nothing can be sent from it.
     const limit = await numberLimit(q);
     const number = (await q(`SELECT w.id, w.label, w.display_phone, ${OVER_LIMIT(limit)} AS over_limit FROM whatsapp_connections w WHERE w.id = $1`, [cv.connection_id])).rows[0] || null;
     return { messages, number, window_open: windowOpen, window_ends_at: cv.last_inbound_at ? new Date(new Date(cv.last_inbound_at).getTime() + 24 * 3600e3) : null, deals,
-      ignored: cv.wa_ignored, can_open_deal: !hasOpen && !cv.wa_ignored, opens,
+      ignored: cv.wa_ignored, can_open_deal: !hasOpen && !cv.wa_ignored, previous, opens,
       ai: { on: aiCfg.allowed && aiCfg.enabled && Boolean(aiCfg.key_enc), rating: cv.ai_rating, summary: cv.ai_summary, next_step: cv.ai_next_step, evaluated_at: cv.ai_evaluated_at } };
   });
   res.json(data);
@@ -544,6 +550,23 @@ router.post('/conversations/:id/ignore', requirePermission('leads.edit'), async 
     if (ignored) await q('UPDATE conversations SET unread = 0 WHERE contact_id = $1', [cv.contact_id]);
   });
   res.json({ id, ignored });
+});
+
+// A returning customer's lost deal is put back to work from the chat: same card, same history, first open stage.
+// It stays with whoever had it (or goes to the person reopening it, when that owner has left), and so does the chat.
+router.post('/conversations/:id/reopen-deal', requirePermission('leads.edit'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const out = await req.db(async (q) => {
+    const cv = await visibleConversation(q, req, id);
+    const prev = await previousDeal(q, cv.contact_id);
+    if (!prev || prev.stage_kind !== 'lost') throw new HttpError(409, 'There is no lost deal to reopen');
+    const owner = prev.owner_active ? prev.owner_id : req.user.id;
+    if (!await reopenDeal(q, req.user.tenant_id, prev, owner, req.user.id)) throw new HttpError(409, 'There is no lost deal to reopen');
+    await q('UPDATE conversations SET assigned_to = $2 WHERE id = $1', [id, owner]);
+    if (owner !== req.user.id) await q(`INSERT INTO notifications (tenant_id, user_id, type, title, lead_id, conversation_id) VALUES ($1,$2,'wa_returning',$3,$4,$5)`, [req.user.tenant_id, owner, prev.title, prev.id, id]);
+    return { lead_id: prev.id, owner_id: owner };
+  });
+  res.json(out);
 });
 
 // Delete a whole chat from the CRM: its messages, the pictures and files kept for it, its alerts. For spam and

@@ -1309,3 +1309,8 @@ textarea.item-text { display:block; width:100%; min-height:44px; resize:none; ov
 .away-holidays .link { padding:0 2px; line-height:1; }
 .away-delay { max-width:320px; margin:0; }
 @media (max-width:560px) { .away-row { grid-template-columns:1fr 1fr; } .away-row label:last-child { grid-column:1 / -1; } }
+
+/* ---- A returning customer: the line at the top of the chat, and the tag in the chat list ---- */
+.returning-note { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:8px 14px; border-bottom:1px solid var(--line); font-size:13.5px; background:var(--danger-soft); }
+.returning-note.won { background:var(--good-soft); } .returning-note span { flex:1; min-width:200px; }
+.chip.returning { background:var(--danger-soft); color:var(--danger); margin-inline-start:6px; } .chip.returning.won { background:var(--good-soft); color:var(--good); }

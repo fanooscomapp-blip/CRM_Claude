@@ -68,6 +68,13 @@ export function Thread({ conv, users, can, onChanged, embedded = false, several 
     try { await api(`/conversations/${conv.id}/ignore`, { method: 'POST', body: { ignored } }); await load(); onChanged(); }
     catch (err) { setError(err.message); }
   };
+  // A returning customer's lost deal goes back to work: the same card with its history, in the first open stage.
+  const reopen = async () => {
+    if (!window.confirm(t('wa.reopenConfirm').replace('{name}', data.previous.title))) return;
+    setError('');
+    try { await api(`/conversations/${conv.id}/reopen-deal`, { method: 'POST' }); await load(); onChanged(); pulseNow(); }
+    catch (err) { setError(err.message); }
+  };
   // Delete the whole chat from the CRM (spam, offensive pictures): messages and files go for good.
   const remove = async () => {
     if (!window.confirm(t('wa.deleteConfirm').replace('{name}', conv.contact_name || conv.phone || ''))) return;
@@ -88,7 +95,7 @@ export function Thread({ conv, users, can, onChanged, embedded = false, several 
         {data?.deals.map((d) => <span key={d.id} className={`badge stage-${d.stage_kind}`}>{d.title} · {d.stage_name}</span>)}
         {several && data?.number && <span className="conv-number" title={t('wa.number')}>{data.number.label || data.number.display_phone}</span>}
         <div className="spacer" />
-        {data?.can_open_deal && can('leads.create') && <button type="button" className="primary small" onClick={() => setOpening(true)}>{t('wa.openDeal')}</button>}
+        {data?.can_open_deal && can('leads.create') && <button type="button" className={data.previous?.stage_kind === 'lost' ? 'small' : 'primary small'} onClick={() => setOpening(true)}>{t(data.previous ? 'wa.newDeal' : 'wa.openDeal')}</button>}
         {data?.can_open_deal && can('leads.edit') && <button type="button" className="small" onClick={() => setIgnored(true)}>{t('wa.ignore')}</button>}
         {can('leads.delete') && <button type="button" className="small danger" title={t('wa.deleteHelp')} onClick={remove}>{t('wa.delete')}</button>}
         {can('leads.assign') && (
@@ -101,6 +108,18 @@ export function Thread({ conv, users, can, onChanged, embedded = false, several 
       </header>
       )}
 
+      {!embedded && data?.previous && !data.ignored && (
+        <div className={`returning-note ${data.previous.stage_kind}`}>
+          <span>
+            <strong>{t('wa.returning')}</strong>{' '}
+            {t(data.previous.stage_kind === 'lost' ? 'wa.prevLost' : 'wa.prevWon')} <bdi>«{data.previous.title}»</bdi>
+            {data.previous.closed_at && <> · {new Date(data.previous.closed_at).toLocaleDateString(getLang() === 'ar' ? 'ar-EG' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</>}
+            {data.previous.stage_kind === 'lost' && data.previous.lost_reason_code && <> · {t('lost.reason')}: {t(`lost.r.${data.previous.lost_reason_code}`)}{data.previous.lost_reason ? ` (${data.previous.lost_reason})` : ''}</>}
+            {data.previous.owner_name && <> · {t('wa.prevOwner')}: <bdi>{data.previous.owner_name}</bdi></>}
+          </span>
+          {data.previous.stage_kind === 'lost' && can('leads.edit') && <button type="button" className="small primary" onClick={reopen}>{t('wa.reopenDeal')}</button>}
+        </div>
+      )}
       {!embedded && data?.ignored && (
         <div className="ignored-note"><span>{t('wa.ignoredNote')}</span>{can('leads.edit') && <button type="button" className="small" onClick={() => setIgnored(false)}>{t('wa.unignore')}</button>}</div>
       )}
@@ -319,7 +338,7 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
           <button key={c.id} className={`conv ${c.id === activeId ? 'active' : ''}`} onClick={() => setActiveId(c.id)}>
             <span className="avatar">{initials(c.contact_name)}</span>
             <span className="conv-main">
-              <span className="conv-top"><strong>{c.contact_name}</strong>{c.live && !c.has_deal && !c.ignored && <span className="chip no-deal">{t('wa.noDeal')}</span>}<small className="muted">{relTime(c.last_message_at)}</small></span>
+              <span className="conv-top"><strong>{c.contact_name}</strong>{!c.has_deal && !c.ignored && c.last_closed ? <span className={`chip returning ${c.last_closed}`}>{t('wa.returningTag')}</span> : c.live && !c.has_deal && !c.ignored && <span className="chip no-deal">{t('wa.noDeal')}</span>}<small className="muted">{relTime(c.last_message_at)}</small></span>
               <span className="conv-bottom"><span className="conv-preview">{c.last_preview}</span>{c.unread > 0 && c.id !== activeId && <span className="unread">{c.unread}</span>}</span>
               {several && nameOf[c.number_id] && <span className="conv-number">{nameOf[c.number_id]}</span>}
             </span>
