@@ -258,6 +258,10 @@ const ar = [
         '[[was.who]]: [[was.whoAll]] أو [[was.whoSome]]. في الحالة الثانية لا يرى محادثات الرقم إلا من اخترتهم ومن يدير الربط. ومن له صفقة مع العميل يبقى يرى محادثته.',
         'الرد يخرج دائماً من نفس الرقم الذي كتب عليه العميل. وعند بدء محادثة جديدة مع عميل لم يراسلكم من قبل، يسألك النظام: [[wa.pickNumber]]'],
       'إن صار عدد الأرقام المربوطة أكبر مما تسمح به الباقة، يبقى الرقم الأحدث يستقبل الرسائل لكن الإرسال منه يتوقف حتى تضيف رقماً لاشتراكك أو تفصل رقماً آخر.' ] },
+    { id: 'wa-delete', title: 'حذف محادثة (سبام أو محتوى غير لائق)', keys: 'واتساب حذف مسح محادثة سبام صور خادشة غير لائق إزعاج', body: [
+      'افتح المحادثة من [[nav.inbox]] واضغط [[wa.delete]] أعلاها ثم أكّد. الزر يظهر لمن لديه صلاحية [[perm.leads.delete]].',
+      'تُحذف المحادثة بكل رسائلها وصورها وملفاتها من النظام نهائياً، ويُسجَّل من حذفها. لا يُحذف شيء من هاتف الطرف الآخر ولا من تطبيق واتساب على هاتفكم، وتبقى جهة الاتصال والصفقات.',
+      'إن كتب الرقم مرة أخرى تبدأ محادثة جديدة. لإسكاته اضغط [[wa.ignore]] أولاً ثم احذف: رسائله القادمة تذهب إلى تبويب المتجاهَلين بلا إشعار.' ] },
     { id: 'wa-away', title: 'رد آلي خارج أوقات الدوام', keys: 'واتساب رد آلي خارج الدوام إجازة عطلة جمعة سبت بعد الدوام رسالة غياب ساعات العمل', body: [
       'لكل رقم واتساب جدوله الخاص: [[set.tab.integrations]] ← [[int.whatsapp]] ← تحت الرقم افتح [[away.title]].',
       ['حدد [[away.days]] والساعات و[[away.tz]] الخاص بهذا الرقم.',
@@ -633,6 +637,10 @@ const en = [
         '[[was.who]]: [[was.whoAll]] or [[was.whoSome]]. With the second, only the people you chose and whoever manages the integrations see that number\'s chats. Someone who has a deal with the customer keeps seeing that chat.',
         'A reply always leaves from the number the customer wrote to. When you start a chat with someone who has not written before, the system asks: [[wa.pickNumber]]'],
       'If more numbers are connected than the plan allows, the newest one goes on receiving, but sending from it stops until you add a number to your subscription or disconnect another.' ] },
+    { id: 'wa-delete', title: 'Delete a chat (spam or offensive content)', keys: 'whatsapp delete remove chat spam offensive pictures abuse', body: [
+      'Open the chat from [[nav.inbox]], press [[wa.delete]] at its top and confirm. The button shows for people who have the [[perm.leads.delete]] permission.',
+      'The chat goes with all its messages, pictures and files, for good, and who deleted it is recorded. Nothing is deleted on the other person\'s phone or in the WhatsApp app on your own phone, and the contact and deals stay.',
+      'If the number writes again, a new chat starts. To silence it, press [[wa.ignore]] first and then delete: its next messages go to the ignored tab with no alert.' ] },
     { id: 'wa-away', title: 'Automatic reply outside working hours', keys: 'whatsapp automatic reply after hours holiday weekend away message working hours closed', body: [
       'Each WhatsApp number has its own schedule: [[set.tab.integrations]] > [[int.whatsapp]] > under the number, open [[away.title]].',
       ['Set the [[away.days]], the hours and the [[away.tz]] of that number.',

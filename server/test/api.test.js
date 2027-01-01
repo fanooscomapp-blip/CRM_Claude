@@ -3276,3 +3276,57 @@ test('reply outside working hours: each number has its own schedule; the custome
   const other = await signup('aw2');
   assert.equal((await api('PATCH', `/api/whatsapp/numbers/${number.id}`, { token: other, body: { away: closed } })).status, 404);
 });
+
+test('a whole chat can be deleted from the CRM: messages and kept files go for good, the contact stays, and only someone allowed to delete can do it', async () => {
+  const { MEDIA_DIR } = await import('../src/lib/media.js');
+  const fs = await import('node:fs'); const path = await import('node:path');
+  const sign = (raw) => 'sha256=' + crypto.createHmac('sha256', 'meta-secret').update(raw).digest('hex');
+  const phoneId = `55${Date.now()}`;
+  let n = 0;
+  const inbound = (from, text = 'hi') => { const raw = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: { metadata: { phone_number_id: phoneId },
+    contacts: [{ wa_id: from, profile: { name: `D${from.slice(-2)}` } }], messages: [{ id: `wamid.del.${phoneId}.${++n}`, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }] } }] }] });
+    return api('POST', '/api/webhooks/meta', { raw, headers: { 'x-hub-signature-256': sign(raw) } }); };
+  const admin = await signup('del1');
+  await api('PUT', '/api/whatsapp/connection', { token: admin, body: { phone_number_id: phoneId, waba_id: '999999', access_token: 'good-token-000000000000000000' } });
+  const chats = async (token = admin) => { const b = (await api('GET', '/api/conversations', { token })).body; return Array.isArray(b) ? b : b.conversations || b.items; };
+  await inbound('201600000001', 'spam one'); await inbound('201600000001', 'spam two'); await inbound('201600000002', 'a real customer');
+  const spam = (await chats()).find((c) => (c.phone || '').endsWith('201600000001'));
+  const keep = (await chats()).find((c) => (c.phone || '').endsWith('201600000002'));
+  assert.ok(spam && keep);
+  // a picture kept on disk for one of its messages
+  const tenantId = (await pool.query('SELECT tenant_id FROM conversations WHERE id = $1', [spam.id])).rows[0].tenant_id;
+  const rel = `${tenantId}/del-${phoneId}.jpg`;
+  await fs.promises.mkdir(path.join(MEDIA_DIR, tenantId), { recursive: true });
+  await fs.promises.writeFile(path.join(MEDIA_DIR, rel), 'picture');
+  await pool.query(`UPDATE messages SET media_id = 'm1', media_path = $2 WHERE id = (SELECT id FROM messages WHERE conversation_id = $1 LIMIT 1)`, [spam.id, rel]);
+
+  // who may: not a role without "delete", not another company
+  const roles = (await api('GET', '/api/roles', { token: admin })).body.roles;
+  const limited = roles.find((r) => !r.is_system && !(r.permissions || []).includes('leads.delete'));
+  assert.ok(limited, 'a role without the delete permission exists');
+  if (limited) {
+    const email = `del-agent-${uniq}@example.com`;
+    await api('POST', '/api/users', { token: admin, body: { name: 'Agent', email, password, role_id: limited.id } });
+    assert.equal((await api('DELETE', `/api/conversations/${spam.id}`, { token: (await login(email)).body.token })).status, 403);
+  }
+  assert.equal((await api('DELETE', `/api/conversations/${spam.id}`, { token: await signup('del2') })).status, 404);
+  assert.ok(fs.existsSync(path.join(MEDIA_DIR, rel)));
+
+  const del = await api('DELETE', `/api/conversations/${spam.id}`, { token: admin });
+  assert.deepEqual([del.status, del.body.deleted, del.body.messages, del.body.files], [200, true, 2, 1]);
+  assert.equal(fs.existsSync(path.join(MEDIA_DIR, rel)), false, 'the kept picture is removed from disk');
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM messages WHERE conversation_id = $1', [spam.id])).rows[0].n, 0);
+  assert.equal((await api('GET', `/api/conversations/${spam.id}/messages`, { token: admin })).status, 404);
+  assert.deepEqual((await chats()).map((c) => c.id), [keep.id], 'the other chat is untouched');
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM contacts WHERE tenant_id = $1 AND phone LIKE '%201600000001'", [tenantId])).rows[0].n, 1, 'the contact stays');
+  const ev = (await pool.query("SELECT detail FROM tenant_events WHERE tenant_id = $1 AND kind = 'conversation_deleted'", [tenantId])).rows;
+  assert.deepEqual([ev.length, ev[0].detail.messages, ev[0].detail.files], [1, 2, 1]);
+  assert.equal((await api('DELETE', `/api/conversations/${spam.id}`, { token: admin })).status, 404, 'already gone');
+
+  // the number writes again: a new chat that holds only the new message
+  await inbound('201600000001', 'back again');
+  const again = (await chats()).find((c) => (c.phone || '').endsWith('201600000001'));
+  assert.ok(again && again.id !== spam.id);
+  const t2 = (await api('GET', `/api/conversations/${again.id}/messages`, { token: admin })).body.messages;
+  assert.deepEqual(t2.map((m) => m.body), ['back again']);
+});

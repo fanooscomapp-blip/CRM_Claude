@@ -25,7 +25,7 @@ function Media({ message }) {
 }
 
 // embedded = shown inside a deal card: the card already names the person, so the header is left out.
-export function Thread({ conv, users, can, onChanged, embedded = false, several = false }) {
+export function Thread({ conv, users, can, onChanged, embedded = false, several = false, onDeleted }) {
   const [data, setData] = useState(null);
   const [text, setText] = useState('');
   const [templates, setTemplates] = useState(null);
@@ -68,6 +68,13 @@ export function Thread({ conv, users, can, onChanged, embedded = false, several 
     try { await api(`/conversations/${conv.id}/ignore`, { method: 'POST', body: { ignored } }); await load(); onChanged(); }
     catch (err) { setError(err.message); }
   };
+  // Delete the whole chat from the CRM (spam, offensive pictures): messages and files go for good.
+  const remove = async () => {
+    if (!window.confirm(t('wa.deleteConfirm').replace('{name}', conv.contact_name || conv.phone || ''))) return;
+    setError('');
+    try { await api(`/conversations/${conv.id}`, { method: 'DELETE' }); onDeleted?.(); }
+    catch (err) { setError(err.message); }
+  };
   const chosen = templates?.find((x) => `${x.name}|${x.language}` === tpl);
   const sendTemplate = () => send({ template: { name: chosen.name, language: chosen.language, body: chosen.body, params: params.slice(0, paramCount(chosen.body)) } });
 
@@ -83,6 +90,7 @@ export function Thread({ conv, users, can, onChanged, embedded = false, several 
         <div className="spacer" />
         {data?.can_open_deal && can('leads.create') && <button type="button" className="primary small" onClick={() => setOpening(true)}>{t('wa.openDeal')}</button>}
         {data?.can_open_deal && can('leads.edit') && <button type="button" className="small" onClick={() => setIgnored(true)}>{t('wa.ignore')}</button>}
+        {can('leads.delete') && <button type="button" className="small danger" title={t('wa.deleteHelp')} onClick={remove}>{t('wa.delete')}</button>}
         {can('leads.assign') && (
           <select className="filter" value={conv.assigned_to || ''} aria-label={t('wa.assignee')}
             onChange={(e) => api(`/conversations/${conv.id}`, { method: 'PATCH', body: { assigned_to: e.target.value || null } }).then(onChanged).catch((err) => setError(err.message))}>
@@ -319,7 +327,7 @@ export default function InboxPage({ can, goTo, openId, onOpened }) {
         ))}
       </aside>
       {active
-        ? <div className="thread-col"><button className="link back" onClick={() => setActiveId(null)}>‹ {t('nav.inbox')}</button><Thread key={active.id} conv={active} users={users} can={can} onChanged={load} several={several} /></div>
+        ? <div className="thread-col"><button className="link back" onClick={() => setActiveId(null)}>‹ {t('nav.inbox')}</button><Thread key={active.id} conv={active} users={users} can={can} onChanged={load} several={several} onDeleted={() => { setActiveId(null); load(); }} /></div>
         : <div className="card empty-state thread-col"><p className="muted">{t('wa.pick')}</p></div>}
       {starting && <StartModal onClose={() => setStarting(false)} onStarted={async (id) => { setStarting(false); await load(); setActiveId(id); }} />}
     </div>

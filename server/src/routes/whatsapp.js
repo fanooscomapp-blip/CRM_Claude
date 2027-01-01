@@ -546,6 +546,29 @@ router.post('/conversations/:id/ignore', requirePermission('leads.edit'), async 
   res.json({ id, ignored });
 });
 
+// Delete a whole chat from the CRM: its messages, the pictures and files kept for it, its alerts. For spam and
+// offensive content. The customer's own phone is not touched (WhatsApp offers no way to), and the contact, deals and
+// customer record stay. If the number writes again, a new empty chat starts.
+router.delete('/conversations/:id', requirePermission('leads.delete'), async (req, res) => {
+  const id = uuid.parse(req.params.id);
+  const gone = await req.db(async (q) => {
+    const cv = await visibleConversation(q, req, id);
+    const who = (await q('SELECT name, phone FROM contacts WHERE id = $1', [cv.contact_id])).rows[0] || {};
+    const msgs = (await q('SELECT media_path FROM messages WHERE conversation_id = $1', [id])).rows;
+    await q('DELETE FROM conversations WHERE id = $1', [id]);
+    return { who, messages: msgs.length, files: msgs.map((m) => m.media_path).filter(Boolean) };
+  });
+  // The files go only after the rows are gone for good; a file that is already missing is not an error.
+  let removed = 0;
+  for (const rel of gone.files) {
+    const file = path.resolve(MEDIA_DIR, rel);
+    if (!file.startsWith(path.resolve(MEDIA_DIR) + path.sep)) continue;
+    try { await fs.promises.unlink(file); removed += 1; } catch (err) { if (err.code !== 'ENOENT') console.warn(`chat delete: could not remove ${rel}: ${err.message}`); }
+  }
+  await logEvent(req.user.tenant_id, 'conversation_deleted', { user: req.user, detail: { contact: gone.who.name || null, phone: gone.who.phone || null, messages: gone.messages, files: removed }, ip: req.ip });
+  res.json({ id, deleted: true, messages: gone.messages, files: removed });
+});
+
 // ---- Who opens the deal: the system (every new number) or a person (from the chat) ----
 router.put('/whatsapp/lead-mode', requirePermission('integrations.manage'), async (req, res) => {
   const { mode } = z.object({ mode: z.enum(['auto', 'manual']) }).parse(req.body);
