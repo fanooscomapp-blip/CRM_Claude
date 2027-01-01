@@ -127,6 +127,9 @@ router.put('/settings/approvals', requirePermission('settings.manage'), async (r
   res.json(b);
 });
 
+// Who decides on a quote: any manager above its author, and the account's administrator.
+const decides = (req, chain) => Boolean(req.user.is_system) || chain.some((m) => m.id === req.user.id);
+
 // Quotes waiting for this person's decision: pending ones written by anyone below them.
 router.get('/approvals', async (req, res) => {
   const { rows } = await req.db((q) => q(
@@ -307,16 +310,22 @@ const loadQuote = async (q, req, id) => {
   const chain = await managersOf(q, quote.created_by);
   quote.approval_state = approvalState(await getRule(q), quote, quote.total, topDiscount(quote.items, quote.discount_pct), chain.length > 0);
   quote.approver_name = chain.find((m) => m.is_active)?.name || null;
-  quote.can_approve = chain.some((m) => m.id === req.user.id);
+  quote.can_approve = decides(req, chain);
   return quote;
 };
-// Sending or accepting a quote that still needs a manager's approval is refused.
-const guardApproval = async (q, quote, status, total, discount) => {
-  if (!['sent', 'accepted'].includes(status)) return;
+// Sending or accepting a quote that still needs a manager's approval is refused - unless the person saving is the
+// one who would be asked: a manager above the author, or the account's administrator. Their sending it is their
+// approval, and it is recorded as such. Returns true when that happened.
+const guardApproval = async (q, req, quote, status, total, discount) => {
+  if (!['sent', 'accepted'].includes(status)) return false;
   const chain = await managersOf(q, quote.created_by);
   const state = approvalState(await getRule(q), quote, total, discount, chain.length > 0);
-  if (state !== 'not_needed' && state !== 'approved') throw new HttpError(409, 'This quote needs a manager\'s approval before it is sent');
+  if (state === 'not_needed' || state === 'approved') return false;
+  if (decides(req, chain)) return true;
+  throw new HttpError(409, 'This quote needs a manager\'s approval before it is sent');
 };
+const approveBySender = (q, req, id, total, discount) => q(
+  `UPDATE quotes SET approval = 'approved', approval_by = $2, approval_at = now(), approval_note = NULL, approved_total = $3, approved_discount = $4 WHERE id = $1`, [id, req.user.id, total, discount]);
 
 router.get('/quotes/:id', async (req, res) => {
   const id = uuid.parse(req.params.id);
@@ -348,7 +357,7 @@ router.post('/quotes', requirePermission('leads.edit'), async (req, res) => {
       const company = await getCompany(q);
       const taxRate = b.tax_rate ?? Number(company.tax_rate) ?? 0;
       const t = settle(b, taxRate);
-      await guardApproval(q, { created_by: req.user.id, approval: null }, b.status, t.total, topDiscount(b.items, b.discount_pct));
+      const selfApproved = await guardApproval(q, req, { created_by: req.user.id, approval: null }, b.status, t.total, topDiscount(b.items, b.discount_pct));
       // One number at a time per company, so two people saving together cannot get the same quote number.
       await q('SELECT pg_advisory_xact_lock(hashtext($1))', [`quote-seq-${req.user.tenant_id}`]);
       const quote = (await q(
@@ -361,6 +370,7 @@ router.post('/quotes', requirePermission('leads.edit'), async (req, res) => {
       quote.ref = quoteRef((await getTemplate(q)).opts, quote.seq, me?.code, me?.year);
       if (quote.ref) await q('UPDATE quotes SET ref = $2 WHERE id = $1', [quote.id, quote.ref]);
       await writeItems(q, req, quote.id, b.items, t.lines);
+      if (selfApproved) await approveBySender(q, req, quote.id, t.total, topDiscount(b.items, b.discount_pct));
       await freeze(q, quote.id, b.status);
       await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'quote_created',$4)", [req.user.tenant_id, b.lead_id, req.user.id, quote.ref || `#${quote.seq}`]);
       if (b.status === 'accepted') await onAccepted(q, req, b.lead_id, quote.seq, t.total);
@@ -382,7 +392,7 @@ router.patch('/quotes/:id', requirePermission('leads.edit'), async (req, res) =>
       const taxRate = b.tax_rate ?? cur.tax_rate;
       const t = settle(b, taxRate);
       const disc = topDiscount(b.items, b.discount_pct);
-      await guardApproval(q, cur, b.status, t.total, disc);
+      const selfApproved = await guardApproval(q, req, cur, b.status, t.total, disc);
       // An approval covers the numbers it was given for: a new total or discount puts the quote back to "ask again".
       if (cur.approval === 'approved' && (Number(cur.approved_total) !== t.total || Number(cur.approved_discount) !== disc)) {
         await q('UPDATE quotes SET approval = NULL, approval_by = NULL, approval_at = NULL, approval_note = NULL, approved_total = NULL, approved_discount = NULL WHERE id = $1', [id]);
@@ -394,6 +404,10 @@ router.patch('/quotes/:id', requirePermission('leads.edit'), async (req, res) =>
         [id, b.status, b.issue_date || null, b.valid_until || null, b.currency || null, b.discount_pct, taxRate, b.notes || null,
           t.subtotal, t.discount_total, t.tax_total, t.total, b.lang || null, b.discount_amount ?? null]);
       await writeItems(q, req, id, b.items, t.lines);
+      if (selfApproved) {
+        await approveBySender(q, req, id, t.total, disc);
+        await q("INSERT INTO activities (tenant_id, lead_id, user_id, type, body) VALUES ($1,$2,$3,'quote_approval',$4)", [req.user.tenant_id, cur.lead_id, req.user.id, `${cur.ref || `#${cur.seq}`}: approved`]);
+      }
       await freeze(q, id, b.status);
       if (b.status === 'accepted' && cur.status !== 'accepted') await onAccepted(q, req, cur.lead_id, cur.seq, t.total);
     });

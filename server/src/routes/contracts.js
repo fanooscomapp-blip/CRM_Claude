@@ -84,7 +84,7 @@ const withApproval = async (q, req, contracts) => {
     c.approval_state = !needed ? 'not_needed'
       : c.approval === 'approved' ? (Number(c.approved_value) === Number(c.value) ? 'approved' : 'needed')
         : c.approval || 'needed';
-    c.can_approve = chain.some((m) => m.id === req.user.id);
+    c.can_approve = Boolean(req.user.is_system) || chain.some((m) => m.id === req.user.id); // a manager above its author, or the account's administrator
   }
   return contracts;
 };

@@ -1978,7 +1978,9 @@ test('task reminders: timing, the pop-up feed, snooze and dismiss, emails only f
 test('quote approvals: the company rule, asking a manager, deciding, and asking again after a price change', async () => {
   const boss = await signup('apr');
   const bossMe = (await api('GET', '/api/auth/me', { token: boss })).body;
-  const role = (await api('GET', '/api/roles', { token: boss })).body.roles[0];
+  // An ordinary role that sees everything: the account's administrator role decides on quotes by itself.
+  const admin0 = (await api('GET', '/api/roles', { token: boss })).body.roles[0];
+  const role = (await api('POST', '/api/roles', { token: boss, body: { name: 'Seller', permissions: admin0.permissions, scope: 'all' } })).body;
   const mkUser = async (name, mail, manager) => {
     const u = (await api('POST', '/api/users', { token: boss, body: { name, email: `${mail}-${uniq}@example.com`, role_id: role.id, password: 'Passw0rd!123', manager_id: manager } })).body;
     return { id: u.id, token: (await api('POST', '/api/auth/login', { body: { email: `${mail}-${uniq}@example.com`, password: 'Passw0rd!123' } })).body.token };
@@ -2036,6 +2038,14 @@ test('quote approvals: the company rule, asking a manager, deciding, and asking 
   assert.equal((await get(rep.token, small.id)).approval_state, 'needed');
   const acts = (await api('GET', `/api/leads/${lead.id}/activities`, { token: boss })).body.filter((a) => a.type === 'quote_approval').map((a) => a.body.split(': ')[1]);
   assert.deepEqual(acts.sort(), ['approved', 'rejected · Too much discount', 'requested', 'requested'].sort());
+  // the one who would be asked sends it themselves: that is their approval, recorded as theirs, with nobody to ask
+  const own = (await mk(rep.token, { items: items(1000, 25) })).body;
+  assert.equal((await api('PATCH', `/api/quotes/${own.id}`, { token: rep.token, body: { items: items(1000, 25), status: 'sent' } })).status, 409);
+  assert.equal((await api('PATCH', `/api/quotes/${own.id}`, { token: boss, body: { items: items(1000, 25), status: 'sent' } })).status, 200);
+  const sentByBoss = await get(boss, own.id);
+  assert.deepEqual([sentByBoss.status, sentByBoss.approval_state, sentByBoss.approval, sentByBoss.can_approve], ['sent', 'approved', 'approved', true]);
+  // the approval covers those numbers only: the author cannot raise the discount on the strength of it
+  assert.equal((await api('PATCH', `/api/quotes/${own.id}`, { token: rep.token, body: { items: items(1000, 40), status: 'sent' } })).status, 409);
 });
 
 test('materials library: upload within the company quota, send by link or email, the client opens it without signing in, and the sender hears', async () => {
