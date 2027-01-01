@@ -27,6 +27,8 @@ function WaLeadMode({ st, manage, onChanged }) {
   const recount = () => api(`/whatsapp/cleanup?days=${days}`).then((r) => setCount(r.count)).catch(() => setCount(null));
   useEffect(() => { if (manage) recount(); }, [days, manage]);
   const setMode = async (mode) => {
+    // The whole card is one big click target and the choice changes what happens to every new chat: ask first.
+    if (mode === st.lead_mode || !window.confirm(t(mode === 'auto' ? 'wal.confirmAuto' : 'wal.confirmManual'))) return;
     setMsg(null);
     try { await api('/whatsapp/lead-mode', { method: 'PUT', body: { mode } }); await onChanged(); setMsg({ ok: true, text: t('common.saved') }); }
     catch (err) { setMsg({ ok: false, text: err.message }); }
